@@ -17,8 +17,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - This is the standard workflow — always build from the repo root
 - Clean: `make clean` or `make realclean`
 - Run server: `cd mux/game && ./bin/netmux`
-- **Do NOT build from mux/src/ directly** — that only builds netmux, not engine.so or modules
-- **Always `make clean` after changing configure flags.** A partially-built
+- **Build from the repo root, not from mux/src/** — the latter only builds netmux, not engine.so or modules
+- **Run `make clean` after changing configure flags.** A partially-built
   tree (stale `muxscript`, fresh `engine.so`) produces failures that describe
   nothing real — ASan's "Interceptors are not working" is the usual tell.
 - **Header edits can under-rebuild the same way (#2118).** Engine/libmux use
@@ -200,7 +200,7 @@ not a commitment. Soak time, not feature count, is the gating factor.
   - `mux-2.14.0.[x-1]-2.14.0.x.unix.patch.gz` - Patch from previous version
   - Each file has a corresponding .sha256 checksum file
 
-## Generated Files — DO NOT EDIT
+## Generated Files — edit the source, not the output
 See [`docs/generated-files.md`](docs/generated-files.md) for the full map of generated files and their sources.
 Ragel outputs (`art_scan.cpp`, `ast_scan.cpp`, `color_ops.c`, `muxescape.cpp`) are
 made read-only on disk (`chmod a-w`) by their Makefile generation rules. A pre-commit
