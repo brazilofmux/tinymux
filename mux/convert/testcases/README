@@ -57,6 +57,10 @@ Fixtures (in fixtures/):
                      @decomp extraction.
   p6h-new.flat       The base cross-converted to PennMUSH (new style).
   t6h-3.1.flat       The base cross-converted to TinyMUSH (3.1).
+  t6h-4.flat         A small TinyMUSH 4 flatfile (named fields, UTF-8), written by
+                     hand and loaded by a TinyMUSH 4 server.  It has names that
+                     TinyMUSH 3.2 does not know, and a character that is not in
+                     Windows-1252.
   r7h-v7.flat        The base cross-converted to RhostMUSH (v7).
   r7h-color.flat     A RhostMUSH flatfile with 24-bit color (%c<#..>) in a user
                      attribute, for the rhost->t5x color-import round-trip.

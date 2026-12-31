@@ -5,8 +5,8 @@ LIBS = @LIBS@
 
 all: omega
 
-omega: omega.o p6hgame.o lex.p6h.o p6h.tab.o lex.p6hl.o p6hl.tab.o t5xgame.o lex.t5x.o t5x.tab.o lex.t5xl.o t5xl.tab.o t6hgame.o lex.t6h.o t6h.tab.o lex.t6hl.o t6hl.tab.o r7hgame.o lex.r7h.o r7h.tab.o lex.r7hl.o r7hl.tab.o
-	$(CXX) -g -o omega omega.o p6hgame.o lex.p6h.o p6h.tab.o lex.p6hl.o p6hl.tab.o t5xgame.o lex.t5x.o t5x.tab.o lex.t5xl.o t5xl.tab.o t6hgame.o lex.t6h.o t6h.tab.o lex.t6hl.o t6hl.tab.o r7hgame.o lex.r7h.o r7h.tab.o lex.r7hl.o r7hl.tab.o
+omega: omega.o p6hgame.o lex.p6h.o p6h.tab.o lex.p6hl.o p6hl.tab.o t5xgame.o lex.t5x.o t5x.tab.o lex.t5xl.o t5xl.tab.o t6hgame.o t6h4.o lex.t6h.o t6h.tab.o lex.t6hl.o t6hl.tab.o r7hgame.o lex.r7h.o r7h.tab.o lex.r7hl.o r7hl.tab.o
+	$(CXX) -g -o omega omega.o p6hgame.o lex.p6h.o p6h.tab.o lex.p6hl.o p6hl.tab.o t5xgame.o lex.t5x.o t5x.tab.o lex.t5xl.o t5xl.tab.o t6hgame.o t6h4.o lex.t6h.o t6h.tab.o lex.t6hl.o t6hl.tab.o r7hgame.o lex.r7h.o r7h.tab.o lex.r7hl.o r7hl.tab.o
 
 omega.o: omega.cpp omega.h p6hgame.h t6hgame.h t5xgame.h r7hgame.h
 	$(CXX) -g -c omega.cpp
@@ -67,6 +67,9 @@ lex.t5xl.o: lex.t5xl.cpp t5xl.tab.hpp t5xgame.h
 
 t6hgame.o: t6hgame.cpp omega.h p6hgame.h t6hgame.h t5xgame.h r7hgame.h
 	$(CXX) -g -c t6hgame.cpp
+
+t6h4.o: t6h4.cpp omega.h t6hgame.h
+	$(CXX) -g -c t6h4.cpp
 
 lex.t6h.cpp: t6h.ll
 	$(LEX) -8 -olex.t6h.cpp t6h.ll
