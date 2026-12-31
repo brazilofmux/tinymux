@@ -232,6 +232,12 @@ else ok "t6h-4 with a wrong checksum is refused"; fi
 sed 's/^+END .*/+END/' "$tmp/t4bad" >"$tmp/t4hand"
 if [ "$(conv_ok "$tmp/t4c" "$tmp/t4hand")" = ok ]; then ok "t6h-4 changed by hand, with +END alone"
 else nok "t6h-4 changed by hand was refused"; fi
+# The number of objects is one more than the last one: it must fit in an int.
+sed 's/^object 5$/object 2147483647/; s/^+END .*/+END/' "$fix/t6h-4.flat" >"$tmp/t4big"
+if ! "$omega" "$tmp/t4big" "$tmp/t4c" >/dev/null 2>"$tmp/t4err" \
+    && grep -q 'number of this object is not valid' "$tmp/t4err"
+then ok "t6h-4 with an object number that is too large is refused"
+else nok "t6h-4 with an object number that is too large should be refused"; fi
 
 echo "# 15. --list runs"
 if "$omega" --list >/dev/null 2>&1; then ok "omega --list"; else nok "omega --list"; fi

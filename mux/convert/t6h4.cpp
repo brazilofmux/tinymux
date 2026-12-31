@@ -917,6 +917,7 @@ void T6H4_READER::Object(const std::string &first)
     }
     int dbRef = ParseInt(first.substr(7));
     if (  dbRef < 0
+       || 2147483647 == dbRef
        || g_t6hgame.m_mObjects.end() != g_t6hgame.m_mObjects.find(dbRef))
     {
         Refuse("the number of this object is not valid:", first);
