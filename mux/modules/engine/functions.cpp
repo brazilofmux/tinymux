@@ -5189,8 +5189,14 @@ int DecodeListOfIntegers(const UTF8 *pIntegerList, int ai[], int nMax)
     // Non-destructive walk (#2136): mux_atoi64 stops at the first
     // non-numeric byte, so each space-separated token parses in place.
     //
+    // Without its color first: a color between two spaces is not a position.
+    //
     int n = 0;
     const UTF8 *cp = pIntegerList;
+    if (nullptr != strpbrk(reinterpret_cast<const char *>(cp), "\xEF\xF3"))
+    {
+        cp = strip_color(cp);
+    }
     while (' ' == *cp)
     {
         cp++;

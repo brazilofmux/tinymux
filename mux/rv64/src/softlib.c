@@ -213,20 +213,6 @@ void memswap(void *a, void *b, size_t n) {
  * libc stubs — implementations for functions color_ops.c needs.
  * --------------------------------------------------------------- */
 
-__attribute__((noinline))
-long atol(const char *s) {
-    long v = 0;
-    int neg = 0;
-    while (*s == ' ') s++;
-    if (*s == '-') { neg = 1; s++; }
-    else if (*s == '+') s++;
-    while (*s >= '0' && *s <= '9') {
-        v = v * 10 + (*s - '0');
-        s++;
-    }
-    return neg ? -v : v;
-}
-
 /* Minimal snprintf — only supports %zu (used by co_lpos). */
 __attribute__((noinline))
 int snprintf(char *buf, size_t size, const char *fmt, ...) {
@@ -994,7 +980,7 @@ char *co_ldelete_wrap(char *out, const char **fargs, int nfargs) {
  * token's trailing garbage is ignored ("3-1" is ONE position, 3, not
  * [3,-1]), and a non-numeric token contributes 0 rather than being
  * skipped (#782). */
-static int decode_positions(const char *str, int *ai, int max_n) {
+static int decode_positions_plain(const char *str, int *ai, int max_n) {
     int n = 0;
     const char *p = str;
     while (*p == ' ') p++;
@@ -1016,6 +1002,16 @@ static int decode_positions(const char *str, int *ai, int max_n) {
         while (*p == ' ') p++;
     }
     return n;
+}
+
+static __attribute__((noinline)) int decode_positions_colored(const char *str, int *ai, int max_n) {
+    char buf[LBUF_SIZE];
+    return decode_positions_plain(splain(buf, str), ai, max_n);
+}
+
+static int decode_positions(const char *str, int *ai, int max_n) {
+    return scolored(str) ? decode_positions_colored(str, ai, max_n)
+                         : decode_positions_plain(str, ai, max_n);
 }
 
 /* replace(list, positions, word[, delim][, osep]) */
@@ -1124,7 +1120,7 @@ char *co_escape_wrap(char *out, const char **fargs, int nfargs) {
  * (e.g. emoji + skin-tone modifier) that the host keeps intact (#871). */
 char *co_left_wrap(char *out, const char **fargs, int nfargs) {
     if (nfargs < 2) { out[0] = '\0'; return out; }
-    long count = atol(fargs[1]);
+    long count = (long)satoi64(fargs[1]);
     if (count < 0) { rv64_scopy(out, "#-1 OUT OF RANGE"); return out; }
     if (count == 0) { out[0] = '\0'; return out; }
     size_t len = rv64_slen(fargs[0]);
@@ -1146,7 +1142,7 @@ char *co_left_wrap(char *out, const char **fargs, int nfargs) {
  * co_left_wrap but taking the LAST count clusters. */
 char *co_right_wrap(char *out, const char **fargs, int nfargs) {
     if (nfargs < 2) { out[0] = '\0'; return out; }
-    long count = atol(fargs[1]);
+    long count = (long)satoi64(fargs[1]);
     if (count < 0) { rv64_scopy(out, "#-1 OUT OF RANGE"); return out; }
     if (count == 0) { out[0] = '\0'; return out; }
     size_t len = rv64_slen(fargs[0]);
@@ -1550,8 +1546,7 @@ char *rv64_delete(char *out, const char **fargs, int nfargs) {
 }
 
 /* elements(list, positions[, delim][, osep]) — extract by position list */
-char *rv64_elements(char *out, const char **fargs, int nfargs) {
-    if (nfargs < 2) { out[0] = '\0'; return out; }
+static char *elements_plain(char *out, const char **fargs, int nfargs, const char *positions) {
     unsigned char delim = ' ';
     if (nfargs >= 3 && fargs[2][0] != '\0') delim = (unsigned char)fargs[2][0];
     /* Output separator defaults to input delimiter (interpreter parity).
@@ -1575,7 +1570,7 @@ char *rv64_elements(char *out, const char **fargs, int nfargs) {
     }
 
     /* Parse position list. */
-    const unsigned char *pos_list = (const unsigned char *)fargs[1];
+    const unsigned char *pos_list = (const unsigned char *)positions;
     unsigned char *op = (unsigned char *)out;
     unsigned char *end = op + LBUF_SIZE - 1;
     int first_output = 1;
@@ -1633,6 +1628,17 @@ char *rv64_elements(char *out, const char **fargs, int nfargs) {
     }
     *op = '\0';
     return out;
+}
+
+static __attribute__((noinline)) char *elements_colored(char *out, const char **fargs, int nfargs) {
+    char buf[LBUF_SIZE];
+    return elements_plain(out, fargs, nfargs, splain(buf, fargs[1]));
+}
+
+char *rv64_elements(char *out, const char **fargs, int nfargs) {
+    if (nfargs < 2) { out[0] = '\0'; return out; }
+    return scolored(fargs[1]) ? elements_colored(out, fargs, nfargs)
+                              : elements_plain(out, fargs, nfargs, fargs[1]);
 }
 
 /* translate(string, type) — control-char conversion via ECALL_TRANSLATE (0x162)

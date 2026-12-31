@@ -6,7 +6,6 @@
 void qsort(void *base, size_t nmemb, size_t size,
             int (*compar)(const void *, const void *));
 
-long atol(const char *s);
 double strtod(const char *s, char **endptr);
 /* color_ops' parse_i64 uses strtoll (#1402).  The freestanding build had
  * no declaration, so regenerating softlib.rv64 has failed since that

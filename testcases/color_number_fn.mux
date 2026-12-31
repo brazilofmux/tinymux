@@ -174,11 +174,65 @@
         strmatch(add(setr(0,5 [chr(65281)]),1),1)
       )=
   {
-    @log smoke=TC006: characters that look like a color. Succeeded.;
+    @log smoke=TC006: characters that look like a color. Succeeded.
+  },
+  {
+    @log smoke=TC006: characters that look like a color. Failed (iadd=[iadd(setr(0,5 [chr(65281)]),1)] inc=[inc(setr(0,5 [chr(65281)]))] mod=[mod(setr(0,5 [chr(65281)]),3)] land=[land(setr(0,5[chr(65281)]))] isint=[isint(setr(0,5 [chr(65281)]))] isnum=[isnum(setr(0,5 [chr(65281)]))] add=[add(setr(0,5 [chr(65281)]),1)]).
+  }
+-
+#
+# Test Case #7 - Colors in a count or in a list of positions, written in the expression.
+#
+&tr.tc007 test_color_number_fn=
+  @if cand(
+        strmatch(left(abcdefghijklmnop,ansi(r,10)),abcdefghij),
+        strmatch(left(abcdefghijklmnop,1[ansi(r,2)]),abcdefghijkl),
+        strmatch(right(abcdefghijklmnop,ansi(r,10)),ghijklmnop),
+        strmatch(right(abcdefghijklmnop,1[ansi(r,2)]),efghijklmnop),
+        strmatch(elements(a b c d e f,ansi(r,2.5)),b),
+        strmatch(elements(a b c d e f g h i j k l m,1[ansi(r,2)] 1[ansi(r,3)]),l m),
+        strmatch(elements(a b c d e f,1 [ansi(r,2 3)] 4),a b c d),
+        strmatch(insert(a b c,ansi(r,2.5),X),a X b c),
+        strmatch(insert(a b c d e f g h i j k l m,1[ansi(r,2)],X),a b c d e f g h i j k X l m),
+        strmatch(replace(a b c,ansi(r,2.5),X),a X c),
+        strmatch(replace(a b c d e f g h i j k l m,1[ansi(r,2)],X),a b c d e f g h i j k X m),
+        strmatch(replace(a b c d,1 [ansi(r,2)] 4,X),X X c X),
+        strmatch(ldelete(a b c,ansi(r,2.5)),a c),
+        strmatch(ldelete(a b c d e f g h i j k l m,1[ansi(r,2)]),a b c d e f g h i j k m)
+      )=
+  {
+    @log smoke=TC007: counts and positions. Succeeded.
+  },
+  {
+    @log smoke=TC007: counts and positions. Failed (left=[left(abcdefghijklmnop,ansi(r,10))] leftmid=[left(abcdefghijklmnop,1[ansi(r,2)])] right=[right(abcdefghijklmnop,ansi(r,10))] rightmid=[right(abcdefghijklmnop,1[ansi(r,2)])] elements=[elements(a b c d e f,ansi(r,2.5))] elementsmid=[elements(a b c d e f g h i j k l m,1[ansi(r,2)] 1[ansi(r,3)])] elementslist=[elements(a b c d e f,1 [ansi(r,2 3)] 4)] insert=[insert(a b c,ansi(r,2.5),X)] insertmid=[insert(a b c d e f g h i j k l m,1[ansi(r,2)],X)] replace=[replace(a b c,ansi(r,2.5),X)] replacemid=[replace(a b c d e f g h i j k l m,1[ansi(r,2)],X)] replacelist=[replace(a b c d,1 [ansi(r,2)] 4,X)] ldelete=[ldelete(a b c,ansi(r,2.5))] ldeletemid=[ldelete(a b c d e f g h i j k l m,1[ansi(r,2)])]).
+  }
+-
+#
+# Test Case #8 - The same, only known when the code runs.
+#
+&tr.tc008 test_color_number_fn=
+  @if cand(
+        strmatch(left(abcdefghijklmnop,setr(0,ansi(r,10))),abcdefghij),
+        strmatch(left(abcdefghijklmnop,setr(0,1[ansi(r,2)])),abcdefghijkl),
+        strmatch(right(abcdefghijklmnop,setr(0,ansi(r,10))),ghijklmnop),
+        strmatch(right(abcdefghijklmnop,setr(0,1[ansi(r,2)])),efghijklmnop),
+        strmatch(elements(a b c d e f,setr(0,ansi(r,2.5))),b),
+        strmatch(elements(a b c d e f g h i j k l m,setr(0,1[ansi(r,2)] 1[ansi(r,3)])),l m),
+        strmatch(elements(a b c d e f,setr(0,1 [ansi(r,2 3)] 4)),a b c d),
+        strmatch(insert(a b c,setr(0,ansi(r,2.5)),X),a X b c),
+        strmatch(insert(a b c d e f g h i j k l m,setr(0,1[ansi(r,2)]),X),a b c d e f g h i j k X l m),
+        strmatch(replace(a b c,setr(0,ansi(r,2.5)),X),a X c),
+        strmatch(replace(a b c d e f g h i j k l m,setr(0,1[ansi(r,2)]),X),a b c d e f g h i j k X m),
+        strmatch(replace(a b c d,setr(0,1 [ansi(r,2)] 4),X),X X c X),
+        strmatch(ldelete(a b c,setr(0,ansi(r,2.5))),a c),
+        strmatch(ldelete(a b c d e f g h i j k l m,setr(0,1[ansi(r,2)])),a b c d e f g h i j k m)
+      )=
+  {
+    @log smoke=TC008: counts and positions. Succeeded.;
     @trig me/tr.done
   },
   {
-    @log smoke=TC006: characters that look like a color. Failed (iadd=[iadd(setr(0,5 [chr(65281)]),1)] inc=[inc(setr(0,5 [chr(65281)]))] mod=[mod(setr(0,5 [chr(65281)]),3)] land=[land(setr(0,5[chr(65281)]))] isint=[isint(setr(0,5 [chr(65281)]))] isnum=[isnum(setr(0,5 [chr(65281)]))] add=[add(setr(0,5 [chr(65281)]),1)]).;
+    @log smoke=TC008: counts and positions. Failed (left=[left(abcdefghijklmnop,setr(0,ansi(r,10)))] leftmid=[left(abcdefghijklmnop,setr(0,1[ansi(r,2)]))] right=[right(abcdefghijklmnop,setr(0,ansi(r,10)))] rightmid=[right(abcdefghijklmnop,setr(0,1[ansi(r,2)]))] elements=[elements(a b c d e f,setr(0,ansi(r,2.5)))] elementsmid=[elements(a b c d e f g h i j k l m,setr(0,1[ansi(r,2)] 1[ansi(r,3)]))] elementslist=[elements(a b c d e f,setr(0,1 [ansi(r,2 3)] 4))] insert=[insert(a b c,setr(0,ansi(r,2.5)),X)] insertmid=[insert(a b c d e f g h i j k l m,setr(0,1[ansi(r,2)]),X)] replace=[replace(a b c,setr(0,ansi(r,2.5)),X)] replacemid=[replace(a b c d e f g h i j k l m,setr(0,1[ansi(r,2)]),X)] replacelist=[replace(a b c d,setr(0,1 [ansi(r,2)] 4),X)] ldelete=[ldelete(a b c,setr(0,ansi(r,2.5)))] ldeletemid=[ldelete(a b c d e f g h i j k l m,setr(0,1[ansi(r,2)]))]).;
     @trig me/tr.done
   }
 -
