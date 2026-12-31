@@ -6,6 +6,7 @@
  */
 
 #include "sqlitedb.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <cassert>
