@@ -242,6 +242,7 @@ tests/*/*.o
 # Scratch game directories built by the stubslave harnesses.
 tests/stubslave/work/
 tests/stubwedge/work/
+tests/dbref_reuse/work/
 
 # macOS Finder metadata.  Never wanted, anywhere.
 .DS_Store

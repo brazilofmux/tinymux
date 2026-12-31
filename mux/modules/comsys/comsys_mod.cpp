@@ -2422,6 +2422,15 @@ MUX_RESULT CComsysMod::PlayerNuke(dbref player)
         {
             sqlite_wt_delete_channel_user(ch->name, player);
         }
+
+        // The channels it was the object of must not follow its dbref to
+        // another object, which would see their traffic.
+        //
+        if (player == ch->chan_obj)
+        {
+            ch->chan_obj = NOTHING;
+            sqlite_wt_channel(ch);
+        }
     }
 
     // 4. Destroy channels owned by this player.  SQLite ON DELETE CASCADE

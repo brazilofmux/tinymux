@@ -3242,6 +3242,18 @@ void do_channelnuke(const dbref player)
         return;  // Module handles via IServerEventsSink::data_free.
     }
 
+    // The channels it was the object of must not follow its dbref to another
+    // object, which would see their traffic.
+    //
+    for (auto &[name, ch] : mudstate.channel_names)
+    {
+        if (player == ch->chan_obj)
+        {
+            ch->chan_obj = NOTHING;
+            sqlite_wt_channel(ch);
+        }
+    }
+
     bool found = true;
     while (found)
     {

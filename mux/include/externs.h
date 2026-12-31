@@ -360,6 +360,8 @@ void cf_log_alreadyexists(dbref, const UTF8*, const UTF8*, const UTF8*);
 int  cf_modify_bits(int *, UTF8 *, void *, uint32_t, dbref, UTF8 *);
 void DCL_CDECL cf_log_syntax(dbref player, UTF8 *cmd, const UTF8 *fmt, ...);
 void ValidateConfigurationDbrefs(void);
+bool IsConfigurationDbref(dbref obj);
+void ClearConfigurationDbrefs(dbref obj);
 #if defined(HAVE_IN_ADDR)
 bool make_canonical_IPv4(const UTF8 *str, in_addr_t *pnIP);
 #endif

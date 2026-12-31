@@ -10,7 +10,7 @@
 
 # Keep test-lua-jit (added on master after this branch was cut) alongside
 # the new dual-route smoke targets.
-.PHONY: all install clean realclean test test-buildconfig test-db test-ios test-ganl test-netaddr test-nfc test-digest test-shacrypt test-libmux test-color-ops test-table test-slave test-stubslave-teardown test-stubwedge test-hir test-format test-dbt test-alarm test-blob test-codiff test-codiff-2019 test-smoke test-smoke-ast test-smoke-builtin test-comsys-handoff test-comsys-mogrify test-comsys-conformance test-comsys-cmdparity test-scenario test-poison test-perf test-growth test-parity213 test-stress test-jit-qreg test-jit-ifelse test-jit-recursion test-lua-jit test-lua-ecall test-vacuous test-narrowing test-config test-nls test-nls-plural test-nls-runtime test-nls-ko test-asan hooks
+.PHONY: all install clean realclean test test-buildconfig test-db test-ios test-ganl test-netaddr test-nfc test-digest test-shacrypt test-libmux test-color-ops test-table test-slave test-stubslave-teardown test-stubwedge test-hir test-format test-dbt test-alarm test-blob test-codiff test-codiff-2019 test-smoke test-smoke-ast test-smoke-builtin test-comsys-handoff test-comsys-mogrify test-comsys-conformance test-comsys-cmdparity test-dbref-reuse test-scenario test-poison test-perf test-growth test-parity213 test-stress test-jit-qreg test-jit-ifelse test-jit-recursion test-lua-jit test-lua-ecall test-vacuous test-narrowing test-config test-nls test-nls-plural test-nls-runtime test-nls-ko test-asan hooks
 
 # Install git hooks on first build so all developers get protection
 # against accidentally editing generated files.
@@ -56,7 +56,7 @@ TEST_TARGETS = \
     test-jit-qreg test-jit-ifelse test-jit-recursion test-lua-ecall test-ios \
     test-smoke test-smoke-ast test-smoke-builtin \
     test-comsys-handoff test-comsys-mogrify test-comsys-conformance \
-    test-comsys-cmdparity
+    test-comsys-cmdparity test-dbref-reuse
 
 TEST_LOG_DIR = test-logs
 
@@ -197,6 +197,14 @@ test-comsys-handoff:
 test-comsys-mogrify:
 	@echo "==> Running comsys MOGRIFY/CHATFORMAT comparison"
 	bash tests/comsys_mogrify/run.sh
+
+# What a destroyed object leaves behind must not follow its dbref to the next
+# object: @function, @addcommand, @cron, @patrol, channel objects, and the
+# configuration.
+#
+test-dbref-reuse:
+	@echo "==> Running dbref reuse cases"
+	bash tests/dbref_reuse/run.sh
 
 # Whole-output differential across both implementations (#1614 step 4).
 #

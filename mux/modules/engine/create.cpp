@@ -1069,12 +1069,9 @@ void do_pcreate
 //
 static bool destroyable(dbref victim)
 {
-    if (  (victim == mudconf.default_home)
-       || (victim == mudconf.start_home)
-       || (victim == mudconf.start_room)
-       || (victim == mudconf.master_room)
-       || (victim ==  static_cast<dbref>(0))
-       || (God(victim)))
+    if (  victim == static_cast<dbref>(0)
+       || God(victim)
+       || IsConfigurationDbref(victim))
     {
         return false;
     }
