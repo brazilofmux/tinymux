@@ -1,9 +1,91 @@
 ---
 title: TinyMUX 2.13 CHANGES
-date: August 7, 2026
+date: January 1, 2027
 author:
  - Brazil
 ---
+
+# Changes in 2.13.0.17 (2027-JAN-01):
+
+This is a security release. Every game that runs 2.13 should upgrade.
+Eddy Beaupré of the TinyMUSH project found both of the problems in the
+first section, reported them privately, and wrote the first fixes.
+
+## Security fixes:
+
+ - A player without any privileges could stop the server on x86-64. A
+   random-number function computed the size of its range in 32 bits, and
+   the widest range overflowed to zero. The range is now computed in 64
+   bits.
+ - The links to an object are now released when it is destroyed. Several
+   tables outside the database keep the dbref of an object. When that
+   object was destroyed and its dbref was used again, the new object
+   took its place, and whoever owned the new object could supply softcode
+   that runs with the privileges of the old one. This covers functions
+   added with `@function`, commands added with `@addcommand`, `hook_obj`,
+   the other configuration parameters that name an object (such as
+   `thing_parent`, `player_parent` and `global_error_obj`), and channel
+   objects.
+
+## What an administrator should know:
+
+ - `@destroy` now refuses any object that a configuration parameter
+   names. It already refused four of them. Unset the parameter first, in
+   the running game and in the configuration file.
+ - Links that went stale before this upgrade: functions and commands
+   added in the game are gone after a restart, and startup softcode adds
+   them again. Channel objects are saved with the channels, so a stale
+   one stays. Look at `@clist/full` after the upgrade, and correct any
+   channel whose object is not the one you expect.
+
+## Crash and denial-of-service fixes:
+
+ - The stubslave no longer wedges the server. Lost bytes on its pipe
+   could leave the whole server waiting for an answer that never came.
+   (#2238) A damaged frame length is now refused instead of trusted.
+   (#2244)
+ - The stubslave exits when the server is gone, instead of using a full
+   core until it is killed. (#2263)
+ - The command quota is refilled correctly when the main loop wakes more
+   often than once per timeslice. A connection that had used its quota
+   could wait forever. (#2285)
+ - Reading Unicode property tables stops at the first accepting state,
+   instead of reading past the end of the table. On some compilers this
+   gave wrong answers from `strlen()` for CJK text. (#2257)
+ - The buffer for a password salt is one byte larger. MD5, SHA-256 and
+   SHA-512 salts wrote one byte past its end. (#2277)
+ - Telnet COPY lengths for UTF-8 are read as unsigned. (#2298)
+
+## Other fixes:
+
+ - An object that was a player no longer inherits the credits or the
+   queue limits of that player after `@toad` or `@destroy`, and neither
+   does a new object with the same dbref. (#2279)
+ - `terminfo()` with the name of a player works again. It always
+   answered `#-1 NOT CONNECTED`. (#2236)
+ - `page/noeval` honors the switch when there is no `=`. (#2310)
+ - `addcom` joins the channel again when the alias is left over from an
+   earlier membership, and `@cboot` removes the alias. (#2295)
+ - Current PennMUSH passwords (version 2, salted) are accepted after a
+   conversion. (#2292)
+ - `dbconvert -u` exits with an error when it could not write everything,
+   so a backup script can notice. The flatfile is kept. (#2290)
+ - Connect and idle times beyond 2^31 seconds are no longer truncated,
+   and the time functions accept such values on Windows too. (#2229)
+ - The server records what it wrote to the connect time of a connection,
+   and logs when something else changed it. This is a diagnostic for a
+   rare problem that is not solved yet. (#2227)
+ - Sorting handles contractions that begin with an ASCII letter or have
+   three code points, and keeps all 16 bits of an implicit weight.
+   (#2302, #2305)
+ - Three corrections to how text is divided into grapheme clusters:
+   marks after a carriage return, pairs of regional indicators, and
+   repeated zero-width joiners. (#2287)
+ - A network handle of 0 is valid; it no longer means "no handle".
+   (#2315)
+ - The server and the stubslave build and run on macOS without changes
+   to the Makefile. (#2255)
+ - The Unicode License is included with the Unicode data. (#2307)
 
 # Changes in 2.13.0.16 (2026-AUG-07):
 
