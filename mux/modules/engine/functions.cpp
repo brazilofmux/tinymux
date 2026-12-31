@@ -15581,6 +15581,27 @@ static FUNCTION(fun__edefault_get)
     }
 }
 
+// _SWITCH_MATCH(str, pattern)
+//   JIT helper for switch().  Returns "1" if the pattern matches the way
+//   switch() matches, which unlike strmatch() includes the < and > operators.
+//
+static FUNCTION(fun__switch_match)
+{
+    UNUSED_PARAMETER(executor);
+    UNUSED_PARAMETER(caller);
+    UNUSED_PARAMETER(enactor);
+    UNUSED_PARAMETER(eval);
+    UNUSED_PARAMETER(cargs);
+    UNUSED_PARAMETER(ncargs);
+
+    if (nfargs < 2)
+    {
+        safe_chr('0', buff, bufc);
+        return;
+    }
+    safe_bool(wild_match(const_cast<UTF8 *>(fargs[1]), fargs[0]), buff, bufc);
+}
+
 // _SAVE_CARGS, _RESTORE_CARGS, _WRITE_CARG, _SET_NCARGS:
 // defined in jit_compiler.cpp where s_current_ecall_ctx provides
 // guest memory access.
@@ -15612,6 +15633,7 @@ static FUN builtin_function_list[] =
     {T("_SAVE_CARGS"),    fun__save_cargs,    MAX_ARG, 0, 0, 0, CA_GOD},
     {T("_SAVE_QREGS"),    fun__save_qregs,    MAX_ARG, 0, 0, 0, CA_GOD},
     {T("_SET_NCARGS"),    fun__set_ncargs,    MAX_ARG, 1, 1, 0, CA_GOD},
+    {T("_SWITCH_MATCH"),  fun__switch_match,  MAX_ARG, 2, 2, 0, CA_GOD},
     {T("_WRITE_CARG"),    fun__write_carg,    MAX_ARG, 2, 2, 0, CA_GOD},
     {T("ABS"),         fun_abs,        MAX_ARG, 1,       1,         0, CA_PUBLIC},
     {T("ACCENT"),      fun_accent,     MAX_ARG, 2,       2,         0, CA_PUBLIC},

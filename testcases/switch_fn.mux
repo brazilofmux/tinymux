@@ -75,6 +75,32 @@
     @trig me/tr.done
   }
 -
+# Test Case #3 - < and > patterns, on values only known at run time.
+#
+# The JIT compared every pattern the way strmatch() does, so a pattern that
+# starts with < or > never matched.  The values come from u() arguments and iter()
+# tokens, so that they cannot be folded.
+#
+&fn.rel test_switch_fn=switch(%0,>5,GT,<5,LT,EQ)
+-
+&fn.dyn test_switch_fn=switch(%0,%1,yes,no)
+-
+&tr.tc003 test_switch_fn=
+  @if cand(
+        strmatch(setr(0,iter(3 5 7 10,switch(##,>5,GT,<5,LT,EQ))),LT EQ GT GT),
+        strmatch(setr(1,u(me/fn.rel,10)[u(me/fn.rel,-3)][u(me/fn.rel,5.0)][u(me/fn.rel,5.5)]),GTLTEQGT),
+        strmatch(setr(2,u(me/fn.dyn,10,>9)[u(me/fn.dyn,10,<9)][u(me/fn.dyn,b,>a)][u(me/fn.dyn,b,<a)]),yesnoyesno),
+        strmatch(setr(3,iter(>5 <5 7 7*,switch(7,##,Y,N))),Y N Y Y),
+        strmatch(setr(4,iter(3 7,switch(##,>[add(2,3)],GT,N))),N GT),
+        strmatch(setr(5,iter(apple pear,switch(##,a*,A,>b,late,N))),A late)
+      )=
+  {
+    @log smoke=TC003: switch < and > patterns. Succeeded.
+  },
+  {
+    @log smoke=TC003: switch < and > patterns. Failed (iter=%q0 u=%q1 dyn=%q2 pats=%q3 built=%q4 text=%q5).
+  }
+-
 &tr.done test_switch_fn=
   @log smoke=End switch() test cases.;
   @notify smoke
