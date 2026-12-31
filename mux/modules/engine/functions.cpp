@@ -705,6 +705,13 @@ static FUNCTION(fun_rand)
             {
                 safe_chr('0', buff, bufc);
             }
+            else if (num-1 > INT32_MAX)
+            {
+                // RandomINT32() takes 32-bit bounds: the conversion would keep
+                // only the low 32 bits of num-1.
+                //
+                safe_range(buff, bufc);
+            }
             else
             {
                 safe_ltoa(RandomINT32(0, num-1), buff, bufc);
@@ -723,7 +730,9 @@ static FUNCTION(fun_rand)
             int64_t lower = mux_atoi64(fargs[0]);
             int64_t higher = mux_atoi64(fargs[1]);
             if (  lower <= higher
-               && static_cast<unsigned int>(higher-lower) <= INT32_MAX)
+               && INT32_MIN <= lower
+               && higher <= INT32_MAX
+               && higher-lower <= INT32_MAX)
             {
                 safe_ltoa(RandomINT32(lower, higher), buff, bufc);
             }
