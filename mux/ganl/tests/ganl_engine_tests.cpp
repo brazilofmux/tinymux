@@ -1125,6 +1125,14 @@ Result scenarioConnErrorDeferClose(const EngineUnderTest& eut) {
     ::close(lfd);
     if (sfd < 0) { ::close(peer); return fail("accept failed"); }
 
+    // Pass one ordinary byte first.  When urgent data is the first data of a
+    // connection, macOS select() never reports it on about half of them.
+    char byte;
+    if (::send(peer, "x", 1, 0) != 1 || ::recv(sfd, &byte, 1, 0) != 1) {
+        ::close(peer); ::close(sfd);
+        return fail("first byte did not arrive");
+    }
+
     ErrorCode err = 0;
     ConnectionHandle ch = eng->adoptConnection(sfd, nullptr, err);
     if (ch == InvalidConnectionHandle) {
