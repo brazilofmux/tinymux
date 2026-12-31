@@ -175,10 +175,10 @@ For any other version, use the full package.
 2. Extract this archive to a folder, and open a command prompt there.
 
 3. See what the patch would do.  This changes nothing:
-   graft update --dry-run $package C:\\Path\\to\\mux2.13
+   .\graft update --dry-run $package C:\\Path\\to\\mux2.13
 
 4. Apply it:
-   graft update $package C:\\Path\\to\\mux2.13
+   .\graft update $package C:\\Path\\to\\mux2.13
 
 The folder is the one that contains CHANGES.md.  The patch is applied
 completely or not at all.  Your configuration, database and login screens are
