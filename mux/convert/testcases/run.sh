@@ -239,7 +239,31 @@ if ! "$omega" "$tmp/t4big" "$tmp/t4c" >/dev/null 2>"$tmp/t4err" \
 then ok "t6h-4 with an object number that is too large is refused"
 else nok "t6h-4 with an object number that is too large should be refused"; fi
 
-echo "# 15. --list runs"
+echo "# 15. created and modified times survive a conversion"
+# The times of an object with attributes were lost: its attributes replaced
+# them.
+want="$(grep -ac '^created ' "$fix/p6h-new.flat") $(grep -ac '^modified ' "$fix/p6h-new.flat")"
+"$omega" -o tinymux "$fix/p6h-new.flat" "$tmp/tt" >/dev/null 2>&1
+n="$(grep -ac '^>218$' "$tmp/tt") $(grep -ac '^>219$' "$tmp/tt")"
+if [ "$want" != "0 0" ] && [ "$n" = "$want" ]; then ok "penn->t5x keeps the times"
+else nok "penn->t5x lost times ($n of $want)"; fi
+"$omega" -o rhostmush "$fix/p6h-new.flat" "$tmp/tr" >/dev/null 2>&1
+n="$(grep -ac '^>228$' "$tmp/tr") $(grep -ac '^>227$' "$tmp/tr")"
+if [ "$want" != "0 0" ] && [ "$n" = "$want" ]; then ok "penn->rhost keeps the times"
+else nok "penn->rhost lost times ($n of $want)"; fi
+# Only TinyMUSH 3.2 has a created time.  Make it differ from the modified one.
+sed '/^>218$/{n;s/.*/"Thu Jan 02 03:04:05 2003"/;}' "$fix/t5x-v5.flat" >"$tmp/t5t"
+"$omega" -o tinymush -v 3.2 "$tmp/t5t" "$tmp/t32" >/dev/null 2>&1
+"$omega" -o tinymux -v 5 "$tmp/t32" "$tmp/t5b" >/dev/null 2>&1
+want=$(grep -ac '2003"$' "$tmp/t5t"); n=$(grep -ac '03:04:05 2003"$' "$tmp/t5b")
+if [ "$want" -gt 0 ] && [ "$n" = "$want" ]; then ok "t5x->tinymush 3.2->t5x keeps the created time"
+else nok "t5x->tinymush 3.2->t5x lost created times ($n of $want)"; fi
+# Without -v the output is 3.1, which has no such field.
+"$omega" -o tinymush "$tmp/t5t" "$tmp/t31" >/dev/null 2>&1
+"$omega" "$tmp/t31" "$tmp/t31b" >/dev/null 2>&1
+same "t5x->tinymush 3.1 can be read back" "$tmp/t31" "$tmp/t31b"
+
+echo "# 16. --list runs"
 if "$omega" --list >/dev/null 2>&1; then ok "omega --list"; else nok "omega --list"; fi
 
 echo "# ---"

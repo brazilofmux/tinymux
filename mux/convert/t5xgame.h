@@ -658,7 +658,7 @@ public:
     void SetAttrs(int nAttrCount, vector<T5X_ATTRINFO *> *pvai);
 
     T5X_LOCKEXP *m_ple;
-    void SetDefaultLock(T5X_LOCKEXP *p) { free(m_ple); m_ple = p; }
+    void SetDefaultLock(T5X_LOCKEXP *p) { delete m_ple; m_ple = p; }
 
     void Validate() const;
 

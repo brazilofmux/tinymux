@@ -664,7 +664,7 @@ public:
     void SetAttrs(int nAttrCount, vector<T6H_ATTRINFO *> *pvai);
 
     T6H_LOCKEXP *m_ple;
-    void SetDefaultLock(T6H_LOCKEXP *p) { free(m_ple); m_ple = p; }
+    void SetDefaultLock(T6H_LOCKEXP *p) { delete m_ple; m_ple = p; }
 
     bool m_fAccessed;
     int  m_iAccessed;

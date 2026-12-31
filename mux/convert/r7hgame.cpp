@@ -2022,6 +2022,12 @@ void R7H_GAME::ConvertFromP6H()
                     free(pAttrName);
                 }
             }
+            if (NULL != poi->m_pvai)
+            {
+                // Keep the times which were added above.
+                //
+                pvai->insert(pvai->end(), poi->m_pvai->begin(), poi->m_pvai->end());
+            }
             if (0 < pvai->size())
             {
                 poi->SetAttrs(pvai->size(), pvai);
