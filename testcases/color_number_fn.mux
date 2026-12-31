@@ -1,0 +1,193 @@
+#
+# color_number_fn.mux - Test Cases for numbers that have a color.
+#
+@create test_color_number_fn
+-
+@set test_color_number_fn=INHERIT QUIET
+-
+#
+# Beginning of Test Cases
+#
+&tr.tc000 test_color_number_fn=
+  @log smoke=Beginning colored numbers test cases.
+-
+#
+# Test Case #1 - Colors written in the expression.  The JIT may fold these.
+#
+&tr.tc001 test_color_number_fn=
+  @if cand(
+        strmatch(add(ansi(r,10),1),11),
+        strmatch(add(ansi(r,3000000000),1),3000000001),
+        strmatch(add(ansi(r,1.5),1),2.5),
+        strmatch(sub(20,ansi(r,10)),10),
+        strmatch(mul(ansi(r,10),2),20),
+        strmatch(fdiv(ansi(r,10),4),2.5),
+        strmatch(div(ansi(r,10),3),3),
+        strmatch(mod(ansi(r,10),3),1),
+        strmatch(iadd(ansi(r,10),1),11),
+        strmatch(inc(ansi(r,10)),11),
+        strmatch(dec(ansi(r,10)),9),
+        strmatch(abs(ansi(r,-10)),10),
+        strmatch(sign(ansi(r,-10)),-1),
+        strmatch(max(ansi(r,7),2),7),
+        strmatch(min(ansi(r,7),9),7),
+        strmatch(round(ansi(r,2.75),1),2.8),
+        strmatch(trunc(ansi(r,7.9)),7),
+        strmatch(ladd(1 [ansi(r,2)] 3),6),
+        strmatch(lmax(1 [ansi(r,5)] 3),5),
+        strmatch(lmin(4 [ansi(r,2)] 3),2),
+        strmatch(median(1,ansi(r,5),9),5)
+      )=
+  {
+    @log smoke=TC001: arithmetic ignores colors. Succeeded.
+  },
+  {
+    @log smoke=TC001: arithmetic ignores colors. Failed (add=[add(ansi(r,10),1)] wide=[add(ansi(r,3000000000),1)] float=[add(ansi(r,1.5),1)] sub=[sub(20,ansi(r,10))] mul=[mul(ansi(r,10),2)] fdiv=[fdiv(ansi(r,10),4)] div=[div(ansi(r,10),3)] mod=[mod(ansi(r,10),3)] iadd=[iadd(ansi(r,10),1)] inc=[inc(ansi(r,10))] dec=[dec(ansi(r,10))] abs=[abs(ansi(r,-10))] sign=[sign(ansi(r,-10))] max=[max(ansi(r,7),2)] min=[min(ansi(r,7),9)] round=[round(ansi(r,2.75),1)] trunc=[trunc(ansi(r,7.9))] ladd=[ladd(1 [ansi(r,2)] 3)] lmax=[lmax(1 [ansi(r,5)] 3)] lmin=[lmin(4 [ansi(r,2)] 3)] median=[median(1,ansi(r,5),9)]).
+  }
+-
+#
+# Test Case #2 - Colors only known when the code runs, for the compiled path.
+#
+&tr.tc002 test_color_number_fn=
+  @if cand(
+        strmatch(add(setr(0,ansi(r,10)),1),11),
+        strmatch(add(setr(0,ansi(r,3000000000)),1),3000000001),
+        strmatch(add(setr(0,ansi(r,1.5)),1),2.5),
+        strmatch(sub(20,setr(0,ansi(r,10))),10),
+        strmatch(mul(setr(0,ansi(r,10)),2),20),
+        strmatch(fdiv(setr(0,ansi(r,10)),4),2.5),
+        strmatch(div(setr(0,ansi(r,10)),3),3),
+        strmatch(mod(setr(0,ansi(r,10)),3),1),
+        strmatch(iadd(setr(0,ansi(r,10)),1),11),
+        strmatch(inc(setr(0,ansi(r,10))),11),
+        strmatch(dec(setr(0,ansi(r,10))),9),
+        strmatch(abs(setr(0,ansi(r,-10))),10),
+        strmatch(sign(setr(0,ansi(r,-10))),-1),
+        strmatch(max(setr(0,ansi(r,7)),2),7),
+        strmatch(min(setr(0,ansi(r,7)),9),7),
+        strmatch(round(setr(0,ansi(r,2.75)),1),2.8),
+        strmatch(trunc(setr(0,ansi(r,7.9))),7),
+        strmatch(ladd(1 [setr(0,ansi(r,2))] 3),6),
+        strmatch(lmax(1 [setr(0,ansi(r,5))] 3),5),
+        strmatch(lmin(4 [setr(0,ansi(r,2))] 3),2),
+        strmatch(median(1,setr(0,ansi(r,5)),9),5)
+      )=
+  {
+    @log smoke=TC002: arithmetic ignores run-time colors. Succeeded.
+  },
+  {
+    @log smoke=TC002: arithmetic ignores run-time colors. Failed (add=[add(setr(0,ansi(r,10)),1)] wide=[add(setr(0,ansi(r,3000000000)),1)] float=[add(setr(0,ansi(r,1.5)),1)] sub=[sub(20,setr(0,ansi(r,10)))] mul=[mul(setr(0,ansi(r,10)),2)] fdiv=[fdiv(setr(0,ansi(r,10)),4)] div=[div(setr(0,ansi(r,10)),3)] mod=[mod(setr(0,ansi(r,10)),3)] iadd=[iadd(setr(0,ansi(r,10)),1)] inc=[inc(setr(0,ansi(r,10)))] dec=[dec(setr(0,ansi(r,10)))] abs=[abs(setr(0,ansi(r,-10)))] sign=[sign(setr(0,ansi(r,-10)))] max=[max(setr(0,ansi(r,7)),2)] min=[min(setr(0,ansi(r,7)),9)] round=[round(setr(0,ansi(r,2.75)),1)] trunc=[trunc(setr(0,ansi(r,7.9)))] ladd=[ladd(1 [setr(0,ansi(r,2))] 3)] lmax=[lmax(1 [setr(0,ansi(r,5))] 3)] lmin=[lmin(4 [setr(0,ansi(r,2))] 3)] median=[median(1,setr(0,ansi(r,5)),9)]).
+  }
+-
+#
+# Test Case #3 - Comparisons and truth.
+#
+&tr.tc003 test_color_number_fn=
+  @if cand(
+        strmatch(gt(ansi(r,10),5),1),
+        strmatch(lt(ansi(r,10),5),0),
+        strmatch(eq(ansi(r,10),10),1),
+        strmatch(neq(ansi(r,10),10),0),
+        strmatch(gte(ansi(r,10),10),1),
+        strmatch(isnum(ansi(r,10)),1),
+        strmatch(isint(ansi(r,10)),1),
+        strmatch(isnum(ansi(r,abc)),0),
+        strmatch(if(ansi(r,0),T,F),F),
+        strmatch(if(ansi(r,word),T,F),T),
+        strmatch(and(ansi(r,0),1),0),
+        strmatch(or(ansi(r,0),0),0),
+        strmatch(not(ansi(r,0)),1),
+        strmatch(t(ansi(r,0.0)),0),
+        strmatch(land(1 [ansi(r,1)]),1),
+        strmatch(lor(0 [ansi(r,1)]),1),
+        strmatch(t(ansi(r,#-1)),0)
+      )=
+  {
+    @log smoke=TC003: comparisons and truth ignore colors. Succeeded.
+  },
+  {
+    @log smoke=TC003: comparisons and truth ignore colors. Failed (gt=[gt(ansi(r,10),5)] lt=[lt(ansi(r,10),5)] eq=[eq(ansi(r,10),10)] neq=[neq(ansi(r,10),10)] gte=[gte(ansi(r,10),10)] isnum=[isnum(ansi(r,10))] isint=[isint(ansi(r,10))] isword=[isnum(ansi(r,abc))] if=[if(ansi(r,0),T,F)] ift=[if(ansi(r,word),T,F)] and=[and(ansi(r,0),1)] or=[or(ansi(r,0),0)] not=[not(ansi(r,0))] t=[t(ansi(r,0.0))] land=[land(1 [ansi(r,1)])] lor=[lor(0 [ansi(r,1)])] err=[t(ansi(r,#-1))]).
+  }
+-
+#
+# Test Case #4 - Comparisons and truth, for the compiled path.
+#
+&tr.tc004 test_color_number_fn=
+  @if cand(
+        strmatch(gt(setr(0,ansi(r,10)),5),1),
+        strmatch(lt(setr(0,ansi(r,10)),5),0),
+        strmatch(eq(setr(0,ansi(r,10)),10),1),
+        strmatch(neq(setr(0,ansi(r,10)),10),0),
+        strmatch(gte(setr(0,ansi(r,10)),10),1),
+        strmatch(isnum(setr(0,ansi(r,10))),1),
+        strmatch(isint(setr(0,ansi(r,10))),1),
+        strmatch(isnum(setr(0,ansi(r,abc))),0),
+        strmatch(if(setr(0,ansi(r,0)),T,F),F),
+        strmatch(if(setr(0,ansi(r,word)),T,F),T),
+        strmatch(and(setr(0,ansi(r,0)),1),0),
+        strmatch(or(setr(0,ansi(r,0)),0),0),
+        strmatch(not(setr(0,ansi(r,0))),1),
+        strmatch(t(setr(0,ansi(r,0.0))),0),
+        strmatch(land(1 [setr(0,ansi(r,1))]),1),
+        strmatch(lor(0 [setr(0,ansi(r,1))]),1),
+        strmatch(t(setr(0,ansi(r,#-1))),0)
+      )=
+  {
+    @log smoke=TC004: comparisons and truth ignore run-time colors. Succeeded.
+  },
+  {
+    @log smoke=TC004: comparisons and truth ignore run-time colors. Failed (gt=[gt(setr(0,ansi(r,10)),5)] lt=[lt(setr(0,ansi(r,10)),5)] eq=[eq(setr(0,ansi(r,10)),10)] neq=[neq(setr(0,ansi(r,10)),10)] gte=[gte(setr(0,ansi(r,10)),10)] isnum=[isnum(setr(0,ansi(r,10)))] isint=[isint(setr(0,ansi(r,10)))] isword=[isnum(setr(0,ansi(r,abc)))] if=[if(setr(0,ansi(r,0)),T,F)] ift=[if(setr(0,ansi(r,word)),T,F)] and=[and(setr(0,ansi(r,0)),1)] or=[or(setr(0,ansi(r,0)),0)] not=[not(setr(0,ansi(r,0)))] t=[t(setr(0,ansi(r,0.0)))] land=[land(1 [setr(0,ansi(r,1))])] lor=[lor(0 [setr(0,ansi(r,1))])] err=[t(setr(0,ansi(r,#-1)))]).
+  }
+-
+#
+# Test Case #5 - A color inside of the number.
+#
+&tr.tc005 test_color_number_fn=
+  @if cand(
+        strmatch(add(setr(0,1[ansi(r,0)]),1),11),
+        strmatch(add(setr(0,1.[ansi(r,5)]),1),2.5),
+        strmatch(iadd(setr(0,1[ansi(r,0)]),1),11),
+        strmatch(eq(setr(0,1[ansi(r,0)]),10),1),
+        strmatch(isint(setr(0,1[ansi(r,0)])),1),
+        strmatch(isnum(setr(0,1.[ansi(r,5)])),1),
+        strmatch(inc(setr(0,1[ansi(r,0)])),11),
+        strmatch(t(setr(0,0[ansi(r,0)])),0)
+      )=
+  {
+    @log smoke=TC005: a color inside of a number. Succeeded.
+  },
+  {
+    @log smoke=TC005: a color inside of a number. Failed (add=[add(setr(0,1[ansi(r,0)]),1)] float=[add(setr(0,1.[ansi(r,5)]),1)] iadd=[iadd(setr(0,1[ansi(r,0)]),1)] eq=[eq(setr(0,1[ansi(r,0)]),10)] isint=[isint(setr(0,1[ansi(r,0)]))] isnum=[isnum(setr(0,1.[ansi(r,5)]))] inc=[inc(setr(0,1[ansi(r,0)]))] zero=[t(setr(0,0[ansi(r,0)]))]).
+  }
+-
+#
+# Test Case #6 - Ordinary characters whose UTF-8 starts like a color: chr(65281) is not one.
+#
+&tr.tc006 test_color_number_fn=
+  @if cand(
+        strmatch(iadd(setr(0,5 [chr(65281)]),1),6),
+        strmatch(inc(setr(0,5 [chr(65281)])),6),
+        strmatch(mod(setr(0,5 [chr(65281)]),3),2),
+        strmatch(land(setr(0,5[chr(65281)])),1),
+        strmatch(isint(setr(0,5 [chr(65281)])),0),
+        strmatch(isnum(setr(0,5 [chr(65281)])),0),
+        strmatch(add(setr(0,5 [chr(65281)]),1),1)
+      )=
+  {
+    @log smoke=TC006: characters that look like a color. Succeeded.;
+    @trig me/tr.done
+  },
+  {
+    @log smoke=TC006: characters that look like a color. Failed (iadd=[iadd(setr(0,5 [chr(65281)]),1)] inc=[inc(setr(0,5 [chr(65281)]))] mod=[mod(setr(0,5 [chr(65281)]),3)] land=[land(setr(0,5[chr(65281)]))] isint=[isint(setr(0,5 [chr(65281)]))] isnum=[isnum(setr(0,5 [chr(65281)]))] add=[add(setr(0,5 [chr(65281)]),1)]).;
+    @trig me/tr.done
+  }
+-
+&tr.done test_color_number_fn=
+  @log smoke=End colored numbers test cases.;
+  @notify smoke
+-
+drop test_color_number_fn
+-
+#
+# End of Test Cases
+#

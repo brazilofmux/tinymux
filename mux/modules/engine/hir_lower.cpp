@@ -112,6 +112,9 @@ static bool fold_cmp2(const std::vector<std::string> &args,
 //
 static bool const_xlate(const std::string &s) {
     const UTF8 *p = u8(s);
+    if (s.find_first_of("\xEF\xF3") != std::string::npos) {
+        p = strip_color(p);
+    }
     if (p[0] == '#') {
         // '#-...' is false; any other '#...' is true.
         return p[1] != '-';

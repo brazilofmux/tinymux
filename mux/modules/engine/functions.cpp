@@ -3811,6 +3811,14 @@ static FUNCTION(fun_extract)
 bool xlate(const UTF8 *arg)
 {
     const UTF8 *p = arg;
+
+    // The color of a value does not change its truth.
+    //
+    if (nullptr != strpbrk(reinterpret_cast<const char *>(arg), "\xEF\xF3"))
+    {
+        p = strip_color(arg);
+    }
+
     if (p[0] == '#')
     {
         if (p[1] == '-')

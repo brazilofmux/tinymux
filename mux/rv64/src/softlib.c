@@ -356,6 +356,19 @@ static long long sclamp_arith(long long n);
 /* String<->double intrinsic stubs (defined near the math wrappers;
  * the DBT replaces them with host mux_atof / fval). */
 double rv64_strtod(const char *s);
+
+/* The host's number readers ignore color (mathutil.cpp), so these must too.
+ * scolored() is a cheap test: these two bytes start every color code point.
+ * They start some ordinary characters too, for which splain(), which strips
+ * into the caller's LBUF_SIZE buffer, changes nothing.  The callers that need
+ * this buffer are separate functions, to keep it out of the usual frame. */
+static int scolored(const char *s) {
+    for (; *s; s++) {
+        if ((unsigned char)*s == 0xEF || (unsigned char)*s == 0xF3) return 1;
+    }
+    return 0;
+}
+static const char *splain(char *buf, const char *s);
 int rv64_fval(char *buf, double val);
 
 /* Per-evaluation guest heap allocator (intrinsic → host_alloc). */
@@ -1822,6 +1835,8 @@ char *rv64_isnum(char *out, const char **fargs, int nfargs) {
     out[1] = '\0';
     if (nfargs < 1) return out;
     const char *p = fargs[0];
+    char plain[LBUF_SIZE];
+    if (scolored(p)) p = splain(plain, p);
 
     if (!(*p >= '0' && *p <= '9') && *p != '.') {
         while (sisspace(*p)) p++;
@@ -1869,6 +1884,8 @@ char *rv64_isint(char *out, const char **fargs, int nfargs) {
     out[1] = '\0';
     if (nfargs < 1) return out;
     const char *p = fargs[0];
+    char plain[LBUF_SIZE];
+    if (scolored(p)) p = splain(plain, p);
     while (sisspace(*p)) p++;
     if (*p == '-' || *p == '+') {
         p++;
@@ -2154,9 +2171,16 @@ static const char *tok_to_buf(char *buf, const unsigned char *start, size_t elen
     return buf;
 }
 
+static const char *splain(char *buf, const char *s) {
+    size_t n = rv64_slen(s);
+    if (n >= LBUF_SIZE) n = LBUF_SIZE - 1;
+    buf[co_strip_color((unsigned char *)buf, (const unsigned char *)s, n)] = '\0';
+    return buf;
+}
+
 /* satoll: like satoi but 64-bit, for mux_atol parity (long is 64-bit
  * on the host) — land(4294967296) must be true, not a wrapped 0. */
-static long long satoll(const char *s) {
+static long long satoll_plain(const char *s) {
     long long v = 0;
     int neg = 0;
     while (sisspace(*s)) s++;
@@ -2169,12 +2193,21 @@ static long long satoll(const char *s) {
     return neg ? -v : v;
 }
 
+static __attribute__((noinline)) long long satoll_colored(const char *s) {
+    char buf[LBUF_SIZE];
+    return satoll_plain(splain(buf, s));
+}
+
+static long long satoll(const char *s) {
+    return scolored(s) ? satoll_colored(s) : satoll_plain(s);
+}
+
 /* satoi64: mux_atoi64 parity for counts and positions (#2329).  The host
  * accumulates unsigned, so a string past INT64_MAX wraps mod 2^64 rather
  * than overflowing a signed accumulator; this does the same, bit for bit.
  * satoi narrowed to 32 bits first, so mid(abcdef,1,4294967298) copied two
  * characters on the JIT route and five on the interpreter's. */
-static long long satoi64(const char *s) {
+static long long satoi64_plain(const char *s) {
     unsigned long long v = 0;
     int neg = 0;
     while (sisspace(*s)) s++;
@@ -2186,6 +2219,15 @@ static long long satoi64(const char *s) {
     }
     if (neg) v = 0 - v;
     return (long long)v;
+}
+
+static __attribute__((noinline)) long long satoi64_colored(const char *s) {
+    char buf[LBUF_SIZE];
+    return satoi64_plain(splain(buf, s));
+}
+
+static long long satoi64(const char *s) {
+    return scolored(s) ? satoi64_colored(s) : satoi64_plain(s);
 }
 
 /* The host's lbuf_clamp() and arith_clamp() (functions.h), for the same
@@ -2532,7 +2574,7 @@ static int sisspace(char c) {
         || c == '\v' || c == '\f' || c == '\r';
 }
 
-static int satoi(const char *s) {
+static int satoi_plain(const char *s) {
     int v = 0;
     int neg = 0;
     while (sisspace(*s)) s++;
@@ -2545,9 +2587,18 @@ static int satoi(const char *s) {
     return neg ? -v : v;
 }
 
+static __attribute__((noinline)) int satoi_colored(const char *s) {
+    char buf[LBUF_SIZE];
+    return satoi_plain(splain(buf, s));
+}
+
+static int satoi(const char *s) {
+    return scolored(s) ? satoi_colored(s) : satoi_plain(s);
+}
+
 /* Mirrors is_integer(): optional leading whitespace, optional sign,
  * at least one digit, optional trailing whitespace, end of string. */
-static int sis_integer(const char *s) {
+static int sis_integer_plain(const char *s) {
     while (sisspace(*s)) s++;
     if (*s == '-' || *s == '+') {
         s++;
@@ -2557,6 +2608,15 @@ static int sis_integer(const char *s) {
     while (*s >= '0' && *s <= '9') s++;
     while (sisspace(*s)) s++;
     return *s == '\0';
+}
+
+static __attribute__((noinline)) int sis_integer_colored(const char *s) {
+    char buf[LBUF_SIZE];
+    return sis_integer_plain(splain(buf, s));
+}
+
+static int sis_integer(const char *s) {
+    return scolored(s) ? sis_integer_colored(s) : sis_integer_plain(s);
 }
 
 /* rv64_extract, rv64_words, rv64_split_token, rv64_first, rv64_rest,
@@ -2848,7 +2908,7 @@ static const long nMaximums[10] = {
  * Returns digit count, or -1 if not a small integer.
  * Matches the server's is_integer() + nDigits <= 9 guard.
  */
-static int is_int9(const char *s) {
+static int is_int9_plain(const char *s) {
     /* Skip leading spaces. */
     while (*s == ' ') s++;
     /* Optional sign. */
@@ -2862,8 +2922,17 @@ static int is_int9(const char *s) {
     return (n <= 9) ? n : -1;
 }
 
+static __attribute__((noinline)) int is_int9_colored(const char *s) {
+    char buf[LBUF_SIZE];
+    return is_int9_plain(splain(buf, s));
+}
+
+static int is_int9(const char *s) {
+    return scolored(s) ? is_int9_colored(s) : is_int9_plain(s);
+}
+
 /* Simple atol — matches mux_atol for small integers. */
-static long rv64_atol(const char *s) {
+static long rv64_atol_plain(const char *s) {
     while (*s == ' ') s++;
     int neg = 0;
     if (*s == '-') { neg = 1; s++; }
@@ -2874,6 +2943,15 @@ static long rv64_atol(const char *s) {
         s++;
     }
     return neg ? -v : v;
+}
+
+static __attribute__((noinline)) long rv64_atol_colored(const char *s) {
+    char buf[LBUF_SIZE];
+    return rv64_atol_plain(splain(buf, s));
+}
+
+static long rv64_atol(const char *s) {
+    return scolored(s) ? rv64_atol_colored(s) : rv64_atol_plain(s);
 }
 
 /* Simple ltoa into buffer.  Returns length written. */
@@ -2894,7 +2972,7 @@ static int rv64_ltoa(char *buf, long val) {
 }
 
 /* Simple atoi64 — matches mux_atoi64 for integer strings. */
-static long long rv64_atoi64(const char *s) {
+static long long rv64_atoi64_plain(const char *s) {
     while (*s == ' ') s++;
     int neg = 0;
     if (*s == '-') { neg = 1; s++; }
@@ -2905,6 +2983,15 @@ static long long rv64_atoi64(const char *s) {
         s++;
     }
     return neg ? -v : v;
+}
+
+static __attribute__((noinline)) long long rv64_atoi64_colored(const char *s) {
+    char buf[LBUF_SIZE];
+    return rv64_atoi64_plain(splain(buf, s));
+}
+
+static long long rv64_atoi64(const char *s) {
+    return scolored(s) ? rv64_atoi64_colored(s) : rv64_atoi64_plain(s);
 }
 
 /* Simple i64toa into buffer.  Returns length written. */
