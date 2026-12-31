@@ -55,7 +55,10 @@ done
 #	ends in @shutdown.  If someone else is already on that port we would
 #	be pasting it into their game, so refuse to guess.
 #
-if perl -MIO::Socket::INET -e 'exit(IO::Socket::INET->new(PeerAddr => "127.0.0.1", PeerPort => $ARGV[0], Proto => "tcp", Timeout => 2) ? 0 : 1)' $PORT; then
+#	No Timeout: with one, a refused connection still returns a socket on
+#	macOS 27, and every port looks busy.
+#
+if perl -MIO::Socket::INET -e 'exit(IO::Socket::INET->new(PeerAddr => "127.0.0.1", PeerPort => $ARGV[0], Proto => "tcp") ? 0 : 1)' $PORT; then
 	echo "Something is already listening on port $PORT."
 	echo "Set SMOKE_PORT to a free port, or stop the other server."
 	exit 1
@@ -132,7 +135,7 @@ export SHLIB_PATH
 ($BIN/netmux -c $GAMENAME.conf -p $PIDFILE -e $LOGDIR >/dev/null 2>&1 &)
 
 waited=0
-until perl -MIO::Socket::INET -e 'exit(IO::Socket::INET->new(PeerAddr => "127.0.0.1", PeerPort => $ARGV[0], Proto => "tcp", Timeout => 2) ? 0 : 1)' $PORT; do
+until perl -MIO::Socket::INET -e 'exit(IO::Socket::INET->new(PeerAddr => "127.0.0.1", PeerPort => $ARGV[0], Proto => "tcp") ? 0 : 1)' $PORT; do
     sleep 1
     waited=`expr $waited + 1`
     if [ "$waited" -ge 15 ]; then

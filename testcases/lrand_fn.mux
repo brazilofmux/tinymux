@@ -1,0 +1,59 @@
+#
+# lrand_fn.mux - Test Cases for lrand().
+#
+@create test_lrand_fn
+-
+@set test_lrand_fn=INHERIT QUIET
+-
+#
+# Beginning of Test Cases
+#
+&tr.tc000 test_lrand_fn=
+  @log smoke=Beginning lrand() test cases.
+-
+#
+# Test Case #1 - Count and bounds.
+#
+&tr.tc001 test_lrand_fn=
+  @if cand(
+        eq(words(lrand(3,7,5)),5),
+        gte(lmin(lrand(3,7,50)),3),
+        lte(lmax(lrand(3,7,50)),7)
+      )=
+  {
+    @log smoke=TC001: lrand count and bounds. Succeeded.
+  },
+  {
+    @log smoke=TC001: lrand count and bounds. Failed.
+  }
+-
+#
+# Test Case #2 - Ranges of more than 31 bits.
+#
+# A width computed in 32 bits overflows.  The first range then draws from
+# below its lower bound about half of the time.  The width of the second
+# became zero, and the server divided by it.
+#
+&tr.tc002 test_lrand_fn=
+  @if cand(
+        gte(lmin(lrand(-2,2147483647,50)),-2),
+        eq(words(lrand(-2147483648,2147483647,5)),5)
+      )=
+  {
+    @log smoke=TC002: lrand wide ranges. Succeeded.;
+    @trig me/tr.done
+  },
+  {
+    @log smoke=TC002: lrand wide ranges. Failed.;
+    @trig me/tr.done
+  }
+-
+&tr.done test_lrand_fn=
+  @log smoke=End lrand() test cases.;
+  @notify smoke
+-
+drop test_lrand_fn
+-
+#
+# End of Test Cases
+#

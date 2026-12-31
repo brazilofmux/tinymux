@@ -1,0 +1,198 @@
+#!/usr/bin/env perl
+#
+#	DbrefReuse - A recycled dbref must not inherit what the old object was for.
+#
+#	usage: cd testcases && ./tools/DbrefReuse [bin-directory]
+#
+#	@function, @addcommand, the object of a channel, and the configuration
+#	parameters which name an object all remember a dbref, and @dbck repairs
+#	none of them.  Each case links an object, destroys it, and gives its
+#	dbref to another object.  Every case first asserts that the dbref really
+#	was recycled; without that, all of this passes for the wrong reason.
+#
+#	This is not a smoke test because it needs @dbck and God-only @admin
+#	directives, which would disturb the rest of that database.  It runs a
+#	server of its own, in a temporary directory, on SMOKE_PORT or 2860.
+#
+use strict;
+use warnings;
+use Cwd qw(abs_path);
+use File::Copy qw(copy);
+use File::Temp qw(tempdir);
+use IO::Select;
+use IO::Socket::INET;
+use POSIX qw(WNOHANG);
+
+my $bin  = abs_path($ARGV[0] // '../mux/game/bin');
+my $game = abs_path('../mux/game');
+my $port = $ENV{SMOKE_PORT} || 2860;
+die "Run this from the testcases directory.\n" unless defined $game && -r './tools/unformat.pl';
+die "Build the server first.\n" unless defined $bin && -x "$bin/netmux";
+die "Something is already listening on port $port.  Set SMOKE_PORT.\n" if dial();
+
+my $dir = tempdir('dbrefreuse-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+mkdir "$dir/d" or die $!;
+symlink $bin, "$dir/bin" or die $!;
+copy("$game/$_", "$dir/$_") or die "$_: $!" for qw(alias.conf compat.conf);
+open(my $conf, '>', "$dir/t.conf") or die $!;
+print $conf <<"END";
+input_database	d/t.db
+output_database	d/t.db.new
+crash_database	d/t.db.CRASH
+mail_database	d/mail.db
+comsys_database	d/comsys.db
+port $port
+mud_name DbrefReuse
+command_quota_increment 1000
+command_quota_max 1000
+include alias.conf
+include compat.conf
+END
+close $conf;
+
+# Taker gets the dbref of Holder, and belongs to Mallory.
+#
+sub recycle {
+    my ($n, $how) = @_;
+    return (@$how, '@dbck', "\@create Taker$n", "\@chown Taker$n=*Mallory",
+        "\@set Taker$n=!halt",
+        "think $n recycled=[strmatch(num(Taker$n),get(me/HOLD$n))]");
+}
+sub make {
+    my ($n) = @_;
+    return ("\@create Holder$n", "think [set(me,HOLD$n:[num(Holder$n)])]");
+}
+sub instant { return ["\@destroy/instant/override Holder$_[0]"]; }
+
+my @commands = (
+    '@pcreate Mallory=mallorypw',
+
+    make('fn'),
+    '&FN Holderfn=original',
+    '@function reusefn=Holderfn/FN',
+    '&OTHER me=survivor',
+    '@function otherfn=me/OTHER',
+    'think fn before=[reusefn()]',
+    recycle('fn', instant('fn')),
+    '&FN Takerfn=[set(*Mallory,wizard)]',
+    'think fn after=[reusefn()]',
+    'think fn wizard=[hasflag(*Mallory,wizard)] other=[otherfn()]',
+
+    make('ac'),
+    '&CMD Holderac=$xreuse *:@pemit %#=ORIGINAL %0',
+    '@addcommand xreuse=Holderac/CMD',
+    recycle('ac', instant('ac')),
+    '&CMD Takerac=$xreuse *:@pemit %#=HIJACKED %0',
+    'xreuse two',
+    '@listcommands xreuse',
+    '@delcommand xreuse',
+    '@listcommands xreuse',
+
+    make('ch'),
+    '@ccreate Priv',
+    '@cset/object Priv=Holderch',
+    'addcom pr=Priv',
+    recycle('ch', instant('ch')),
+    '@cset/log Priv=5',
+    'pr secret',
+    'think ch history=[words(lattr(Takerch/HISTORY_*))]',
+
+    '@create Named',
+    '@admin thing_parent=[num(Named)]',
+    '@destroy/instant/override Named',
+    'think cf still=[name(config(thing_parent))]',
+    '@admin thing_parent=#-1',
+
+    # Named by the configuration once it is already GOING.
+    make('cf'),
+    '@destroy Holdercf',
+    (map { "\@admin $_=[get(me/HOLDcf)]" }
+        qw(thing_parent player_parent global_error_obj hook_obj)),
+    'think cf named=[strmatch(config(hook_obj),get(me/HOLDcf))]',
+    recycle('cf', []),
+    'think cf conf=[config(thing_parent)] [config(player_parent)] [config(global_error_obj)] [config(hook_obj)]',
+    '@create Child',
+    'think cf parent=[parent(Child)]',
+
+    '@wait 1=think ENDMARK',
+);
+
+my $pid = fork();
+die $! unless defined $pid;
+if (0 == $pid) {
+    chdir $dir or die $!;
+    $ENV{$_} = './bin' for qw(LD_LIBRARY_PATH DYLD_LIBRARY_PATH LIBPATH);
+    open(STDOUT, '>', 'server.out');
+    open(STDERR, '>&', \*STDOUT);
+    exec './bin/netmux', '-c', 't.conf', '-p', 't.pid', '-e', 'd';
+    die $!;
+}
+
+sub dial {
+    # No Timeout: see Makesmoke.
+    return IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => $port,
+        Proto => 'tcp');
+}
+
+my $sock;
+for (1 .. 150) {
+    last if $sock = dial();
+    select(undef, undef, undef, 0.1);
+}
+my $out = '';
+if ($sock) {
+    $SIG{PIPE} = 'IGNORE';
+    $sock->autoflush(1);
+    print $sock join("\n", 'connect #1 potrzebie', @commands), "\n";
+    my $sel = IO::Select->new($sock);
+    my $deadline = time + 30;
+    while ($out !~ /^ENDMARK/m && time < $deadline) {
+        next unless $sel->can_read(1);
+        last unless sysread($sock, my $buf, 65536);
+        $out .= $buf;
+    }
+    print $sock "\@shutdown\n";
+}
+
+my $gone = 0;
+for (1 .. 100) {
+    last if $gone = (waitpid($pid, WNOHANG) == $pid);
+    select(undef, undef, undef, 0.1);
+}
+unless ($gone) {
+    kill 'KILL', $pid;
+    waitpid($pid, 0);
+}
+
+my $log = join('', map { local (@ARGV, $/) = ($_); <> // '' } glob("$dir/d/*.log"));
+my ($pass, $fail) = (0, 0);
+sub check {
+    my ($name, $ok) = @_;
+    if ($ok) { $pass++; print "ok - $name\n"; }
+    else     { $fail++; print "not ok - $name\n"; }
+}
+sub has { return index($out, $_[0]) >= 0; }
+
+check('server ran to the end',                  $out =~ /^ENDMARK/m && $gone);
+check('@function worked before',                has('fn before=original'));
+check('@function dbref was recycled',           has('fn recycled=1'));
+check('@function is gone with its object',      has('fn after=#-1 FUNCTION (REUSEFN) NOT FOUND'));
+check('@function did not run as the caller',    has('fn wizard=0'));
+check('@function of another object remains',    has('other=survivor'));
+check('@addcommand dbref was recycled',         has('ac recycled=1'));
+check('@addcommand does not run the new object', !has('HIJACKED'));
+check('@addcommand is disconnected',            has('xreuse: #-1/CMD'));
+check('@delcommand still removes it',           has('xreuse not found in command table.'));
+check('channel dbref was recycled',             has('ch recycled=1'));
+check('channel still delivers',                 has('secret'));
+check('channel does not follow the dbref',      has('ch history=0'));
+check('@destroy refuses a configured object',   has('cf still=Named'));
+check('configuration named the object',         has('cf named=1'));
+check('configuration dbref was recycled',       has('cf recycled=1'));
+check('configuration is reset',                 has('cf conf=#-1 #-1 #-1 #-1'));
+check('new objects do not inherit from it',     has('cf parent=#-1'));
+check('the reset is logged',                    index($log, 'thing_parent named #') >= 0);
+
+print "$pass passed, $fail failed.\n";
+print $out if $fail && $ENV{VERBOSE};
+exit($fail ? 1 : 0);

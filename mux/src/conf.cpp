@@ -2166,41 +2166,78 @@ int cf_set(UTF8 *cp, UTF8 *ap, dbref player)
     return -1;
 }
 
+// Configuration parameters which name an object, and what each reverts to when
+// that object is not there.
+//
+static struct
+{
+    dbref *ploc;
+    dbref dflt;
+    const UTF8 *name;
+} ConfigurationDbrefs[] =
+{
+    { &mudconf.default_home,     NOTHING, T("default_home")         },
+    { &mudconf.exit_parent,      NOTHING, T("exit_parent")          },
+    { &mudconf.global_error_obj, NOTHING, T("global_error_obj")     },
+    { &mudconf.guest_char,       NOTHING, T("guest_char_num")       },
+    { &mudconf.guest_nuker,      GOD,     T("guest_nuker")          },
+    { &mudconf.help_executor,    NOTHING, T("help_executor")        },
+    { &mudconf.hook_obj,         NOTHING, T("hook_obj")             },
+    { &mudconf.master_room,      NOTHING, T("master_room")          },
+    { &mudconf.player_parent,    NOTHING, T("player_parent")        },
+    { &mudconf.start_home,       NOTHING, T("player_starting_home") },
+    { &mudconf.start_room,       0,       T("player_starting_room") },
+    { &mudconf.room_parent,      NOTHING, T("room_parent")          },
+    { &mudconf.thing_parent,     NOTHING, T("thing_parent")         },
+    { &mudconf.toad_recipient,   GOD,     T("toad_recipient")       }
+};
+
 // Validate important dbrefs.
 //
 void ValidateConfigurationDbrefs(void)
 {
-    static struct
+    for (auto &entry : ConfigurationDbrefs)
     {
-        dbref *ploc;
-        dbref dflt;
-    } Table[] =
-    {
-        { &mudconf.default_home,     NOTHING },
-        { &mudconf.exit_parent,      NOTHING },
-        { &mudconf.global_error_obj, NOTHING },
-        { &mudconf.guest_char,       NOTHING },
-        { &mudconf.guest_nuker,      GOD     },
-        { &mudconf.help_executor,    NOTHING },
-        { &mudconf.hook_obj,         NOTHING },
-        { &mudconf.master_room,      NOTHING },
-        { &mudconf.player_parent,    NOTHING },
-        { &mudconf.start_home,       NOTHING },
-        { &mudconf.start_room,       0       },
-        { &mudconf.room_parent,      NOTHING },
-        { &mudconf.thing_parent,     NOTHING },
-        { &mudconf.toad_recipient,   GOD     },
-        { nullptr,                   NOTHING }
-    };
-
-    for (int i = 0; nullptr != Table[i].ploc; i++)
-    {
-        if (*Table[i].ploc != Table[i].dflt)
+        if (  *entry.ploc != entry.dflt
+           && !Good_obj(*entry.ploc))
         {
-            if (!Good_obj(*Table[i].ploc))
-            {
-                *Table[i].ploc = Table[i].dflt;
-            }
+            *entry.ploc = entry.dflt;
+        }
+    }
+}
+
+// IsConfigurationDbref: Does the configuration name this object?
+//
+bool IsConfigurationDbref(dbref obj)
+{
+    for (const auto &entry : ConfigurationDbrefs)
+    {
+        if (*entry.ploc == obj)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// ClearConfigurationDbrefs: This object is being destroyed.  Its dbref will be
+// given to another object, which must not inherit its role.  @destroy refuses
+// these objects, but there are other ways to get here.  The configuration file
+// may still name the dbref, so leave a note.
+//
+void ClearConfigurationDbrefs(dbref obj)
+{
+    for (auto &entry : ConfigurationDbrefs)
+    {
+        if (  *entry.ploc == obj
+           && *entry.ploc != entry.dflt)
+        {
+            *entry.ploc = entry.dflt;
+
+            STARTLOG(LOG_ALWAYS, "CFG", "DBREF");
+            Log.tinyprintf(T("%s named #%d, which was destroyed.  Reset to #%d."),
+                entry.name, obj, entry.dflt);
+            ENDLOG;
         }
     }
 }
