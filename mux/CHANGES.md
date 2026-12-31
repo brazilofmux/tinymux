@@ -90,9 +90,9 @@ first section, reported them privately, and wrote the first fixes.
    (#2315)
  - The server and the stubslave build and run on macOS without changes
    to the Makefile. (#2255)
- - Windows: `apply_patch.bat` applies the patch, and says so when a file
-   could not be updated. The patch archives include the scripts that
-   download the tools it needs.
+ - Windows: the patch is now a graft package, and `graft.exe` comes with
+   it. It updates 2.13.0.15 or 2.13.0.16, completely or not at all, and
+   leaves your configuration and database alone.
  - Windows: PCRE2 comes from vcpkg; see `vcpkg.json`. (#2212)
  - The Unicode License is included with the Unicode data. (#2307)
 
