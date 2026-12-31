@@ -1296,7 +1296,8 @@ FUNCTION(fun_die)
     }
 
     if (  n < 1
-       || LBUF_SIZE <= n)
+       || LBUF_SIZE <= n
+       || INT32_MAX < die)
     {
         safe_range(buff, bufc);
         return;
@@ -1318,13 +1319,13 @@ FUNCTION(fun_die)
         return;
     }
 
-    int total = 0;
+    int64_t total = 0;
     for (int count = 0; count < n; count++)
     {
         total += RandomINT32(1, die);
     }
 
-    safe_ltoa(total, buff, bufc);
+    safe_i64toa(total, buff, bufc);
 }
 
 FUNCTION(fun_lrand)
