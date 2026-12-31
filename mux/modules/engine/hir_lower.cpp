@@ -2171,6 +2171,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
 
         // Pre-resolve ECALL indices we'll need.
         int strmatch_idx = bWild ? engine_api_lookup("STRMATCH") : 0;
+        int switch_match_idx = bWild ? engine_api_lookup("_SWITCH_MATCH") : 0;
         int comp_idx = bWild ? 0 : engine_api_lookup("COMP");
 
         // Track result values and their exit blocks for the final PHI.
@@ -2186,6 +2187,17 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
             // Lower the pattern (always evaluated), trimmed.
             int pat = hir_lower_trimmed(h, rc,
                 node->children[1 + pi * 2].get());
+            // switch() patterns may start with < or >, which strmatch() does
+            // not know.  Only a number, or a constant that starts with
+            // something else, is certain not to.
+            bool relational = true;
+            if (h.ty[pat] == TY_INT || h.ty[pat] == TY_FLOAT) {
+                relational = false;
+            } else if (h.kind[pat] == HIR_SCONST && !h.runtime_ref[pat]
+                       && !h.sval[pat].empty()) {
+                char ch = h.sval[pat][0];
+                relational = ('<' == ch || '>' == ch);
+            }
             if (h.ty[pat] == TY_INT) {
                 pat = h.emit(HIR_ITOA, TY_STRING, pat);
             } else if (h.ty[pat] == TY_FLOAT) {
@@ -2197,7 +2209,8 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
             if (bWild) {
                 // ECALL STRMATCH(target, pattern) → "0" or "1"
                 int cargs[2] = { target, pat };
-                int sm = h.emit_call(TY_STRING, strmatch_idx, cargs, 2);
+                int sm = h.emit_call(TY_STRING,
+                    relational ? switch_match_idx : strmatch_idx, cargs, 2);
                 h.known_int[sm] = true;
                 h.ecalls++;
                 // Convert to int: strmatch returns "1" for match.
