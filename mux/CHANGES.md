@@ -37,6 +37,11 @@ first section, reported them privately, and wrote the first fixes.
    them again. Channel objects are saved with the channels, so a stale
    one stays. Look at `@clist/full` after the upgrade, and correct any
    channel whose object is not the one you expect.
+ - Windows: check that your server really has the version you expect. The
+   Windows patch archives to 2.13.0.7 through 2.13.0.16 changed nothing:
+   the lists that `apply_patch.bat` works from were empty, and it still
+   reported success. If you updated with one of those, install the full
+   package of 2.13.0.17.
 
 ## Crash and denial-of-service fixes:
 
@@ -85,6 +90,10 @@ first section, reported them privately, and wrote the first fixes.
    (#2315)
  - The server and the stubslave build and run on macOS without changes
    to the Makefile. (#2255)
+ - Windows: `apply_patch.bat` applies the patch, and says so when a file
+   could not be updated. The patch archives include the scripts that
+   download the tools it needs.
+ - Windows: PCRE2 comes from vcpkg; see `vcpkg.json`. (#2212)
  - The Unicode License is included with the Unicode data. (#2307)
 
 # Changes in 2.13.0.16 (2026-AUG-07):
