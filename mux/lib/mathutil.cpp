@@ -7,6 +7,7 @@
 #include "autoconf.h"
 #include "config.h"
 #include "core.h"
+#include "color_ops.h"
 
 int g_float_precision = -1;
 
@@ -279,6 +280,36 @@ void fval(UTF8 *buff, UTF8 **bufc, double result)
 // Ind
 // NaN
 //
+// The number readers below ignore color: a number is the same number when it is
+// shown in red.  Every color code point starts with one of these two bytes in
+// UTF-8.
+//
+static inline bool is_color_lead(unsigned int ch)
+{
+    return 0xEF == ch || 0xF3 == ch;
+}
+
+// has_color_to_strip: copies str without its color to out, a buffer of
+// LBUF_SIZE.  Returns false when there was no color, and out is then not to be
+// used.
+//
+static bool has_color_to_strip(UTF8 *out, const UTF8 *str)
+{
+    size_t n = strlen(reinterpret_cast<const char *>(str));
+    if (LBUF_SIZE <= n)
+    {
+        n = LBUF_SIZE - 1;
+    }
+    size_t nPlain = co_strip_color(out, str, n);
+    out[nPlain] = '\0';
+    return nPlain < n;
+}
+
+static bool may_have_color(const UTF8 *str)
+{
+    return nullptr != strpbrk(reinterpret_cast<const char *>(str), "\xEF\xF3");
+}
+
 bool ParseFloat(PARSE_FLOAT_RESULT *pfr, const UTF8 *str, bool bStrict)
 {
     memset(pfr, 0, sizeof(PARSE_FLOAT_RESULT));
@@ -466,6 +497,15 @@ static const double powerstab[10] =
 
 double mux_atof(const UTF8 *szString, bool bStrict)
 {
+    if (may_have_color(szString))
+    {
+        LBuf plain = LBuf_Src("mux_atof");
+        if (has_color_to_strip(plain, szString))
+        {
+            return mux_atof(plain, bStrict);
+        }
+    }
+
     PARSE_FLOAT_RESULT pfr;
     if (!ParseFloat(&pfr, szString, bStrict))
     {
@@ -930,6 +970,8 @@ const UTF8 TableATOI[16][10] =
 
 long mux_atol(const UTF8 *pString)
 {
+    const UTF8 *pStart = pString;
+
     long sum = 0;
     int LeadingCharacter = 0;
 
@@ -952,6 +994,14 @@ long mux_atol(const UTF8 *pString)
         c0 = pString[0];
         if (!mux_isdigit(c0))
         {
+            if (is_color_lead(c0))
+            {
+                LBuf plain = LBuf_Src("mux_atol");
+                if (has_color_to_strip(plain, pStart))
+                {
+                    return mux_atol(plain);
+                }
+            }
             return 0;
         }
     }
@@ -971,6 +1021,17 @@ long mux_atol(const UTF8 *pString)
             break;
         }
     } while (mux_isdigit(c0 = pString[0]));
+
+    // More digits may follow a color.
+    //
+    if (is_color_lead(mux_isdigit(c0) ? c1 : c0))
+    {
+        LBuf plain = LBuf_Src("mux_atol");
+        if (has_color_to_strip(plain, pStart))
+        {
+            return mux_atol(plain);
+        }
+    }
 
     // Interpret sign
     //
@@ -992,6 +1053,8 @@ long mux_atol(const UTF8 *pString)
 
 int64_t mux_atoi64(const UTF8 *pString)
 {
+    const UTF8 *pStart = pString;
+
     // Accumulate unsigned.  The digits come from softcode, so a string past
     // INT64_MAX overflowed a signed accumulator -- undefined behaviour, not
     // merely wrapping, and the compiler is entitled to assume it cannot
@@ -1024,6 +1087,14 @@ int64_t mux_atoi64(const UTF8 *pString)
         c0 = pString[0];
         if (!mux_isdigit(c0))
         {
+            if (is_color_lead(c0))
+            {
+                LBuf plain = LBuf_Src("mux_atoi64");
+                if (has_color_to_strip(plain, pStart))
+                {
+                    return mux_atoi64(plain);
+                }
+            }
             return 0;
         }
     }
@@ -1043,6 +1114,17 @@ int64_t mux_atoi64(const UTF8 *pString)
         }
     } while (mux_isdigit(c0 = pString[0]));
 
+    // More digits may follow a color.
+    //
+    if (is_color_lead(mux_isdigit(c0) ? c1 : c0))
+    {
+        LBuf plain = LBuf_Src("mux_atoi64");
+        if (has_color_to_strip(plain, pStart))
+        {
+            return mux_atoi64(plain);
+        }
+    }
+
     // Interpret sign
     //
     if (LeadingCharacter == '-')
@@ -1054,6 +1136,15 @@ int64_t mux_atoi64(const UTF8 *pString)
 
 bool is_integer(const UTF8 *str, int *pDigits)
 {
+    if (may_have_color(str))
+    {
+        LBuf plain = LBuf_Src("is_integer");
+        if (has_color_to_strip(plain, str))
+        {
+            return is_integer(plain, pDigits);
+        }
+    }
+
     LBUF_OFFSET i = 0;
     int nDigits = 0;
     if (pDigits)
@@ -1114,6 +1205,15 @@ bool is_integer(const UTF8 *str, int *pDigits)
 
 bool is_rational(const UTF8 *str)
 {
+    if (may_have_color(str))
+    {
+        LBuf plain = LBuf_Src("is_rational");
+        if (has_color_to_strip(plain, str))
+        {
+            return is_rational(plain);
+        }
+    }
+
     LBUF_OFFSET i = 0;
 
     // Leading spaces.
@@ -1192,6 +1292,15 @@ bool is_rational(const UTF8 *str)
 
 bool is_real(const UTF8 *str)
 {
+    if (may_have_color(str))
+    {
+        LBuf plain = LBuf_Src("is_real");
+        if (has_color_to_strip(plain, str))
+        {
+            return is_real(plain);
+        }
+    }
+
     PARSE_FLOAT_RESULT pfr;
     return ParseFloat(&pfr, str);
 }
