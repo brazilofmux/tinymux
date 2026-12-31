@@ -10955,16 +10955,14 @@ static FUNCTION(fun_printf)
 
         if (nValWidth >= static_cast<size_t>(nWidth))
         {
-            // Value fills or exceeds width — truncate to width.
+            // The width is a minimum: a value that fills or exceeds it is
+            // written whole.  Only a precision truncates, and it has already
+            // been applied above.
             //
-            unsigned char out[LBUF_SIZE];
-            size_t nOut = co_copy_columns(out, pOutput,
-                              pOutput + truncLen,
-                              static_cast<size_t>(nWidth));
             size_t nMax = buff + (LBUF_SIZE-1) - *bufc;
-            if (nOut > nMax) nOut = nMax;
-            memcpy(*bufc, out, nOut);
-            *bufc += nOut;
+            if (truncLen > nMax) truncLen = nMax;
+            memcpy(*bufc, pOutput, truncLen);
+            *bufc += truncLen;
             continue;
         }
 
