@@ -106,6 +106,12 @@ It may also be able to accept TinyMUX 1.6, but flatfiles from that era were
 more varied in the flatfile options.  Your 1.6 flatfile may use options which
 Omega doesn't expect.  It is best to run it through TinyMUX 2.0 first.
 
+Omega reads the flatfiles of TinyMUSH 4, which have named fields and start with
++TINYMUSH-DATABASE.  They become a TinyMUSH 3.2 game, which TinyMUSH 4 can also
+load.  Flags, powers and attributes that TinyMUSH 3.2 does not have are left out,
+characters that are not in Windows-1252 become '?', and a warning counts both.
+Omega does not write this format.
+
 Omega can upgrade or downgrade between TinyMUSH flatfiles from TinyMUSH 3.0
 through 3.2 (-v 3.0, -v 3.1p4, -v 3.1p6, -v 3.2).
 
