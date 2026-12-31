@@ -140,11 +140,34 @@
         strmatch(printf(%%d,42),42)
       )=
   {
-    @log smoke=TC008: printf %%d full 64-bit value. Succeeded.;
+    @log smoke=TC008: printf %%d full 64-bit value. Succeeded.
+  },
+  {
+    @log smoke=TC008: printf %%d full 64-bit value. Failed (d=[printf(%%d,4294967296)] i=[printf(%%i,4294967296)] ok=[printf(%%d,42)]).
+  }
+-
+#
+# Test Case #9 - The width is a minimum: only a precision truncates.
+#
+&tr.tc009 test_printf_fn=
+  @if cand(
+        strmatch(printf(|%%5s|,abcdefghij),|abcdefghij|),
+        strmatch(printf(|%%-5s|,abcdefghij),|abcdefghij|),
+        strmatch(printf(|%%^5s|,abcdefghij),|abcdefghij|),
+        strmatch(printf(|%%5s|,abcde),|abcde|),
+        strmatch(printf(|%%5d|,1234567),|1234567|),
+        strmatch(printf(|%%5d|,-1234567),|-1234567|),
+        strmatch(printf(|%%4.1f|,12345.6),|12345.6|),
+        strmatch(printf(|%%5.5s|,abcdefghij),|abcde|),
+        strmatch(printf(|%%3.7s|,abcdefghij),|abcdefg|),
+        strmatch(printf(|%%3s|,ansi(r,abcdef)),|[ansi(r,abcdef)]|)
+      )=
+  {
+    @log smoke=TC009: printf width is a minimum. Succeeded.;
     @trig me/tr.done
   },
   {
-    @log smoke=TC008: printf %%d full 64-bit value. Failed (d=[printf(%%d,4294967296)] i=[printf(%%i,4294967296)] ok=[printf(%%d,42)]).;
+    @log smoke=TC009: printf width is a minimum. Failed (s=[printf(|%%5s|,abcdefghij)] left=[printf(|%%-5s|,abcdefghij)] center=[printf(|%%^5s|,abcdefghij)] exact=[printf(|%%5s|,abcde)] d=[printf(|%%5d|,1234567)] neg=[printf(|%%5d|,-1234567)] f=[printf(|%%4.1f|,12345.6)] prec=[printf(|%%5.5s|,abcdefghij)] prec7=[printf(|%%3.7s|,abcdefghij)] color=[printf(|%%3s|,ansi(r,abcdef))]).;
     @trig me/tr.done
   }
 -
