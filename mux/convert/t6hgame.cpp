@@ -1543,6 +1543,12 @@ void T6H_GAME::Write(FILE *fp)
     }
     for (map<int, T6H_OBJECTINFO *, lti>::iterator it = m_mObjects.begin(); it != m_mObjects.end(); ++it)
     {
+        if ((m_flags & T6H_V_CREATETIME) == 0)
+        {
+            // The reader expects this field only with the flag.
+            //
+            it->second->m_fCreated = false;
+        }
         it->second->Write(fp, (m_flags & T6H_V_ATRKEY) == 0, m_fExtraEscapes);
     }
 
@@ -2627,6 +2633,16 @@ void T6H_GAME::ConvertFromT5X()
                         if (ConvertTimeString((*itAttr)->m_pValueUnencoded, &t))
                         {
                             poi->SetModified(t);
+                        }
+                    }
+                    else if (T5X_A_CREATED == (*itAttr)->m_iNum)
+                    {
+                        // Written only by a version with V_CREATETIME.
+                        //
+                        time_t t;
+                        if (ConvertTimeString((*itAttr)->m_pValueUnencoded, &t))
+                        {
+                            poi->SetCreated(t);
                         }
                     }
                     else if (T5X_A_LOCK == (*itAttr)->m_iNum)
