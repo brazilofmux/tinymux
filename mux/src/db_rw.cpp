@@ -865,7 +865,23 @@ static bool db_write_object(FILE *f, dbref i, int db_format, int flags)
 
             // Format is: ">%d\n", j
             //
+            // The cache layer strips the owner and the flags from the text,
+            // so they must be encoded again here, or the flatfile loses them.
+            //
+            dbref aowner = NOTHING;
+            int aflags = 0;
+            atr_get_info(i, j, &aowner, &aflags);
             const UTF8 *p = atr_get_raw(i, j);
+            UTF8 ebuf[LBUF_SIZE];
+            if (  nullptr != p
+               && (  0 != aflags
+                  || (  NOTHING != aowner
+                     && Owner(i) != aowner)))
+            {
+                mux_sprintf(ebuf, sizeof(ebuf), T("%c%d:%d:%s"), ATR_INFO_CHAR,
+                    (NOTHING == aowner) ? Owner(i) : aowner, aflags, p);
+                p = ebuf;
+            }
             size_t n = mux_ltoa(j, buf+1) + 1;
             buf[n++] = '\n';
             fwrite(buf, sizeof(UTF8), n, f);
