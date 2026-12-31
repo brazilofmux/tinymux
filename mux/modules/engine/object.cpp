@@ -925,6 +925,15 @@ static void destroy_bad_obj(dbref obj)
         halt_que(NOTHING, obj);
         nfy_que(obj, 0, NFY_DRAIN, 0);
         fwdlist_clr(obj);
+
+        // Remove what runs the attributes of this object by its dbref.
+        //
+        ufun_clr(obj);
+        addcommand_clr(obj);
+        if (mudconf.hook_obj == obj)
+        {
+            mudconf.hook_obj = NOTHING;
+        }
         ReleaseAllResources(obj);
     }
     atr_free(obj);
@@ -979,6 +988,15 @@ void destroy_obj(dbref obj)
         // Remove forwardlists.
         //
         fwdlist_clr(obj);
+
+        // Remove what runs the attributes of this object by its dbref.
+        //
+        ufun_clr(obj);
+        addcommand_clr(obj);
+        if (mudconf.hook_obj == obj)
+        {
+            mudconf.hook_obj = NOTHING;
+        }
     }
 
     // Compensate the owner for the object.

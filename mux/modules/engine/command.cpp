@@ -1649,6 +1649,13 @@ static void process_cmdent(CMDENT *cmdp, UTF8 *switchp, dbref executor, dbref ca
         {
             for (auto &addent : *cmdp->addent)
             {
+                // The object was destroyed: see addcommand_clr().
+                //
+                if (NOTHING == addent.thing)
+                {
+                    continue;
+                }
+
                 buff = atr_get("process_cmdent.1347", addent.thing, addent.atr, &aowner, &aflags);
 
                 // Attribute should contain at least two characters and first

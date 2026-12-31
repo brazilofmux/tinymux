@@ -16168,6 +16168,31 @@ void functions_add(FUN funlist[])
     }
 }
 
+// ufun_clr: Remove the user-defined functions of an object that is being
+// destroyed.  Its dbref will be given to another object, which must not become
+// the code of the function, let alone of a privileged one.
+//
+// destroy() may be called while the function itself is being evaluated, so the
+// UFUN is put aside instead of being freed.
+//
+void ufun_clr(dbref thing)
+{
+    static std::list<UFUN> retired;
+
+    for (auto it = ufun_list.begin(); it != ufun_list.end(); )
+    {
+        auto itNext = std::next(it);
+        if (it->obj == thing)
+        {
+            const UTF8 *p = reinterpret_cast<const UTF8 *>(it->name.data());
+            mudstate.ufunc_htab.erase(std::vector<UTF8>(p, p + it->name.size()));
+            retired.splice(retired.end(), ufun_list, it);
+            jit_gate_note_function_table_change();
+        }
+        it = itNext;
+    }
+}
+
 void init_functab(void)
 {
     functions_add(builtin_function_list);

@@ -89,6 +89,7 @@ typedef struct ufun {
 void init_functab(void);
 void list_functable(dbref);
 extern std::list<UFUN> ufun_list;
+void ufun_clr(dbref thing);
 
 /* Special handling of separators. */
 
