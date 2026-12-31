@@ -37,27 +37,22 @@
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup>
     <_ProjectFileVersion>12.0.30501.0</_ProjectFileVersion>
-    <!-- PCRE2 is an out-of-tree prerequisite (gitignored), so unlike ganl its
-         location is not implied by this file's own position.  Default it
-         beside the project, which is where a checkout at the canonical path
-         already has it: $(MSBuildProjectDirectory) is the tree's mux\src, so
-         this resolves to exactly what the previous hardcoded
-         C:\tinymux\mux\src\pcre2 named.  Override to share one staged copy
-         across several trees with -p:Pcre2Dir=C:\path\to\pcre2 (the layout
-         expected is include\pcre2.h plus Release\ and Debug\ lib dirs). -->
-    <Pcre2Dir Condition="'$(Pcre2Dir)' == ''">$(MSBuildProjectDirectory)\pcre2</Pcre2Dir>
+    <!-- PCRE2 comes from vcpkg (#2212); see mux\vcpkg.json.  Run
+         "vcpkg install" for the triplet x64-windows in mux\ to get it.  To share one copy across several trees, override this with
+         -p:VcpkgDir=C:\path\to\vcpkg_installed\x64-windows. -->
+    <VcpkgDir Condition="'$(VcpkgDir)' == ''">$(MSBuildProjectDirectory)\..\vcpkg_installed\x64-windows</VcpkgDir>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <OutDir>.\bin_debug\</OutDir>
     <IntDir>$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
-    <IncludePath>$(MSBuildProjectDirectory)\ganl\include;$(Pcre2Dir)\include;$(IncludePath)</IncludePath>
-    <LibraryPath>$(Pcre2Dir)\Debug;$(LibraryPath)</LibraryPath>
+    <IncludePath>$(MSBuildProjectDirectory)\ganl\include;$(VcpkgDir)\include;$(IncludePath)</IncludePath>
+    <LibraryPath>$(VcpkgDir)\debug\lib;$(LibraryPath)</LibraryPath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <OutDir>.\bin_release\</OutDir>
     <IntDir>$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
-    <IncludePath>$(MSBuildProjectDirectory)\ganl\include;$(Pcre2Dir)\include;$(IncludePath)</IncludePath>
-    <LibraryPath>$(Pcre2Dir)\Release;$(LibraryPath)</LibraryPath>
+    <IncludePath>$(MSBuildProjectDirectory)\ganl\include;$(VcpkgDir)\include;$(IncludePath)</IncludePath>
+    <LibraryPath>$(VcpkgDir)\lib;$(LibraryPath)</LibraryPath>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <Midl>
@@ -769,4 +764,15 @@
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets" />
+  <!-- PCRE2 is linked dynamically, so its DLL belongs beside netmux.exe
+       (#2221).  If the link found the import library, the DLL is there too;
+       a miss means that the vcpkg tree is wrong. -->
+  <Target Name="StagePcre2Runtime" AfterTargets="Build">
+    <PropertyGroup>
+      <Pcre2RuntimeDll Condition="'$(Configuration)' == 'Debug'">$(VcpkgDir)\debug\bin\pcre2-8d.dll</Pcre2RuntimeDll>
+      <Pcre2RuntimeDll Condition="'$(Pcre2RuntimeDll)' == ''">$(VcpkgDir)\bin\pcre2-8.dll</Pcre2RuntimeDll>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(Pcre2RuntimeDll)')" Text="PCRE2 runtime '$(Pcre2RuntimeDll)' not found.  Run vcpkg install in mux\." />
+    <Copy SourceFiles="$(Pcre2RuntimeDll)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

@@ -12,6 +12,7 @@ SGP.md
 SQL.md
 SSL.md
 UPGRADING.md
+vcpkg.json
 convert/autoconf.h.in
 convert/configure
 convert/configure.ac

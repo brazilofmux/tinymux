@@ -72,3 +72,4 @@ testcases/tools/unformat
 
 # Claude Code
 .claude/
+mux/vcpkg_installed
