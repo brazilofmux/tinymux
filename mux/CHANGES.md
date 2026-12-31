@@ -68,6 +68,13 @@ first section, reported them privately, and wrote the first fixes.
    does a new object with the same dbref. (#2279)
  - `terminfo()` with the name of a player works again. It always
    answered `#-1 NOT CONNECTED`. (#2236)
+ - Flatfiles keep the flags and the owner of each attribute. Every
+   flatfile written by 2.13.0.11 through 2.13.0.16 lost them. The game's
+   own database was not affected, so write a new flatfile after the
+   upgrade if you keep them as backups.
+ - Captures of regular expressions work again: `%0` to `%9` in commands
+   and listens with the `regexp` flag, and the registers of `regmatch()`.
+   They were always empty in 2.13.
  - `page/noeval` honors the switch when there is no `=`. (#2310)
  - `addcom` joins the channel again when the alias is left over from an
    earlier membership, and `@cboot` removes the alias. (#2295)

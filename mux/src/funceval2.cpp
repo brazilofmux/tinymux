@@ -2025,7 +2025,7 @@ static void real_regmatch(const UTF8 *search, const UTF8 *pattern, UTF8 *registe
             if (i < matches)
             {
                 UTF8 *p = alloc_lbuf("fun_regmatch");
-                PCRE2_SIZE outlen = 0;
+                PCRE2_SIZE outlen = LBUF_SIZE - 1;
                 int ret = pcre2_substring_copy_bynumber(
                     match_data, i, p, &outlen);
 
@@ -2036,13 +2036,13 @@ static void real_regmatch(const UTF8 *search, const UTF8 *pattern, UTF8 *registe
                 }
                 else
                 {
-                    RegAssign(&mudstate.global_regs[curq], 0, nullptr);
+                    RegAssign(&mudstate.global_regs[curq], 0, T(""));
                 }
                 free_lbuf(p);
             }
             else
             {
-                RegAssign(&mudstate.global_regs[curq], 0, nullptr);
+                RegAssign(&mudstate.global_regs[curq], 0, T(""));
             }
         }
         else
@@ -2055,7 +2055,7 @@ static void real_regmatch(const UTF8 *search, const UTF8 *pattern, UTF8 *registe
                 if (i < matches)
                 {
                     UTF8 *p = alloc_lbuf("fun_regmatch");
-                    PCRE2_SIZE outlen = 0;
+                    PCRE2_SIZE outlen = LBUF_SIZE - 1;
                     int ret = pcre2_substring_copy_bynumber(
                         match_data, i, p, &outlen);
 

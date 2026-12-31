@@ -145,8 +145,8 @@ bool regexp_match
             continue;
         }
 
-        // Get the substring
-        PCRE2_SIZE outlen = 0;
+        // Get the substring.  On entry, outlen is the size of the buffer.
+        PCRE2_SIZE outlen = LBUF_SIZE - 1;
         rc = pcre2_substring_copy_bynumber(match_data, i, args[i], &outlen);
         if (rc < 0)
         {

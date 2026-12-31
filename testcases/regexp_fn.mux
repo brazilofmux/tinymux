@@ -1,0 +1,92 @@
+#
+# regexp_fn.mux - Test Cases for the captures of regular expressions.
+#
+@create test_regexp_fn
+-
+@set test_regexp_fn=INHERIT QUIET
+-
+@create test_regexp_cmd
+-
+@set test_regexp_cmd=INHERIT QUIET !NO_COMMAND
+-
+#
+# The patterns are attributes, so that nothing evaluates their backslashes.
+#
+&pat.two test_regexp_fn=(\w+) (\d+)
+-
+&pat.unset test_regexp_fn=zzz(x)?
+-
+&cmd.rxzap test_regexp_cmd=$^rxzap (\w+) (\d+)$:
+  @if strmatch(%0|%1|%2,rxzap abc 42|abc|42)=
+  {
+    @log smoke=TC004: captures of a regexp command. Succeeded.;
+    @trig %#/tr.done
+  },
+  {
+    @log smoke=TC004: captures of a regexp command. Failed (%0|%1|%2).;
+    @trig %#/tr.done
+  }
+-
+@set test_regexp_cmd/cmd.rxzap=regexp
+-
+#
+# Beginning of Test Cases
+#
+&tr.tc000 test_regexp_fn=
+  @log smoke=Beginning regular expression capture test cases.
+-
+#
+# Test Case #1 - regmatch() puts the captures into registers.
+#
+&tr.tc001 test_regexp_fn=
+  @if strmatch([regmatch(abc 42,v(pat.two),0 1 2)]|%q0|%q1|%q2,1|abc 42|abc|42)=
+  {
+    @log smoke=TC001: regmatch captures. Succeeded.
+  },
+  {
+    @log smoke=TC001: regmatch captures. Failed ([regmatch(abc 42,v(pat.two),0 1 2)]|%q0|%q1|%q2).
+  }
+-
+#
+# Test Case #2 - A group that took no part, and one that does not exist,
+# empty their registers.  They must not keep an old value.
+#
+&tr.tc002 test_regexp_fn=
+  @if strmatch([setq(1,old)][setq(2,old)][regmatch(zzz,v(pat.unset),0 1 2)]|%q0|%q1|%q2,1|zzz||)=
+  {
+    @log smoke=TC002: regmatch unset groups. Succeeded.
+  },
+  {
+    @log smoke=TC002: regmatch unset groups. Failed ([setq(1,old)][setq(2,old)][regmatch(zzz,v(pat.unset),0 1 2)]|%q0|%q1|%q2).
+  }
+-
+#
+# Test Case #3 - Named registers.
+#
+&tr.tc003 test_regexp_fn=
+  @if strmatch([regmatch(abc 42,v(pat.two),whole left right)]|%q<whole>|%q<left>|%q<right>,1|abc 42|abc|42)=
+  {
+    @log smoke=TC003: regmatch named registers. Succeeded.
+  },
+  {
+    @log smoke=TC003: regmatch named registers. Failed ([regmatch(abc 42,v(pat.two),whole left right)]|%q<whole>|%q<left>|%q<right>).
+  }
+-
+#
+# Test Case #4 - A command with the regexp flag gets the captures in %0-%9.
+# The result comes from cmd.rxzap, above.
+#
+&tr.tc004 test_regexp_fn=
+  rxzap abc 42
+-
+&tr.done test_regexp_fn=
+  @log smoke=End regular expression capture test cases.;
+  @notify smoke
+-
+drop test_regexp_cmd
+-
+drop test_regexp_fn
+-
+#
+# End of Test Cases
+#
