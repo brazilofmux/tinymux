@@ -419,10 +419,19 @@ static bool try_fold(const std::string &func_name,
         // strcmp.  The old fold used strcmp for everything and ignored the
         // mode arg (#824 sibling): comp(a,A) folded to 1 where collation gives
         // -1, and comp(X,x,c) folded to -1 instead of 0.
+        // Like fun_comp, compare the texts, colors aside.
         const UTF8 *a = u8(args[0]);
         const UTF8 *b = u8(args[1]);
-        size_t nA = args[0].size();
-        size_t nB = args[1].size();
+        LBuf plainA = LBuf_Src("fold_comp.a");
+        LBuf plainB = LBuf_Src("fold_comp.b");
+        if (may_have_color(a) || may_have_color(b)) {
+            strip_color_to(plainA, a);
+            strip_color_to(plainB, b);
+            a = plainA;
+            b = plainB;
+        }
+        size_t nA = strlen(reinterpret_cast<const char *>(a));
+        size_t nB = strlen(reinterpret_cast<const char *>(b));
         char mode = (nargs == 3 && !args[2].empty()) ? args[2][0] : '\0';
         int cmp;
         if (mode == 'a' || mode == 'A') {

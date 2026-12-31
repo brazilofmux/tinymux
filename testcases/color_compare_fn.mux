@@ -1,0 +1,102 @@
+#
+# color_compare_fn.mux - Test Cases for comparisons of colored text.
+#
+@create test_color_compare_fn
+-
+@set test_color_compare_fn=INHERIT QUIET
+-
+#
+# Beginning of Test Cases
+#
+&tr.tc000 test_color_compare_fn=
+  @log smoke=Beginning comparisons of colored text test cases.
+-
+#
+# Test Case #1 - Colors written in the expression.  The JIT may fold these.
+#
+&tr.tc001 test_color_compare_fn=
+  @if cand(
+        strmatch(strmatch(ansi(r,foo),foo),1),
+        strmatch(strmatch(foobar,[ansi(r,foo)]*),1),
+        strmatch(strmatch(ansi(r,foo),bar),0),
+        strmatch(comp(ansi(r,foo),foo),0),
+        strmatch(comp(ansi(r,foo),foo,a),0),
+        strmatch(comp(ansi(r,FOO),foo,c),0),
+        strmatch(comp(ansi(r,b),a),1),
+        strmatch(match(a [ansi(r,foo)] b,foo),2),
+        strmatch(matchall([ansi(r,foo)] a foo,foo),1 3),
+        strmatch(stripansi(grab(a [ansi(r,foo)] b,f*)),foo),
+        strmatch(stripansi(graball([ansi(r,foo)] a fob,f*)),foo fob),
+        strmatch(switch(ansi(r,foo),f*,yes,no),yes),
+        strmatch(switch(ansi(r,foo),b*,yes,no),no),
+        strmatch(switch(ansi(r,10),>5,yes,no),yes),
+        strmatch(case(ansi(r,foo),foo,yes,no),yes),
+        strmatch(case(foo,ansi(r,foo),yes,no),yes),
+        strmatch(switchall(ansi(r,foo),f*,a,*o,b,c),ab),
+        strmatch(caseall(ansi(r,foo),foo,a,foo,b,c),ab)
+      )=
+  {
+    @log smoke=TC001: comparisons ignore colors. Succeeded.
+  },
+  {
+    @log smoke=TC001: comparisons ignore colors. Failed (strmatch=[strmatch(ansi(r,foo),foo)] pattern=[strmatch(foobar,[ansi(r,foo)]*)] other=[strmatch(ansi(r,foo),bar)] comp=[comp(ansi(r,foo),foo)] compa=[comp(ansi(r,foo),foo,a)] compc=[comp(ansi(r,FOO),foo,c)] order=[comp(ansi(r,b),a)] match=[match(a [ansi(r,foo)] b,foo)] matchall=[matchall([ansi(r,foo)] a foo,foo)] grab=[stripansi(grab(a [ansi(r,foo)] b,f*))] graball=[stripansi(graball([ansi(r,foo)] a fob,f*))] switch=[switch(ansi(r,foo),f*,yes,no)] switchno=[switch(ansi(r,foo),b*,yes,no)] order2=[switch(ansi(r,10),>5,yes,no)] case=[case(ansi(r,foo),foo,yes,no)] casepat=[case(foo,ansi(r,foo),yes,no)] switchall=[switchall(ansi(r,foo),f*,a,*o,b,c)] caseall=[caseall(ansi(r,foo),foo,a,foo,b,c)]).
+  }
+-
+#
+# Test Case #2 - Colors only known when the code runs, for the compiled path.
+#
+&tr.tc002 test_color_compare_fn=
+  @if cand(
+        strmatch(strmatch(setr(0,ansi(r,foo)),foo),1),
+        strmatch(strmatch(foobar,[setr(0,ansi(r,foo))]*),1),
+        strmatch(strmatch(setr(0,ansi(r,foo)),bar),0),
+        strmatch(comp(setr(0,ansi(r,foo)),foo),0),
+        strmatch(comp(setr(0,ansi(r,foo)),foo,a),0),
+        strmatch(comp(setr(0,ansi(r,FOO)),foo,c),0),
+        strmatch(comp(setr(0,ansi(r,b)),a),1),
+        strmatch(match(a [setr(0,ansi(r,foo))] b,foo),2),
+        strmatch(matchall([setr(0,ansi(r,foo))] a foo,foo),1 3),
+        strmatch(stripansi(grab(a [setr(0,ansi(r,foo))] b,f*)),foo),
+        strmatch(stripansi(graball([setr(0,ansi(r,foo))] a fob,f*)),foo fob),
+        strmatch(switch(setr(0,ansi(r,foo)),f*,yes,no),yes),
+        strmatch(switch(setr(0,ansi(r,foo)),b*,yes,no),no),
+        strmatch(switch(setr(0,ansi(r,10)),>5,yes,no),yes),
+        strmatch(case(setr(0,ansi(r,foo)),foo,yes,no),yes),
+        strmatch(case(foo,setr(0,ansi(r,foo)),yes,no),yes),
+        strmatch(switchall(setr(0,ansi(r,foo)),f*,a,*o,b,c),ab),
+        strmatch(caseall(setr(0,ansi(r,foo)),foo,a,foo,b,c),ab)
+      )=
+  {
+    @log smoke=TC002: comparisons ignore run-time colors. Succeeded.
+  },
+  {
+    @log smoke=TC002: comparisons ignore run-time colors. Failed (strmatch=[strmatch(setr(0,ansi(r,foo)),foo)] pattern=[strmatch(foobar,[setr(0,ansi(r,foo))]*)] other=[strmatch(setr(0,ansi(r,foo)),bar)] comp=[comp(setr(0,ansi(r,foo)),foo)] compa=[comp(setr(0,ansi(r,foo)),foo,a)] compc=[comp(setr(0,ansi(r,FOO)),foo,c)] order=[comp(setr(0,ansi(r,b)),a)] match=[match(a [setr(0,ansi(r,foo))] b,foo)] matchall=[matchall([setr(0,ansi(r,foo))] a foo,foo)] grab=[stripansi(grab(a [setr(0,ansi(r,foo))] b,f*))] graball=[stripansi(graball([setr(0,ansi(r,foo))] a fob,f*))] switch=[switch(setr(0,ansi(r,foo)),f*,yes,no)] switchno=[switch(setr(0,ansi(r,foo)),b*,yes,no)] order2=[switch(setr(0,ansi(r,10)),>5,yes,no)] case=[case(setr(0,ansi(r,foo)),foo,yes,no)] casepat=[case(foo,setr(0,ansi(r,foo)),yes,no)] switchall=[switchall(setr(0,ansi(r,foo)),f*,a,*o,b,c)] caseall=[caseall(setr(0,ansi(r,foo)),foo,a,foo,b,c)]).
+  }
+-
+#
+# Test Case #3 - What is returned keeps its color.
+#
+&tr.tc003 test_color_compare_fn=
+  @if cand(
+        strmatch(strlen(edit(grab(a [ansi(r,foo)] b,foo),foo,x)),1),
+        strmatch(t(strmem(grab(a [ansi(r,foo)] b,foo),foo)),1),
+        strmatch(switch(ansi(r,foo),f*,stripansi(#$),no),foo)
+      )=
+  {
+    @log smoke=TC003: results keep their colors. Succeeded.;
+    @trig me/tr.done
+  },
+  {
+    @log smoke=TC003: results keep their colors. Failed (grab=[strlen(edit(grab(a [ansi(r,foo)] b,foo),foo,x))] color=[t(strmem(grab(a [ansi(r,foo)] b,foo),foo))] token=[switch(ansi(r,foo),f*,stripansi(#$),no)]).;
+    @trig me/tr.done
+  }
+-
+&tr.done test_color_compare_fn=
+  @log smoke=End comparisons of colored text test cases.;
+  @notify smoke
+-
+drop test_color_compare_fn
+-
+#
+# End of Test Cases
+#

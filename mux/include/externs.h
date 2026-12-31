@@ -791,6 +791,9 @@ dbref olist_next(void);
 bool wild(UTF8 *, UTF8 *, UTF8 *[], int);
 bool wild_match(UTF8 *, const UTF8 *);
 bool quick_wild(const UTF8 *, const UTF8 *);
+bool may_have_color(const UTF8 *);
+void strip_color_to(UTF8 *, const UTF8 *);
+bool same_text(const UTF8 *, const UTF8 *);
 
 /* From command.cpp */
 bool check_access(dbref player, int mask);

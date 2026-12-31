@@ -16,6 +16,7 @@
 #include "autoconf.h"
 #include "config.h"
 #include "externs.h"
+#include "color_ops.h"
 
 // The pattern is pre-lowercased by the caller (mux_strlwr, Unicode-aware) at the
 // entry points.  Both matchers — quick_wild_impl() (non-capturing) and wild1()
@@ -622,12 +623,59 @@ bool wild(UTF8 *tstr, UTF8 *dstr, UTF8 *args[], int nargs)
 }
 
 // ---------------------------------------------------------------------------
+// may_have_color: false when the string certainly has no color.  Every color
+// code point starts with one of these two bytes in UTF-8; so do some ordinary
+// characters, for which strip_color_to() simply changes nothing.
+//
+bool may_have_color(const UTF8 *str)
+{
+    return nullptr != strpbrk(reinterpret_cast<const char *>(str), "\xEF\xF3");
+}
+
+// ---------------------------------------------------------------------------
+// strip_color_to: copy a string without its color to a buffer of LBUF_SIZE.
+// Unlike strip_color(), it does not use a static buffer, so that the two sides
+// of a comparison can be stripped.
+//
+void strip_color_to(UTF8 *out, const UTF8 *str)
+{
+    size_t n = strlen(reinterpret_cast<const char *>(str));
+    if (LBUF_SIZE <= n)
+    {
+        n = LBUF_SIZE - 1;
+    }
+    out[co_strip_color(out, str, n)] = '\0';
+}
+
+// ---------------------------------------------------------------------------
+// same_text: are two strings equal, colors aside?
+//
+bool same_text(const UTF8 *a, const UTF8 *b)
+{
+    if (0 == strcmp(reinterpret_cast<const char *>(a), reinterpret_cast<const char *>(b)))
+    {
+        return true;
+    }
+    if (  !may_have_color(a)
+       && !may_have_color(b))
+    {
+        return false;
+    }
+    LBuf plainA = LBuf_Src("same_text.a");
+    LBuf plainB = LBuf_Src("same_text.b");
+    strip_color_to(plainA, a);
+    strip_color_to(plainB, b);
+    return 0 == strcmp(reinterpret_cast<const char *>(plainA.get()),
+                       reinterpret_cast<const char *>(plainB.get()));
+}
+
+// ---------------------------------------------------------------------------
 // wild_match: do either an order comparison or a wildcard match, remembering
 // the wild data, if wildcard match is done.
 //
 // This routine will cause crashes if fed nullptrs instead of strings.
 //
-bool wild_match(UTF8 *tstr, const UTF8 *dstr)
+static bool wild_match_plain(const UTF8 *tstr, const UTF8 *dstr)
 {
     PARSE_FLOAT_RESULT pfr;
     UTF8 ch = *tstr;
@@ -672,11 +720,27 @@ bool wild_match(UTF8 *tstr, const UTF8 *dstr)
     return quick_wild_impl(LoweredPattern, dstr);
 }
 
-// ---------------------------------------------------------------------------
-// quick_wild: Public entry point.  Pre-lowercases the pattern for
-// Unicode-aware case-insensitive matching, then delegates to quick_wild_impl.
+// Public entry point: the color of the pattern and of the data is ignored.
 //
-bool quick_wild(const UTF8 *tstr, const UTF8 *dstr)
+bool wild_match(UTF8 *tstr, const UTF8 *dstr)
+{
+    if (  !may_have_color(tstr)
+       && !may_have_color(dstr))
+    {
+        return wild_match_plain(tstr, dstr);
+    }
+    LBuf plainPattern = LBuf_Src("wild_match.pattern");
+    LBuf plainData = LBuf_Src("wild_match.data");
+    strip_color_to(plainPattern, tstr);
+    strip_color_to(plainData, dstr);
+    return wild_match_plain(plainPattern, plainData);
+}
+
+// ---------------------------------------------------------------------------
+// quick_wild_plain: Pre-lowercases the pattern for Unicode-aware
+// case-insensitive matching, then delegates to quick_wild_impl.
+//
+static bool quick_wild_plain(const UTF8 *tstr, const UTF8 *dstr)
 {
     size_t nLower;
     UTF8 *pLower = mux_strlwr(tstr, nLower);
@@ -686,4 +750,22 @@ bool quick_wild(const UTF8 *tstr, const UTF8 *dstr)
     LoweredPattern[nLower] = '\0';
 
     return quick_wild_impl(LoweredPattern, dstr);
+}
+
+// ---------------------------------------------------------------------------
+// quick_wild: Public entry point: the color of the pattern and of the data is
+// ignored.  The JIT comes here too, through ECALL_QUICK_WILD.
+//
+bool quick_wild(const UTF8 *tstr, const UTF8 *dstr)
+{
+    if (  !may_have_color(tstr)
+       && !may_have_color(dstr))
+    {
+        return quick_wild_plain(tstr, dstr);
+    }
+    LBuf plainPattern = LBuf_Src("quick_wild.pattern");
+    LBuf plainData = LBuf_Src("quick_wild.data");
+    strip_color_to(plainPattern, tstr);
+    strip_color_to(plainData, dstr);
+    return quick_wild_plain(plainPattern, plainData);
 }

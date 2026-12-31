@@ -4182,6 +4182,21 @@ static FUNCTION(fun_comp)
     UNUSED_PARAMETER(cargs);
     UNUSED_PARAMETER(ncargs);
 
+    // Compare the texts, colors aside.
+    //
+    const UTF8 *a = fargs[0];
+    const UTF8 *b = fargs[1];
+    LBuf plainA = LBuf_Src("fun_comp.a");
+    LBuf plainB = LBuf_Src("fun_comp.b");
+    if (  may_have_color(a)
+       || may_have_color(b))
+    {
+        strip_color_to(plainA, a);
+        strip_color_to(plainB, b);
+        a = plainA;
+        b = plainB;
+    }
+
     int x;
 
     if (3 <= nfargs)
@@ -4192,8 +4207,8 @@ static FUNCTION(fun_comp)
         case 'A':
             // Legacy ASCII comparison.
             //
-            x = strcmp(reinterpret_cast<const char *>(fargs[0]),
-                       reinterpret_cast<const char *>(fargs[1]));
+            x = strcmp(reinterpret_cast<const char *>(a),
+                       reinterpret_cast<const char *>(b));
             break;
 
         case 'c':
@@ -4201,9 +4216,9 @@ static FUNCTION(fun_comp)
             {
                 // Case-insensitive Unicode collation.
                 //
-                size_t nA = strlen(reinterpret_cast<const char *>(fargs[0]));
-                size_t nB = strlen(reinterpret_cast<const char *>(fargs[1]));
-                x = mux_collate_cmp_ci(fargs[0], nA, fargs[1], nB);
+                size_t nA = strlen(reinterpret_cast<const char *>(a));
+                size_t nB = strlen(reinterpret_cast<const char *>(b));
+                x = mux_collate_cmp_ci(a, nA, b, nB);
             }
             break;
 
@@ -4211,9 +4226,9 @@ static FUNCTION(fun_comp)
             {
                 // Default: Unicode collation comparison.
                 //
-                size_t nA = strlen(reinterpret_cast<const char *>(fargs[0]));
-                size_t nB = strlen(reinterpret_cast<const char *>(fargs[1]));
-                x = mux_collate_cmp(fargs[0], nA, fargs[1], nB);
+                size_t nA = strlen(reinterpret_cast<const char *>(a));
+                size_t nB = strlen(reinterpret_cast<const char *>(b));
+                x = mux_collate_cmp(a, nA, b, nB);
             }
             break;
         }
@@ -4222,9 +4237,9 @@ static FUNCTION(fun_comp)
     {
         // Default: Unicode collation comparison.
         //
-        size_t nA = strlen(reinterpret_cast<const char *>(fargs[0]));
-        size_t nB = strlen(reinterpret_cast<const char *>(fargs[1]));
-        x = mux_collate_cmp(fargs[0], nA, fargs[1], nB);
+        size_t nA = strlen(reinterpret_cast<const char *>(a));
+        size_t nB = strlen(reinterpret_cast<const char *>(b));
+        x = mux_collate_cmp(a, nA, b, nB);
     }
 
     if (x < 0)
@@ -9041,7 +9056,7 @@ static void switch_handler
             eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
         *bp = '\0';
 
-        if (bSwitch ? wild_match(tbuff, mbuff) : strcmp(reinterpret_cast<char *>(tbuff), reinterpret_cast<char *>(mbuff)) == 0)
+        if (bSwitch ? wild_match(tbuff, mbuff) : same_text(tbuff, mbuff))
         {
             const UTF8 *save_switch = mudstate.switch_token;
             mudstate.switch_token = mbuff;
@@ -9132,7 +9147,7 @@ static void switchall_handler
             eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
         *bp = '\0';
 
-        if (bSwitch ? wild_match(tbuff, mbuff) : strcmp(reinterpret_cast<char *>(tbuff), reinterpret_cast<char *>(mbuff)) == 0)
+        if (bSwitch ? wild_match(tbuff, mbuff) : same_text(tbuff, mbuff))
         {
             bMatched = true;
             const UTF8 *save_switch = mudstate.switch_token;

@@ -1593,8 +1593,7 @@ static void ast_noeval_switch(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
 
         if (  bWild
             ? wild_match(tbuff, mbuff)
-            : strcmp(reinterpret_cast<char *>(tbuff.get()),
-                     reinterpret_cast<char *>(mbuff.get())) == 0)
+            : same_text(tbuff, mbuff))
         {
             const UTF8 *saved_switch = mudstate.switch_token;
             mudstate.switch_token = mbuff;
@@ -1653,8 +1652,7 @@ static void ast_noeval_switchall(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
 
         if (  bWild
             ? wild_match(tbuff, mbuff)
-            : strcmp(reinterpret_cast<char *>(tbuff.get()),
-                     reinterpret_cast<char *>(mbuff.get())) == 0)
+            : same_text(tbuff, mbuff))
         {
             bMatched = true;
             const UTF8 *saved_switch = mudstate.switch_token;
