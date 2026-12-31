@@ -69,6 +69,8 @@ wantDetect() {
 echo "# 1. idempotent round-trip"
 for f in "$fix"/*.flat; do
     name=$(basename "$f")
+    # TinyMUSH 4 is read, but written as TinyMUSH 3.2: see section 14.
+    [ "$name" = t6h-4.flat ] && continue
     "$omega" "$f" "$tmp/rt" >/dev/null 2>&1
     same "round-trip $name" "$f" "$tmp/rt"
 done
@@ -134,7 +136,7 @@ for from in t5x-v5.flat t5x-v5-color.flat; do
     done
 done
 # Every family -> TinyMUX.
-for from in p6h-new.flat t6h-3.1.flat r7h-v7.flat; do
+for from in p6h-new.flat t6h-3.1.flat t6h-4.flat r7h-v7.flat; do
     if [ "$(conv_ok "$tmp/cf" -o tinymux "$fix/$from")" = ok ]; then
         ok "$from -> tinymux"
     else
@@ -206,7 +208,38 @@ if [ "$t6fg" = ok ] && grep -qaF '%c<#C88764>' "$tmp/t6_r" && grep -qaF '%C<#143
 then ok "t5x->tinymush->t5x keeps 24-bit color"
 else nok "t5x<->tinymush lost 24-bit color (fg-ansi=$t6fg)"; fi
 
-echo "# 14. created and modified times survive a conversion"
+echo "# 14. TinyMUSH 4 (named fields) is read as a TinyMUSH 3.2 game"
+"$omega" "$fix/t6h-4.flat" "$tmp/t4" 2>"$tmp/t4err"
+wantDetect "t6h-4.flat is written in the format of 3.2" "$tmp/t4" "3.2 or later"
+"$omega" "$tmp/t4" "$tmp/t4b" >/dev/null 2>&1
+same "t6h-4.flat, once converted, round-trips" "$tmp/t4" "$tmp/t4b"
+# Flags by name, bits without a name, locks, escapes, owner and flags of an
+# attribute.
+t4=ok
+for want in '+A258' '"2304:EFFECTS"' '(1|(!5))' '4194336' '268566529' \
+    'a \e[1m\e[31mred\e[0m place.\r\nIt is \"strange\" \\ foggy.' \
+    '5:0:first line\r\nsecond line' '1:36864:$rule:say Hi'; do
+    grep -qaF -- "$want" "$tmp/t4" || { t4=no; echo "#   missing: $want"; }
+done
+if [ "$t4" = ok ]; then ok "t6h-4.flat keeps its flags, locks and texts"
+else nok "t6h-4.flat lost something"; fi
+if grep -q 'Left out.*Sshkeys' "$tmp/t4err"; then ok "t6h-4.flat: what 3.2 does not have is reported"
+else nok "t6h-4.flat: nothing was reported"; fi
+# A file that is cut or changed is refused; +END alone skips the checksum.
+sed 's/Garden/Gardes/' "$fix/t6h-4.flat" >"$tmp/t4bad"
+if "$omega" "$tmp/t4bad" "$tmp/t4c" >/dev/null 2>&1; then nok "t6h-4 with a wrong checksum should be refused"
+else ok "t6h-4 with a wrong checksum is refused"; fi
+sed 's/^+END .*/+END/' "$tmp/t4bad" >"$tmp/t4hand"
+if [ "$(conv_ok "$tmp/t4c" "$tmp/t4hand")" = ok ]; then ok "t6h-4 changed by hand, with +END alone"
+else nok "t6h-4 changed by hand was refused"; fi
+# The number of objects is one more than the last one: it must fit in an int.
+sed 's/^object 5$/object 2147483647/; s/^+END .*/+END/' "$fix/t6h-4.flat" >"$tmp/t4big"
+if ! "$omega" "$tmp/t4big" "$tmp/t4c" >/dev/null 2>"$tmp/t4err" \
+    && grep -q 'number of this object is not valid' "$tmp/t4err"
+then ok "t6h-4 with an object number that is too large is refused"
+else nok "t6h-4 with an object number that is too large should be refused"; fi
+
+echo "# 15. created and modified times survive a conversion"
 # The times of an object with attributes were lost: its attributes replaced
 # them.
 want="$(grep -ac '^created ' "$fix/p6h-new.flat") $(grep -ac '^modified ' "$fix/p6h-new.flat")"
@@ -230,7 +263,7 @@ else nok "t5x->tinymush 3.2->t5x lost created times ($n of $want)"; fi
 "$omega" "$tmp/t31" "$tmp/t31b" >/dev/null 2>&1
 same "t5x->tinymush 3.1 can be read back" "$tmp/t31" "$tmp/t31b"
 
-echo "# 15. --list runs"
+echo "# 16. --list runs"
 if "$omega" --list >/dev/null 2>&1; then ok "omega --list"; else nok "omega --list"; fi
 
 echo "# ---"

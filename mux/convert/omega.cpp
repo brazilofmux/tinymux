@@ -650,7 +650,7 @@ int main(int argc, char *argv[])
     {
         // PennMUSH is +Vn where (n & 0xFF) == 2
         // TinyMUX is +Xn
-        // TinyMUSH is +Tn
+        // TinyMUSH is +Tn, or +TINYMUSH-DATABASE n since version 4
         // RhostMUSH is +Vn where (n & 0xFF) >= 7
         //
         char buffer[100];
@@ -767,9 +767,20 @@ int main(int argc, char *argv[])
     }
     else if (eTinyMUSH == eInputType)
     {
-        t6hin = fpin;
-        t6hparse();
-        t6hin = NULL;
+        char buffer[100];
+        bool fNamed = (  NULL != fgets(buffer, sizeof(buffer), fpin)
+                      && t6h4_IsMagic(buffer));
+        fseek(fpin, 0, SEEK_SET);
+        if (fNamed)
+        {
+            t6h4_Load(fpin);
+        }
+        else
+        {
+            t6hin = fpin;
+            t6hparse();
+            t6hin = NULL;
+        }
         g_t6hgame.Pass2();
         g_t6hgame.Validate();
     }

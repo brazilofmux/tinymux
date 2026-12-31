@@ -46,7 +46,7 @@ check() { # desc, omega-args...
 }
 
 echo "# conversions: every family fixture -> every family"
-for from in t5x-v5-color p6h-new t6h-3.1 r7h-v7; do
+for from in t5x-v5-color p6h-new t6h-3.1 t6h-4 r7h-v7; do
     for to in pennmush tinymush rhostmush tinymux; do
         check "$from -> $to" -o "$to" "$fix/$from.flat"
     done

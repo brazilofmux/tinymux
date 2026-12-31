@@ -811,6 +811,12 @@ public:
 extern T6H_GAME g_t6hgame;
 extern int t6hparse();
 extern FILE *t6hin;
+T6H_LOCKEXP *t6hl_ParseKey(char *pKey);
+
+// t6h4.cpp: the flatfile of TinyMUSH 4.
+//
+bool t6h4_IsMagic(const char *pLine);
+void t6h4_Load(FILE *fp);
 
 char *t6h_ConvertAttributeName(const char *);
 
