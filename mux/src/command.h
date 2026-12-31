@@ -198,6 +198,8 @@ typedef struct
     void    (*handler)(dbref executor, dbref caller, dbref enactor, int eval, int key, UTF8 *arg1, UTF8 *args[], int nargs, const UTF8 *cargs[], int ncargs);
 } CMDENT_TWO_ARG_ARGV;
 
+void addcommand_clr(dbref thing);
+
 typedef struct addedentry ADDENT;
 struct addedentry
 {

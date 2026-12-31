@@ -45,6 +45,7 @@ typedef struct ufun {
 void init_functab(void);
 void list_functable(dbref);
 extern UFUN *ufun_head;
+void ufun_clr(dbref thing);
 
 /* Special handling of separators. */
 
