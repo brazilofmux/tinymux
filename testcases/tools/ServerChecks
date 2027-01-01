@@ -404,6 +404,50 @@ network => sub {
     check('QUIT sends the last output', 39500 == ($out =~ tr/x//) && $out =~ /LASTLINE/,
         length($out));
 
+    # What somebody is told when their connection ends, and why it ended.
+    $raw = login('Joe', 'joepassword');
+    ask($s, '@boot *Joe');
+    $out = until_text($raw, qr/never there/, 3);
+    check('who is booted is told so', $out =~ /shows you the door/, $out);
+    $raw = login('Joe', 'joepassword');
+    print $raw "QUIT\n";
+    $out = until_text($raw, qr/never there/, 3);
+    check('QUIT shows quit.txt', $out =~ /\S/, $out);
+    $out = ask($s, 'think reason=[get(*Joe/Reason)].');
+    check('the reason of a QUIT', $out =~ /reason=Quit\./, $out);
+    $raw = login('Joe', 'joepassword');
+    close($raw);
+    select(undef, undef, undef, 1);
+    $out = ask($s, 'think reason=[get(*Joe/Reason)].');
+    check('the reason when a client hangs up', $out =~ /reason=Netfailure\./, $out);
+
+    # LOGOUT leaves the client where it is, and what it sent after that counts.
+    $raw = login('Joe', 'joepassword');
+    print $raw "\xFF\xFB\x1F\xFF\xFA\x1F\x00\x7B\x00\x2D\xFF\xF0";
+    $out = ask($raw, 'think wide=[width(me)].');
+    print $raw "LOGOUT\nconnect Ann annpassword\nthink now=[name(me)].[width(me)].\n";
+    $out .= until_text($raw, qr/now=\S+\r/, 5);
+    check('LOGOUT, and another player', $out =~ /now=Ann\./, $out);
+    check('LOGOUT keeps the size of the window', $out =~ /wide=123\..*now=Ann\.123\./s, $out);
+    close($raw);
+    $raw = up();
+    print $raw "LOGOUT\n";
+    $began = time;
+    until_text($raw, qr/never there/, 6);
+    check('LOGOUT without a player closes', time - $began < 5);
+    $raw = login('Joe', 'joepassword');
+    ask($s, '@admin forbid_site=127.0.0.0/8');
+    print $raw "LOGOUT\n";
+    $began = time;
+    until_text($raw, qr/never there/, 6);
+    check('LOGOUT from a forbidden site closes', time - $began < 5);
+    ask($s, '@admin reset_site=127.0.0.0/8');
+    $raw = up();
+    print $raw "think x\n";
+    $out = until_text($raw, qr/never there/, 1);
+    check('the site is allowed again', $out =~ /connect/i, $out);
+    close($raw);
+
     ask($s, '@set *Joe=wizard');
     $raw = login('Joe', 'joepassword');
     print $raw "OUTPUTSUFFIX after\n\@boot/port [first(ports(me))]\nthink x\n";

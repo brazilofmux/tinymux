@@ -411,7 +411,6 @@ namespace
         }
         else
         {
-            fcache_dump(d, FC_QUIT);
             STARTLOG(LOG_NET | LOG_LOGIN, "NET", "DISC")
             UTF8* buff = alloc_mbuf("ganl_close.LOG.disconn");
             mux_sprintf(buff, MBUF_SIZE, T("[%llu/%s] Logout by "), static_cast<unsigned long long>(d->socket), d->addr);
@@ -464,7 +463,6 @@ namespace
     {
         process_output(d, false);
         clearstrings(d);
-        freeqs(d);
 
         if (d->flags & DS_CONNECTED)
         {
@@ -497,8 +495,6 @@ namespace
             d->program_data = nullptr;
         }
 
-        drv_CancelTask(Task_ProcessCommand, d, 0);
-
         if (d->player != NOTHING)
         {
             const dbref player = d->player;
@@ -523,6 +519,9 @@ namespace
             return;
         }
 
+        // The client is the same.  Keep what is known about it, such as the size
+        // of its window, and what it has sent after the LOGOUT.
+        //
         EndDescriptorSession(d);
 
         d->connected_at.GetUTC();
@@ -1167,6 +1166,8 @@ public:
             HandleUnconnectedDescriptorClose(d);
         }
         EndDescriptorSession(d);
+        freeqs(d);
+        drv_CancelTask(Task_ProcessCommand, d, 0);
 
         const auto it = g_descriptors_map.find(d);
         if (it != g_descriptors_map.end()) {
@@ -4470,6 +4471,16 @@ void GanlAdapter::close_connection(DESC* d, ganl::DisconnectReason reason) {
     if (!d) return;
     std::shared_ptr<ganl::ConnectionBase> conn = get_connection(d);
     if (conn) {
+        // Once it is closing, the connection takes no more text.
+        //
+        if (d->player != NOTHING)
+        {
+            fcache_dump(d, FC_QUIT);
+        }
+        if (g_descriptors_map.find(d) != g_descriptors_map.end())
+        {
+            process_output(d, false);
+        }
         conn->close(reason);
         // Note: Connection::close() might trigger SessionManager::onConnectionClose
         // which can lead to remove_mapping and free_desc being called.
@@ -4654,6 +4665,16 @@ void ganl_send_data_str(DESC* d, const UTF8* data) {
 void ganl_close_connection(DESC* d, int reason) {
     if (!d) {
         return;
+    }
+
+    // As in 2.12, LOGOUT is the same as QUIT for somebody who has not logged in,
+    // and for a site which may not connect again.
+    //
+    if (  R_LOGOUT == reason
+       && (  NOTHING == d->player
+          || g_access_list.isForbid(&d->address)))
+    {
+        reason = R_QUIT;
     }
 
     if (reason == R_LOGOUT) {

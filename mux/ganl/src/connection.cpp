@@ -671,6 +671,10 @@ void ConnectionBase::handleClose() {
     if (!resourcesCleanedUp_) {
         // This is a case where handleClose is called without resources being cleaned up already
         GANL_CONN_DEBUG(handle_, "Cleaning up resources in handleClose.");
+        if (DisconnectReason::Unknown == disconnectReason_) {
+            // Nobody here asked for it, so the network did.
+            disconnectReason_ = DisconnectReason::NetworkError;
+        }
         cleanupResources(disconnectReason_);
     } else {
         GANL_CONN_DEBUG(handle_, "Resources were already cleaned up. Skipping cleanup in handleClose.");
@@ -1251,7 +1255,7 @@ void ReadinessConnection::handleRead(size_t bytesTransferred)
         // The client is gone, and so is what it sent but has not run yet.
         //
         needsClose = true;
-        closeReason = DisconnectReason::UserQuit;
+        closeReason = DisconnectReason::NetworkError;
         success = true; // EOF is not a processing error itself
     }
     else {
