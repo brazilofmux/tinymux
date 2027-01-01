@@ -375,11 +375,13 @@ network => sub {
     check('QUIT sends the last output', 39500 == ($out =~ tr/x//) && $out =~ /LASTLINE/,
         length($out));
 
+    ask($s, '@set *Joe=wizard');
     $raw = login('Joe', 'joepassword');
-    print $raw "OUTPUTSUFFIX after\n\@boot me\nthink x\n";
+    print $raw "OUTPUTSUFFIX after\n\@boot/port [first(ports(me))]\nthink x\n";
     until_text($raw, qr/never there/, 5);
     $out = ask($s, 'think who=[words(lwho())].');
-    check('a player may boot themselves', $out =~ /who=1\./ && alive(), $out);
+    ask($s, '@set *Joe=!wizard');
+    check('a wizard may boot themselves', $out =~ /who=1\./ && alive(), $out);
 
     my $ann = login('Ann', 'annpassword');
     $out = ask($s, 'think who=[words(lwho())].');
