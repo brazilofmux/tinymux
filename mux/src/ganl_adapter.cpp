@@ -3619,8 +3619,11 @@ bool GanlAdapter::start_email_send(dbref executor, const UTF8* recipient,
         return false;
     }
 
-    UTF8* pMailServer = ConvertCRLFtoSpace(g_dc.mail_server);
-    if (nullptr == pMailServer || '\0' == pMailServer[0]) {
+    // ConvertCRLFtoSpace() has one static buffer, and is called again below.
+    //
+    const std::string mailServer(reinterpret_cast<const char*>(
+        ConvertCRLFtoSpace(g_dc.mail_server)));
+    if (mailServer.empty()) {
         notify(executor, M_("@email: No mail server configured."));
         return false;
     }
@@ -3656,7 +3659,7 @@ bool GanlAdapter::start_email_send(dbref executor, const UTF8* recipient,
     //
     ganl::ErrorCode error = 0;
     ganl::ConnectionHandle handle = networkEngine_->initiateConnect(
-        reinterpret_cast<const char*>(pMailServer), 25, channel.get(), error);
+        mailServer, 25, channel.get(), error);
     if (handle == ganl::InvalidConnectionHandle) {
         // ENOTSUP: engine lacks outbound connect (should not happen once
         // #1801 is complete).  Other errors: DNS/socket/connect failure.

@@ -17,6 +17,17 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
  - A text that was cut while a flatfile was loaded is stored with its end
    marker, and not cut inside a character.
 
+## Network
+
+ - On Windows, two servers could share one port.  The second one now stops with
+   an error.
+
+## Email
+
+ - `@email` connects to `mail_server`, and sends the subject.  It connected to
+   the host in `mail_ehlo` instead, and the subject was replaced by the name of
+   the mail server.
+
 # Changes in 2.14.0.13 (2027-JAN-01):
 
 This build ends connections the way 2.12 did, and fixes a memory error at the
