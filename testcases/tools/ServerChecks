@@ -475,7 +475,9 @@ network => sub {
     $raw = up();
     until_text($raw, qr/connect/i, 3);
     my ($mine) = ask($s, 'think mine=[first(ports(me))].') =~ /mine=(\d+)/;
-    ask($s, map { "\@boot/port $_" } grep { $_ != $mine } 3 .. 40);
+    # On Windows the numbers are higher, and a multiple of 4.
+    my @ports = $^O =~ /^(?:msys|cygwin)$/ ? map { 4 * $_ } 1 .. 700 : 3 .. 40;
+    ask($s, map { "\@boot/port $_" } grep { $_ != $mine } @ports);
     $began = time;
     $out = until_text($raw, qr/never there/, 6);
     check('@boot/port at the login screen', time - $began < 5 && $out =~ /shows you the door/, $out);
