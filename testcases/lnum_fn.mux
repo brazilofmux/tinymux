@@ -71,11 +71,27 @@
         eq(strlen(lnum(foo)), 0)
       )=
   {
-    @log smoke=TC004: lnum() degenerate counts. Succeeded.;
+    @log smoke=TC004: lnum() degenerate counts. Succeeded.
+  },
+  {
+    @log smoke=TC004: lnum() degenerate counts. Failed (lnum(0)=[lnum(0)] lnum(-3)=[lnum(-3)] lnum(1)=[lnum(1)] lnum(foo)=[lnum(foo)]).
+  }
+-
+#
+# Test Case #5 - A list which does not fit is cut, and nothing else changes.
+#
+# The compiled lnum() wrote the whole last number, past the end of its buffer
+# and into the result next to it: "50" became "5".
+#
+&tr.tc005 test_lnum_fn=
+  &r.long me=[strlen(iter(lnum(20),add(##,1)))] [strlen(iter(lnum(7000),add(##,1)))] [strlen(lnum(7000))];
+  @if strmatch(v(r.long), 50 32767 32767)=
+  {
+    @log smoke=TC005: lnum() longer than a buffer. Succeeded.;
     @trig me/tr.done
   },
   {
-    @log smoke=TC004: lnum() degenerate counts. Failed (lnum(0)=[lnum(0)] lnum(-3)=[lnum(-3)] lnum(1)=[lnum(1)] lnum(foo)=[lnum(foo)]).;
+    @log smoke=TC005: lnum() longer than a buffer. Failed ([v(r.long)]).;
     @trig me/tr.done
   }
 -
