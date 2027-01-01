@@ -1821,7 +1821,19 @@ void GanlAdapter::run_main_loop() {
     //
     unsigned int avail_descriptors;
 #if defined(_WIN32)
-    avail_descriptors = FD_SETSIZE - 7;
+    if (networkEngine_->getIoModelType() == ganl::IoModel::Completion)
+    {
+        // FD_SETSIZE limits select() only.  The completion engine does not
+        // use it (#1069).
+        //
+        avail_descriptors = (mudconf.max_players > 0)
+            ? static_cast<unsigned int>(mudconf.max_players) + 64u
+            : 16384u;
+    }
+    else
+    {
+        avail_descriptors = FD_SETSIZE - 7;
+    }
 #elif defined(HAVE_GETDTABLESIZE)
     avail_descriptors = getdtablesize() - 7;
 #else

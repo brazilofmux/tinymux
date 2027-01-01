@@ -1,6 +1,7 @@
 #include "iocp_network_engine.h"
 #include <sstream>
 #include <algorithm>
+#include <cstring>
 #include <memory>
 #include <cassert>
 #include <locale>
@@ -33,10 +34,21 @@ namespace ganl {
 
     // Constructor for IoBuffer-based Read operations
     PerIoData::PerIoData(OpType type, ConnectionHandle conn, IoBuffer& buffer, IocpNetworkEngine* eng)
-        : opType(type), connection(conn), buffer(buffer.writePtr()),
-          bufferSize(buffer.writableBytes()), engine(eng), acceptSocket(INVALID_SOCKET),
+        : opType(type), connection(conn), buffer(nullptr),
+          bufferSize(0), engine(eng), acceptSocket(INVALID_SOCKET),
           ioBuffer(&buffer) {
         ZeroMemory(&overlapped, sizeof(OVERLAPPED));
+        // Own receive storage for the lifetime of the overlapped WSARecv
+        // (#1832).  closeConnection may CancelIoEx + closesocket and then
+        // ConnectionBase destroys encryptedInput_ while this completion is
+        // still outstanding; WSABUF must not point into that IoBuffer.
+        // On a validated completion, processEvents copies into ioBuffer.
+        const size_t n = buffer.writableBytes();
+        if (n > 0) {
+            ownedBuffer.resize(n);
+            this->buffer = ownedBuffer.data();
+            bufferSize = n;
+        }
         wsaBuf.buf = this->buffer;
         wsaBuf.len = static_cast<ULONG>(bufferSize);
         GANL_IOCP_DEBUG(conn, "PerIoData created for IoBuffer-based Read operation, buffer="
@@ -46,9 +58,26 @@ namespace ganl {
 
     // Constructor for Write operations with user context
     PerIoData::PerIoData(OpType type, ConnectionHandle conn, char* buf, size_t size, void* context, IocpNetworkEngine* eng)
-        : opType(type), connection(conn), buffer(buf), bufferSize(size), engine(eng),
+        : opType(type), connection(conn), buffer(nullptr), bufferSize(size), engine(eng),
           acceptSocket(INVALID_SOCKET), userContext(context) {
         ZeroMemory(&overlapped, sizeof(OVERLAPPED));
+
+        // Own the outbound bytes (#796).  WSASend reads wsaBuf.buf
+        // *asynchronously*, after postWrite() returns.  `buf` points into the
+        // connection's encryptedOutput_ IoBuffer, and while the send is in
+        // flight the application can append to that buffer
+        // (sendDataToClient -> ensureWritable), which may compact() (memmove)
+        // or resize() the underlying std::vector — relocating or freeing the
+        // very bytes the in-flight WSASend is reading (use-after-free /
+        // corruption / info-leak).  Copy into a PerIoData-owned buffer so the
+        // send reads memory this object owns for its whole lifetime;
+        // ~PerIoData frees it once the completion has been dequeued.  A zero-
+        // length write (write-interest registration) keeps buffer == nullptr,
+        // matching the prior behaviour.
+        if (nullptr != buf && 0 != size) {
+            ownedBuffer.assign(buf, buf + size);
+            buffer = ownedBuffer.data();
+        }
         wsaBuf.buf = buffer;
         wsaBuf.len = static_cast<ULONG>(bufferSize);
         GANL_IOCP_DEBUG(conn, "PerIoData created for Write operation with context, buffer="
@@ -276,8 +305,23 @@ namespace ganl {
 
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            sockets_[listenSocket] = { SocketType::Listener, nullptr, false, nullptr, "" };
-            listeners_[listenSocket] = { nullptr, false, 0, effectiveBacklog, options, boundFamily };
+            SocketInfo info{};
+            info.type = SocketType::Listener;
+            info.context = nullptr;
+            info.pendingRead = false;
+            info.activeReadBuffer = nullptr;
+            info.remoteAddress = "";
+            info.generation = nextGeneration_++;
+            sockets_[listenSocket] = info;
+            ListenerInfo li{};
+            li.context = nullptr;
+            li.isListening = false;
+            li.pendingAccepts = 0;
+            li.targetAccepts = 2;
+            li.backlog = effectiveBacklog;
+            li.options = options;
+            li.addressFamily = boundFamily;
+            listeners_[listenSocket] = li;
         }
 
         GANL_IOCP_DEBUG(listenSocket, "Listener created successfully");
@@ -356,18 +400,25 @@ namespace ganl {
             }
         }
 
-        // Mark as listening and post initial accept
+        // Mark as listening and post the accept pool (#1830: targetAccepts).
         {
             std::lock_guard<std::mutex> lock(mutex_);
             auto listenerIt = listeners_.find(listenSocket);
             if (listenerIt != listeners_.end()) {
                 listenerIt->second.isListening = true;
+                listenerIt->second.acceptOutage = false;
+                listenerIt->second.nextAcceptRetryMs = 0;
             }
         }
 
-        // Post an initial accept operation
-        if (!postAccept(listener, error)) {
-            GANL_IOCP_DEBUG(listenSocket, "Failed to post initial accept: " << getErrorString(error));
+        if (!ensureAcceptsPosted(listener, error)) {
+            GANL_IOCP_DEBUG(listenSocket, "Failed to post initial AcceptEx pool: "
+                << getErrorString(error));
+            std::lock_guard<std::mutex> lock(mutex_);
+            auto listenerIt = listeners_.find(listenSocket);
+            if (listenerIt != listeners_.end()) {
+                listenerIt->second.isListening = false;
+            }
             return false;
         }
 
@@ -382,6 +433,17 @@ namespace ganl {
         if (!initialized_) {
             GANL_IOCP_DEBUG(listenSocket, "Engine not initialized");
             return;
+        }
+
+        // Stop replenish retries before cancelling I/O (#1830).
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            auto it = listeners_.find(listenSocket);
+            if (it != listeners_.end()) {
+                it->second.isListening = false;
+                it->second.acceptOutage = false;
+                it->second.nextAcceptRetryMs = 0;
+            }
         }
 
         // Cancel all pending I/O operations on this socket
@@ -491,6 +553,7 @@ namespace ganl {
             return false;
         }
 
+        uint64_t gen = 0;
         // Check if it's a valid connection
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -511,18 +574,20 @@ namespace ganl {
             // Store the buffer reference and mark as having a pending read
             it->second.activeReadBuffer = &buffer;
             it->second.pendingRead = true;
+            gen = it->second.generation;
         }
 
-        // Create per-I/O data structure for IoBuffer-based read
+        // Create per-I/O data structure for IoBuffer-based read (owns recv storage)
         std::unique_ptr<PerIoData> perIoData = std::make_unique<PerIoData>(
             PerIoData::OpType::Read, conn, buffer, this);
+        perIoData->generation = gen;
 
         // Post WSARecv
         if (!postWSARecv(conn, perIoData.get(), error)) {
             // Reset pendingRead flag and buffer reference on failure
             std::lock_guard<std::mutex> lock(mutex_);
             auto it = sockets_.find(socket);
-            if (it != sockets_.end()) {
+            if (it != sockets_.end() && it->second.generation == gen) {
                 it->second.pendingRead = false;
                 it->second.activeReadBuffer = nullptr;
             }
@@ -547,6 +612,7 @@ namespace ganl {
             return false;
         }
 
+        uint64_t gen = 0;
         // Check if it's a valid connection
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -556,13 +622,16 @@ namespace ganl {
                 error = ERROR_INVALID_HANDLE;
                 return false;
             }
+            gen = it->second.generation;
         }
 
         // Create per-I/O data structure with user context
         // Note: For write operations, we use const_cast because WSASend takes non-const buffer
         // This is safe because WSASend won't modify the buffer, but the API requires non-const
+        // Owned copy of outbound bytes is taken inside the PerIoData write ctor (#796).
         std::unique_ptr<PerIoData> perIoData = std::make_unique<PerIoData>(
             PerIoData::OpType::Write, conn, const_cast<char*>(data), length, userContext, this);
+        perIoData->generation = gen;
 
         // Post WSASend
         if (!postWSASend(conn, perIoData.get(), error)) {
@@ -607,8 +676,10 @@ namespace ganl {
         // Check for timeout or critical IOCP error
         if (overlapped == nullptr) {
             if (lastError == WAIT_TIMEOUT) {
-                // GANL_IOCP_DEBUG(0, "GetQueuedCompletionStatus timed out."); // Can be noisy
-                return 0; // Timeout, no event
+                // No completion. Still retry AcceptEx for listeners that were
+                // left with none pending (#1830).
+                //
+                return recoverStarvedListeners(events, maxEvents, 0);
             }
             else {
                 // Critical error with the IOCP itself
@@ -649,33 +720,46 @@ namespace ganl {
             event.bytesTransferred = bytesTransferred;
             event.error = operationError;
 
-            // Get the context associated with this socket (Listener or Connection)
+            // Get the context associated with this socket (Listener or Connection).
+            // SOCKET values are reused after closesocket (#1832 ABA): a completion
+            // stamped with an older generation must not mutate the new entry or
+            // deliver events with the new ConnectionBase context.
             void* socketContext = nullptr;
             bool isConnection = false;
+            bool discardCompletion = false;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 auto it = sockets_.find(socket);
-                if (it != sockets_.end()) {
+                if (it == sockets_.end()) {
+                    GANL_IOCP_DEBUG(socket, "Warning: Completion received for unknown socket handle!");
+                    discardCompletion = true;
+                } else if (perIoData->opType != PerIoData::OpType::Accept
+                           && perIoData->generation != 0
+                           && perIoData->generation != it->second.generation) {
+                    GANL_IOCP_DEBUG(socket, "Stale completion generation "
+                        << perIoData->generation << " != live "
+                        << it->second.generation << "; discarding.");
+                    discardCompletion = true;
+                } else {
                     socketContext = it->second.context;
                     if (it->second.type == SocketType::Connection) {
                         isConnection = true;
                         // Reset pendingRead flag only for completed read operations on connections
                         if (perIoData->opType == PerIoData::OpType::Read) {
                             it->second.pendingRead = false;
+                            it->second.activeReadBuffer = nullptr;
                             GANL_IOCP_DEBUG(socket, "Reset pendingRead flag");
                         }
                     }
                 }
-                else {
-                    GANL_IOCP_DEBUG(socket, "Warning: Completion received for unknown socket handle!");
-                    // Socket might have been closed concurrently. Skip processing, clean up PerIoData below.
-                    delete perIoData; // Clean up the orphaned PerIoData
-                    // Try to dequeue the next completion without incrementing eventCount
-                    result = GetQueuedCompletionStatus(iocp_, &bytesTransferred, &completionKey, &overlapped, 0);
-                    lastError = GetLastError();
-                    if (overlapped == nullptr) break; // No more events ready now
-                    continue; // Process the next completion
-                }
+            }
+            if (discardCompletion) {
+                // PerIoData owns any WSARecv/WSASend storage; safe to free now.
+                delete perIoData;
+                result = GetQueuedCompletionStatus(iocp_, &bytesTransferred, &completionKey, &overlapped, 0);
+                lastError = GetLastError();
+                if (overlapped == nullptr) break;
+                continue;
             }
 
             // Process based on operation type
@@ -692,17 +776,19 @@ namespace ganl {
                 if (!readBuffer) {
                     GANL_IOCP_DEBUG(socket, "No IoBuffer associated with this read operation");
                 } else {
-                    // Set the buffer in the event so handleRead can commit the bytes.
-                    // Do NOT commitWrite here — CompletionConnection::handleRead
-                    // commits exactly bytesTransferred bytes to avoid double-counting.
-                    event.buffer = readBuffer;
-
-                    // Reset the active buffer reference in SocketInfo
-                    std::lock_guard<std::mutex> lock(mutex_);
-                    auto it = sockets_.find(socket);
-                    if (it != sockets_.end()) {
-                        it->second.activeReadBuffer = nullptr;
+                    // WSARecv wrote into PerIoData-owned storage (#1832).  Copy
+                    // into the caller's IoBuffer so CompletionConnection::handleRead
+                    // can commitWrite(bytesTransferred) as before.
+                    // Do NOT commitWrite here.
+                    if (result && bytesTransferred > 0 && !perIoData->ownedBuffer.empty()) {
+                        const size_t n = bytesTransferred;
+                        if (n <= readBuffer->writableBytes()
+                            && n <= perIoData->ownedBuffer.size()) {
+                            std::memcpy(readBuffer->writePtr(),
+                                        perIoData->ownedBuffer.data(), n);
+                        }
                     }
+                    event.buffer = readBuffer;
                 }
 
                 if (!result) { // Read failed
@@ -795,12 +881,19 @@ namespace ganl {
                         event.remoteAddress = getRemoteNetworkAddress(newConn); // Set the remote address
                         eventCount++;
 
-                        // --- IMPORTANT: Post the next AcceptEx ---
+                        // Replenish AcceptEx pool toward targetAccepts (#1830).
                         ErrorCode postAcceptError = 0;
-                        GANL_IOCP_DEBUG(listenSocket, "Posting next AcceptEx operation.");
-                        if (!postAccept(listenSocket, postAcceptError)) {
-                            GANL_IOCP_DEBUG(listenSocket, "CRITICAL: Failed to post next AcceptEx: " << getErrorString(postAcceptError) << ". Listener may stop accepting!");
-                            // Consider how to handle this - maybe close the listener?
+                        if (!ensureAcceptsPosted(listenSocket, postAcceptError)) {
+                            noteAcceptReplenishFailure(listenSocket, postAcceptError);
+                            if (eventCount < maxEvents) {
+                                IoEvent& outEv = events[eventCount++];
+                                outEv = IoEvent{};
+                                outEv.type = IoEventType::Error;
+                                outEv.listener = listenSocket;
+                                outEv.connection = InvalidConnectionHandle;
+                                outEv.context = socketContext;
+                                outEv.error = postAcceptError;
+                            }
                         }
 
                     }
@@ -815,45 +908,56 @@ namespace ganl {
                         event.error = acceptError; // The error from handleAcceptCompletion
                         eventCount++;
 
-                        // --- IMPORTANT: Still post the next AcceptEx ---
-                        // The listener socket itself is likely okay, so try to recover.
                         ErrorCode postAcceptError = 0;
-                        GANL_IOCP_DEBUG(listenSocket, "Posting next AcceptEx operation after handleAcceptCompletion failure.");
-                        if (!postAccept(listenSocket, postAcceptError)) {
-                            GANL_IOCP_DEBUG(listenSocket, "CRITICAL: Failed to post next AcceptEx: " << getErrorString(postAcceptError) << ". Listener may stop accepting!");
+                        if (!ensureAcceptsPosted(listenSocket, postAcceptError)) {
+                            noteAcceptReplenishFailure(listenSocket, postAcceptError);
                         }
                     }
                 }
                 else {
                     // --- AcceptEx FAILED ---
-                    // The initial AcceptEx call itself failed asynchronously.
-                    GANL_IOCP_DEBUG(listenSocket, "AcceptEx failed asynchronously: " << getErrorString(operationError) << ". Reporting Error event for listener.");
-                    event.type = IoEventType::Error;
-                    event.listener = listenSocket;
-                    event.connection = InvalidConnectionHandle;
-                    event.context = socketContext; // Listener's context
-                    event.error = operationError; // The error from AcceptEx completion
-                    eventCount++;
-
-                    // --- IMPORTANT: Post the next AcceptEx ---
-                    // Try to recover and keep listening.
-                    // Avoid error code WSAECONNRESET which might happen if client connects/disconnects quickly.
-                    if (operationError != WSAECONNRESET && operationError != WSAECONNABORTED) {
-                        ErrorCode postAcceptError = 0;
-                        GANL_IOCP_DEBUG(listenSocket, "Posting next AcceptEx operation after AcceptEx failure.");
-                        if (!postAccept(listenSocket, postAcceptError)) {
-                            GANL_IOCP_DEBUG(listenSocket, "CRITICAL: Failed to post next AcceptEx: " << getErrorString(postAcceptError) << ". Listener may stop accepting!");
+                    // The AcceptEx op completed with failure.  pendingAccepts
+                    // still counts this op until we drop it (#1830 accounting).
+                    {
+                        std::lock_guard<std::mutex> lock(mutex_);
+                        auto it = listeners_.find(listenSocket);
+                        if (it != listeners_.end() && it->second.pendingAccepts > 0) {
+                            it->second.pendingAccepts--;
                         }
                     }
-                    else {
-                        GANL_IOCP_DEBUG(listenSocket, "AcceptEx failed with WSAECONNRESET/WSAECONNABORTED. Not reporting error, posting next accept.");
-                        // Don't report error for simple resets, just post next accept.
-                        ErrorCode postAcceptError = 0;
-                        if (!postAccept(listenSocket, postAcceptError)) {
-                            GANL_IOCP_DEBUG(listenSocket, "CRITICAL: Failed to post next AcceptEx: " << getErrorString(postAcceptError) << ". Listener may stop accepting!");
+
+                    // WSAECONNRESET/ABORTED on accept is common noise; still
+                    // replenish, but do not surface a listener Error event.
+                    const bool quiet = (operationError == WSAECONNRESET
+                                        || operationError == WSAECONNABORTED);
+                    if (!quiet) {
+                        GANL_IOCP_DEBUG(listenSocket, "AcceptEx failed asynchronously: "
+                            << getErrorString(operationError));
+                        event.type = IoEventType::Error;
+                        event.listener = listenSocket;
+                        event.connection = InvalidConnectionHandle;
+                        event.context = socketContext;
+                        event.error = operationError;
+                        eventCount++;
+                    }
+
+                    ErrorCode postAcceptError = 0;
+                    if (!ensureAcceptsPosted(listenSocket, postAcceptError)) {
+                        noteAcceptReplenishFailure(listenSocket, postAcceptError);
+                        if (!quiet && eventCount < maxEvents) {
+                            // Already emitted AcceptEx error; optional second
+                            // event for replenish failure is skipped to avoid
+                            // event spam — recovery will retry on timeout.
+                        } else if (quiet && eventCount < maxEvents) {
+                            // Quiet accept abort but replenish failed: surface.
+                            IoEvent& outEv = events[eventCount++];
+                            outEv = IoEvent{};
+                            outEv.type = IoEventType::Error;
+                            outEv.listener = listenSocket;
+                            outEv.connection = InvalidConnectionHandle;
+                            outEv.context = socketContext;
+                            outEv.error = postAcceptError;
                         }
-                        // We need to consume the current failed completion without adding an event
-                        eventCount--; // Backtrack count since we are not adding an event
                     }
                 }
             } // End Accept scope
@@ -904,7 +1008,8 @@ namespace ganl {
 
         } while (true); // Loop continues as long as GQCS returns completions and eventCount < maxEvents
 
-        return eventCount;
+        // Retry AcceptEx for listeners left short after this batch (#1830).
+        return recoverStarvedListeners(events, maxEvents, eventCount);
     }
 
     std::string IocpNetworkEngine::getRemoteAddress(ConnectionHandle conn) {
@@ -1065,6 +1170,14 @@ namespace ganl {
 
         int addressFamily = AF_INET;
 
+        // Test hook: fail before any kernel work (#1830).
+        if (failNextPostAccepts_ > 0) {
+            failNextPostAccepts_--;
+            error = WSAENOBUFS;
+            GANL_IOCP_DEBUG(listenSocket, "postAccept fault-injection fail");
+            return false;
+        }
+
         // Check if listener is still active
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -1084,6 +1197,9 @@ namespace ganl {
         std::unique_ptr<PerIoData> perIoData = std::make_unique<PerIoData>(listener, this, addressFamily);
         if (perIoData->acceptSocket == INVALID_SOCKET) {
             error = WSAGetLastError();
+            if (error == 0) {
+                error = WSAENOBUFS;
+            }
 
             // Decrement pending accepts counter on failure
             std::lock_guard<std::mutex> lock(mutex_);
@@ -1126,8 +1242,145 @@ namespace ganl {
 
         // AcceptEx() operation is pending, release the PerIoData
         perIoData.release();
-
+        error = 0;
         return true;
+    }
+
+    bool IocpNetworkEngine::ensureAcceptsPosted(ListenerHandle listener, ErrorCode& error) {
+        error = 0;
+        SOCKET listenSocket = static_cast<SOCKET>(listener);
+
+        for (;;) {
+            int pending = 0;
+            int target = 1;
+            bool listening = false;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                auto it = listeners_.find(listenSocket);
+                if (it == listeners_.end() || !it->second.isListening) {
+                    error = ERROR_INVALID_HANDLE;
+                    return false;
+                }
+                pending = it->second.pendingAccepts;
+                target = it->second.targetAccepts;
+                listening = it->second.isListening;
+            }
+            if (!listening) {
+                error = ERROR_INVALID_HANDLE;
+                return false;
+            }
+            if (pending >= target) {
+                // Cleared outage if we already have a full pool.
+                std::lock_guard<std::mutex> lock(mutex_);
+                auto it = listeners_.find(listenSocket);
+                if (it != listeners_.end()) {
+                    it->second.acceptOutage = false;
+                    it->second.nextAcceptRetryMs = 0;
+                }
+                return true;
+            }
+
+            ErrorCode postErr = 0;
+            if (!postAccept(listener, postErr)) {
+                error = postErr;
+                return false;
+            }
+        }
+    }
+
+    void IocpNetworkEngine::noteAcceptReplenishFailure(ListenerHandle listener, ErrorCode error) {
+        SOCKET listenSocket = static_cast<SOCKET>(listener);
+        const ULONGLONG now = GetTickCount64();
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = listeners_.find(listenSocket);
+        if (it == listeners_.end() || !it->second.isListening) {
+            return;
+        }
+        it->second.lastAcceptPostError = error;
+        it->second.acceptOutage = (it->second.pendingAccepts == 0);
+        // Bounded backoff: 50ms, 100ms, 200ms… cap 1000ms.
+        ULONGLONG delay = 50;
+        if (it->second.nextAcceptRetryMs > now) {
+            // Already scheduled; leave the later deadline.
+            return;
+        }
+        // Escalate slightly when still in outage.
+        if (it->second.acceptOutage && it->second.nextAcceptRetryMs != 0) {
+            delay = 200;
+        }
+        if (delay > 1000) {
+            delay = 1000;
+        }
+        it->second.nextAcceptRetryMs = now + delay;
+        GANL_IOCP_DEBUG(listenSocket, "AcceptEx replenish failed (pending="
+            << it->second.pendingAccepts << "): " << getErrorString(error)
+            << "; retry after " << delay << "ms");
+    }
+
+    int IocpNetworkEngine::recoverStarvedListeners(IoEvent* events, int maxEvents, int eventCount) {
+        if (!initialized_ || events == nullptr || maxEvents <= 0) {
+            return eventCount;
+        }
+
+        const ULONGLONG now = GetTickCount64();
+        std::vector<SOCKET> candidates;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (auto& pair : listeners_) {
+                ListenerInfo& li = pair.second;
+                if (!li.isListening) {
+                    continue;
+                }
+                if (li.pendingAccepts >= li.targetAccepts) {
+                    continue;
+                }
+                // Always retry if completely starved; otherwise wait for backoff.
+                if (li.pendingAccepts == 0
+                    || now >= li.nextAcceptRetryMs
+                    || li.nextAcceptRetryMs == 0) {
+                    candidates.push_back(pair.first);
+                }
+            }
+        }
+
+        for (SOCKET listenSocket : candidates) {
+            ErrorCode err = 0;
+            if (ensureAcceptsPosted(listenSocket, err)) {
+                continue;
+            }
+            noteAcceptReplenishFailure(listenSocket, err);
+            // Emit Error only when fully starved so ops can see permanent risk.
+            bool starved = false;
+            void* ctx = nullptr;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                auto it = listeners_.find(listenSocket);
+                if (it != listeners_.end()) {
+                    starved = (it->second.pendingAccepts == 0 && it->second.isListening);
+                    ctx = it->second.context;
+                }
+            }
+            if (starved && eventCount < maxEvents) {
+                IoEvent& outEv = events[eventCount++];
+                outEv = IoEvent{};
+                outEv.type = IoEventType::Error;
+                outEv.listener = static_cast<ListenerHandle>(listenSocket);
+                outEv.connection = InvalidConnectionHandle;
+                outEv.context = ctx;
+                outEv.error = err;
+            }
+        }
+
+        return eventCount;
+    }
+
+    int IocpNetworkEngine::getPendingAcceptsForTest(ListenerHandle listener) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = listeners_.find(static_cast<SOCKET>(listener));
+        if (it == listeners_.end()) {
+            return -1;
+        }
+        return it->second.pendingAccepts;
     }
 
     ConnectionHandle IocpNetworkEngine::handleAcceptCompletion(PerIoData* perIoData, ErrorCode& error) {
@@ -1220,7 +1473,14 @@ namespace ganl {
         // --- Add socket to internal maps ---
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            sockets_[acceptSocket] = { SocketType::Connection, nullptr, false, nullptr, remoteAddress }; // Context starts as null
+            SocketInfo info{};
+            info.type = SocketType::Connection;
+            info.context = nullptr; // Associated later by caller
+            info.pendingRead = false;
+            info.activeReadBuffer = nullptr;
+            info.remoteAddress = remoteAddress;
+            info.generation = nextGeneration_++;
+            sockets_[acceptSocket] = info;
         }
 
         GANL_IOCP_DEBUG(acceptSocket, "Connection accepted successfully from " << remoteAddress);
@@ -1252,7 +1512,12 @@ namespace ganl {
         // If WSARecv returns SOCKET_ERROR and error is WSA_IO_PENDING, that's normal for async operation
         if (result == SOCKET_ERROR && (error = WSAGetLastError()) != ERROR_IO_PENDING) {
             GANL_IOCP_DEBUG(socket, "WSARecv failed: " << getErrorString(error));
-            delete perIoData; // Clean up on immediate failure
+            // Do NOT delete perIoData here: it is borrowed (the caller, postRead,
+            // owns it via std::unique_ptr and frees it on this false return).
+            // Deleting it here double-freed it (heap corruption on an immediate
+            // WSARecv failure such as a reset connection).  No IOCP completion
+            // is queued on immediate failure, so the caller's owner is the sole
+            // and correct deleter.
             return false;
         }
 
@@ -1277,11 +1542,16 @@ namespace ganl {
         // If WSASend returns SOCKET_ERROR and error is WSA_IO_PENDING, that's normal for async operation
         if (result == SOCKET_ERROR && (error = WSAGetLastError()) != ERROR_IO_PENDING) {
             GANL_IOCP_DEBUG(socket, "WSASend failed: " << getErrorString(error));
-            delete perIoData; // Clean up on immediate failure
+            // Do NOT delete perIoData here: it is borrowed (the caller, postWrite,
+            // owns it via std::unique_ptr and frees it on this false return).
+            // Deleting it here double-freed it (heap corruption on an immediate
+            // WSASend failure such as WSAENOBUFS or a reset connection).  No IOCP
+            // completion is queued on immediate failure, so the caller's owner is
+            // the sole and correct deleter.
             return false;
         }
 
         return true;
     }
 
-} // namespace ganl Return an Accept event
+} // namespace ganl
