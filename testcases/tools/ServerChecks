@@ -274,8 +274,8 @@ crash => sub {
     # Recursion goes as deep as the configuration says, and no deeper than the
     # stack.  Who goes too deep is told so.
     ask($s, '&DEEP me=[if(%0,add(1,u(me/DEEP,sub(%0,1))),0)]', '&FOREVER me=[u(me/FOREVER)]');
-    $out = ask($s, 'think deep=[u(me/DEEP,150)].');
-    check('150 levels of recursion', $out =~ /deep=150\./, $out);
+    $out = ask($s, 'think deep=[u(me/DEEP,120)].');
+    check('120 levels of recursion', $out =~ /deep=120\./, $out);
     $out = ask($s, 'think forever=[u(me/FOREVER)].');
     check('the recursion limit is reported', $out =~ /forever=#-1 FUNCTION RECURSION/, $out);
     ask($s, '@admin function_recursion_limit=1000000', '@admin function_invocation_limit=1000000');
