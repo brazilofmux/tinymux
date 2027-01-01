@@ -1283,8 +1283,7 @@ static void remove_added_command(CMDENT *old, const UTF8 *pCased, size_t nCased)
         }
     }
     MEMFREE(old->cmdname);
-    old->cmdname = nullptr;
-    MEMFREE(old);
+    delete old;
 }
 
 void do_delcommand

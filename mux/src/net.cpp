@@ -2610,7 +2610,19 @@ static bool check_connect(DESC *d, UTF8 *msg)
         welcome_user(d);
         STARTLOG(LOG_LOGIN | LOG_SECURITY, "CON", "BAD");
         buff = alloc_mbuf("check_conn.LOG.bad");
-        msg[150] = '\0';
+        size_t nmsg = strlen(reinterpret_cast<const char *>(msg));
+        if (150 < nmsg)
+        {
+            // Do not cut a character in two.
+            //
+            nmsg = 150;
+            while (  0 < nmsg
+                  && 0x80 == (msg[nmsg] & 0xC0))
+            {
+                nmsg--;
+            }
+            msg[nmsg] = '\0';
+        }
         mux_sprintf(buff, MBUF_SIZE, T("[%llu/%s] Failed connect: ‘%s’"), static_cast<unsigned long long>(d->socket), d->addr, msg);
         g_pILog->log_text(buff);
         free_mbuf(buff);
