@@ -1233,8 +1233,10 @@ void ReadinessConnection::handleRead(size_t bytesTransferred)
         success = false;
     }
     else if (potentialEOF) {
-        needsClose = true;
-        closeReason = DisconnectReason::UserQuit;
+        // Commands may have arrived together with the end, and they have not
+        // run yet.  The owner closes the connection when they have.
+        //
+        setPeerClosed();
         success = true; // EOF is not a processing error itself
     }
     else {

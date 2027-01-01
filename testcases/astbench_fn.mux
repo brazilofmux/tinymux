@@ -29,7 +29,9 @@
   &r.add me=[astbench(add(1,2),10)];
   &r.str me=[astbench(strcat(ab,cd),10)];
   &r.zero me=[astbench(add(1,2),0)];
-  &r.pre me=KEEPME[astbench(add(1,2),10)]
+  &r.pre me=KEEPME[astbench(add(1,2),10)];
+  &r.jit me=[if(strmatch(jitstats(),*eval_attempts=*),jit=*us ratio=*x,jit=declined ratio=n/a)];
+  &r.ratio me=[if(strmatch(jitstats(),*eval_attempts=*),ratio=?*.?x,ratio=n/a)]
 -
 #
 # Test Case #1 - astbench returns its report instead of aborting.
@@ -39,10 +41,14 @@
 # matching the us/x markers pins that the floating-point fields were
 # formatted rather than dropped.
 #
+# A build without the JIT says "jit=declined ratio=n/a" (#2133).  A build
+# with it must not, so the pattern depends on jitstats(), which exists only
+# there.
+#
 &tr.tc001 test_astbench_fn=
   @if cand(
-        strmatch(v(r.add), ast=*us jit=*us ratio=*x result=3),
-        strmatch(v(r.str), ast=*us jit=*us ratio=*x result=abcd)
+        strmatch(v(r.add), ast=*us [v(r.jit)] result=3),
+        strmatch(v(r.str), ast=*us [v(r.jit)] result=abcd)
       )=
   {
     @log smoke=TC001: astbench returns a formatted report. Succeeded.
@@ -60,14 +66,12 @@
 # the ast and ratio fields.  MUX wildcards are '*' and '?' only; '#' is a
 # literal here, which is why these use '?'.
 #
-# The values themselves are not asserted.  jit= is legitimately 0.00 on a
-# build without TINYMUX_JIT, and ratio= follows it, so pinning magnitudes
-# would make this fail on configuration rather than on behaviour.
+# The values themselves are not asserted, because they depend on the machine.
 #
 &tr.tc002 test_astbench_fn=
   @if cand(
         strmatch(v(r.add), ast=?*.??us *),
-        strmatch(v(r.add), *ratio=?*.?x *),
+        strmatch(v(r.add), *[v(r.ratio)] *),
         not(strmatch(v(r.add), *f*us*))
       )=
   {
@@ -109,7 +113,7 @@
 # otherwise: the report still looks perfectly well-formed.
 #
 &tr.tc004 test_astbench_fn=
-  @if strmatch(v(r.pre), KEEPMEast=*us jit=*us ratio=*x result=3)=
+  @if strmatch(v(r.pre), KEEPMEast=*us [v(r.jit)] result=3)=
   {
     @log smoke=TC004: astbench preserves preceding output. Succeeded.;
     @trig me/tr.done

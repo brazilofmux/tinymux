@@ -1822,7 +1822,11 @@ bool CMailMod::mail_to_player(dbref player, struct mail *mp)
     if (  ltaCreated.SetString(buf)
        && ltaMail.SetString(reinterpret_cast<const UTF8 *>(mp->time.c_str())))
     {
-        return ltaCreated <= ltaMail;
+        // The time of the mail has no fraction, so mail sent in the same
+        // second as the player was created looks older than the player.
+        //
+        ltaMail += time_1s;
+        return ltaCreated < ltaMail;
     }
     return false;
 }
@@ -1850,7 +1854,11 @@ bool CMailMod::mail_from_player(dbref player, struct mail *mp)
     if (  ltaCreated.SetString(buf)
        && ltaMail.SetString(reinterpret_cast<const UTF8 *>(mp->time.c_str())))
     {
-        return ltaCreated <= ltaMail;
+        // The time of the mail has no fraction, so mail sent in the same
+        // second as the player was created looks older than the player.
+        //
+        ltaMail += time_1s;
+        return ltaCreated < ltaMail;
     }
     return false;
 }

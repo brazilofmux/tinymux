@@ -4194,6 +4194,48 @@ static void dbconvert_info(int fmt, int flags, int ver)
     mux_fprintf(stderr, T(ENDLINE));
 }
 
+// Checking a flatfile needs a database, but it must not be the one of the
+// game.  This one is removed however DbConvert() returns.
+//
+class CScratchDatabase
+{
+public:
+    CScratchDatabase() = default;
+    CScratchDatabase(const CScratchDatabase &) = delete;
+    CScratchDatabase &operator=(const CScratchDatabase &) = delete;
+
+    const UTF8 *Use(const UTF8 *basename)
+    {
+        m_basename = reinterpret_cast<const char *>(basename);
+        m_basename += ".scratch";
+        Remove();
+        return reinterpret_cast<const UTF8 *>(m_basename.c_str());
+    }
+
+    ~CScratchDatabase()
+    {
+        if (!m_basename.empty())
+        {
+            // Windows does not remove a file that is open.
+            //
+            CLOSE;
+            Remove();
+        }
+    }
+
+private:
+    void Remove() const
+    {
+        for (const char *suffix : { ".sqlite", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal" })
+        {
+            const std::string path = m_basename + suffix;
+            RemoveFile(reinterpret_cast<const UTF8 *>(path.c_str()));
+        }
+    }
+
+    std::string m_basename;
+};
+
 MUX_RESULT CGameEngine::DbConvert(const UTF8 *infile, const UTF8 *outfile,
     const UTF8 *basename, bool bCheck, bool bLoad, bool bUnload,
     const UTF8 *comsys_file, const UTF8 *mail_file, bool bForce)
@@ -4243,6 +4285,23 @@ MUX_RESULT CGameEngine::DbConvert(const UTF8 *infile, const UTF8 *outfile,
     // Open the database
     //
     init_attrtab();
+
+    CScratchDatabase scratch;
+    if (nullptr != infile)
+    {
+        if (bUnload)
+        {
+            // The database is the input.  Reading a flatfile into it first
+            // would overwrite the game.
+            //
+            mux_fprintf(stderr, T("Ignoring -i %s: -u exports the SQLite database.\n"), infile);
+            infile = nullptr;
+        }
+        else if (bCheck)
+        {
+            basename = scratch.Use(basename);
+        }
+    }
 
     int cc = init_dbfile(basename);
     if (cc == HF_OPEN_STATUS_ERROR)

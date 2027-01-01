@@ -3795,7 +3795,13 @@ bool dump_restart_db(void)
     // are lost, which is the honest outcome when their state could not be
     // written, but the game comes up.
     //
-    mux_assert(mux_fopen(&f, T("restart.db.tmp"), T("wb")));
+    if (!mux_fopen(&f, T("restart.db.tmp"), T("wb")))
+    {
+        STARTLOG(LOG_ALWAYS, "RST", "DUMP");
+        g_pILog->log_text(T("Could not create restart.db.tmp; the restart will be declined."));
+        ENDLOG;
+        return false;
+    }
     mux_fprintf(f, T("+V%d\n"), version);
     putref(f, num_main_game_ports);
     for (int i = 0; i < num_main_game_ports; i++)

@@ -1238,6 +1238,55 @@ void do_listcommands(dbref player, dbref caller, dbref enactor, int eval,
     }
 }
 
+// Remove an @addcommand'ed command which has no associations left, and put the
+// built-in command of that name back, if there was one.
+//
+static void remove_added_command(CMDENT *old, const UTF8 *pCased, size_t nCased)
+{
+    delete old->addent;
+    old->addent = nullptr;
+
+    const std::vector<UTF8> vName(pCased, pCased + nCased);
+    std::vector<UTF8> vBackup(vName);
+    vBackup.insert(vBackup.begin(), 2, static_cast<UTF8>('_'));
+
+    mudstate.command_htab.erase(vName);
+    const auto itBackup = mudstate.command_htab.find(vBackup);
+    if (itBackup != mudstate.command_htab.end())
+    {
+        CMDENT *cmd = static_cast<CMDENT *>(itBackup->second);
+        const size_t nCmdName = strlen(reinterpret_cast<char *>(cmd->cmdname));
+        mudstate.command_htab.emplace(std::vector<UTF8>(cmd->cmdname, cmd->cmdname + nCmdName), cmd);
+        mudstate.command_htab.emplace(vName, cmd);
+        for (auto &[k, v] : mudstate.command_htab)
+        {
+            if (v == old)
+            {
+                v = cmd;
+            }
+        }
+    }
+    else
+    {
+        // An @alias for the command may still refer to it.
+        //
+        for (auto it = mudstate.command_htab.begin(); it != mudstate.command_htab.end(); )
+        {
+            if (it->second == old)
+            {
+                it = mudstate.command_htab.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+    }
+    MEMFREE(old->cmdname);
+    old->cmdname = nullptr;
+    MEMFREE(old);
+}
+
 void do_delcommand
 (
     dbref player,
@@ -1290,7 +1339,7 @@ void do_delcommand
     size_t nCased;
     UTF8  *pCased = mux_strlwr(name, nCased);
 
-    CMDENT *old, *cmd;
+    CMDENT *old;
     {
         auto it = mudstate.command_htab.find(std::vector<UTF8>(pCased, pCased + nCased));
         old = (it != mudstate.command_htab.end()) ? static_cast<CMDENT*>(it->second) : nullptr;
@@ -1299,54 +1348,11 @@ void do_delcommand
     if (  old
        && (old->callseq & CS_ADDED))
     {
-        UTF8 *p__Name = tprintf(T("__%s"), pCased);
-        size_t n__Name = strlen(reinterpret_cast<char *>(p__Name));
-
         if (command[0] == '\0')
         {
             // Delete all @addcommand'ed associations with the given name.
             //
-            delete old->addent;
-            old->addent = nullptr;
-            mudstate.command_htab.erase(std::vector<UTF8>(pCased, pCased + nCased));
-            {
-                auto it_cmd = mudstate.command_htab.find(std::vector<UTF8>(p__Name, p__Name + n__Name));
-                cmd = (it_cmd != mudstate.command_htab.end()) ? static_cast<CMDENT*>(it_cmd->second) : nullptr;
-            }
-            if (cmd)
-            {
-                size_t nCmdName = strlen(reinterpret_cast<char *>(cmd->cmdname));
-                mudstate.command_htab.emplace(std::vector<UTF8>(cmd->cmdname, cmd->cmdname + nCmdName), cmd);
-                if (strcmp(reinterpret_cast<char *>(pCased), reinterpret_cast<char *>(cmd->cmdname)) != 0)
-                {
-                    mudstate.command_htab.emplace(std::vector<UTF8>(pCased, pCased + nCased), cmd);
-                }
-
-                mudstate.command_htab.erase(std::vector<UTF8>(p__Name, p__Name + n__Name));
-                mudstate.command_htab.emplace(std::vector<UTF8>(p__Name, p__Name + n__Name), cmd);
-                for (auto &[k, v] : mudstate.command_htab) { if (v == old) v = cmd; }
-            }
-            else
-            {
-                // No backup command to restore. Remove all hash
-                // entries that still reference 'old'.
-                //
-                mudstate.command_htab.erase(std::vector<UTF8>(p__Name, p__Name + n__Name));
-                for (auto it2 = mudstate.command_htab.begin(); it2 != mudstate.command_htab.end(); )
-                {
-                    if (it2->second == old)
-                    {
-                        it2 = mudstate.command_htab.erase(it2);
-                    }
-                    else
-                    {
-                        ++it2;
-                    }
-                }
-            }
-            MEMFREE(old->cmdname);
-            old->cmdname = nullptr;
-            MEMFREE(old);
+            remove_added_command(old, pCased, nCased);
             old = nullptr;
             cache_prefix_cmds();
             notify(player, M_("Done."));
@@ -1363,32 +1369,7 @@ void do_delcommand
                     old->addent->erase(it);
                     if (old->addent->empty())
                     {
-                        delete old->addent;
-                        old->addent = nullptr;
-                        mudstate.command_htab.erase(std::vector<UTF8>(pCased, pCased + nCased));
-                        {
-                            auto it_cmd2 = mudstate.command_htab.find(std::vector<UTF8>(p__Name, p__Name + n__Name));
-                            cmd = (it_cmd2 != mudstate.command_htab.end()) ? static_cast<CMDENT*>(it_cmd2->second) : nullptr;
-                        }
-                        if (cmd)
-                        {
-                            size_t nCmdName = strlen(reinterpret_cast<char *>(cmd->cmdname));
-                            mudstate.command_htab.emplace(std::vector<UTF8>(cmd->cmdname, cmd->cmdname + nCmdName),
-                                cmd);
-                            if (strcmp(reinterpret_cast<char *>(pCased), reinterpret_cast<char *>(cmd->cmdname)) != 0)
-                            {
-                                mudstate.command_htab.emplace(std::vector<UTF8>(pCased, pCased + nCased),
-                                    cmd);
-                            }
-
-                            mudstate.command_htab.erase(std::vector<UTF8>(p__Name, p__Name + n__Name));
-                            mudstate.command_htab.emplace(std::vector<UTF8>(p__Name, p__Name + n__Name),
-                                cmd);
-                            for (auto &[k, v] : mudstate.command_htab) { if (v == old) v = cmd; }
-                        }
-                        MEMFREE(old->cmdname);
-                        old->cmdname = nullptr;
-                        MEMFREE(old);
+                        remove_added_command(old, pCased, nCased);
                         old = nullptr;
                     }
                     cache_prefix_cmds();
