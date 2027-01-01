@@ -5502,6 +5502,7 @@ static FUNCTION(fun_elock)
     else if (!locatable(executor, it, enactor))
     {
         safe_nothing(buff, bufc);
+        return;
     }
 
     // Get the victim and ensure we can do it.

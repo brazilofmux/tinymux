@@ -148,6 +148,7 @@ namespace
         if (addrLen <= d->address.maxaddrlen())
         {
             std::memcpy(d->address.sa(), res->ai_addr, addrLen);
+            canonicalize_sockaddr(&d->address);
         }
         mux_freeaddrinfo(res);
         return true;
@@ -168,6 +169,7 @@ namespace
         }
 
         std::memcpy(d->address.sa(), sa, static_cast<size_t>(len));
+        canonicalize_sockaddr(&d->address);
         return true;
     }
 

@@ -448,7 +448,11 @@ FUNCTION(fun_pose)
     }
 
     UTF8 *messageOrig = message;
-    UTF8 *messageNew = modSpeech(target, message, true, command);
+
+    // SPEECHMOD and SAYSTRING run with the rights of the target (#1107).
+    //
+    const bool bModSpeech = Controls(executor, target);
+    UTF8 *messageNew = bModSpeech ? modSpeech(target, message, true, command) : nullptr;
     if (messageNew)
     {
         message = messageNew;
@@ -467,7 +471,7 @@ FUNCTION(fun_pose)
     {
     case SAY_SAY:
         {
-            UTF8 *saystring = modSpeech(target, messageOrig, false, command);
+            UTF8 *saystring = bModSpeech ? modSpeech(target, messageOrig, false, command) : nullptr;
             if (saystring)
             {
                 safe_tprintf_str(buff, bufc, T("%s %s \xE2\x80\x9C%s\xE2\x80\x9D"),
@@ -2289,6 +2293,14 @@ FUNCTION(fun_mail)
             {
                 safe_noperm(buff, bufc);
             }
+            return;
+        }
+        else if (mudstate.nObjEvalNest)
+        {
+            // As below for two arguments: objeval() must not read the mail of
+            // the other player (#1106).
+            //
+            safe_noperm(buff, bufc);
             return;
         }
         else

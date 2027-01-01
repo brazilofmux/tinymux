@@ -1,0 +1,376 @@
+#!/usr/bin/env perl
+#
+#	ServerChecks - What the smoke tests cannot reach: crashes, restarts,
+#	connections, and what one player may do to another.
+#
+#	usage: cd testcases && ./tools/ServerChecks [bin-directory [group ...]]
+#
+#	Each group runs a server of its own, in a temporary directory, so that a
+#	crash in one of them does not hide the others.  The groups run at the same
+#	time, on SMOKE_PORT (or 2860) and the ports after it.
+#
+use strict;
+use warnings;
+use Cwd qw(abs_path);
+use File::Copy qw(copy);
+use File::Temp qw(tempdir);
+use IO::Select;
+use IO::Socket::INET;
+use POSIX qw(WNOHANG);
+
+my $bin  = abs_path(shift(@ARGV) // '../mux/game/bin');
+my $game = abs_path('../mux/game');
+my $port = $ENV{SMOKE_PORT} || 2860;
+die "Run this from the testcases directory.\n" unless defined $game && -r './tools/unformat.pl';
+die "Build the server first.\n" unless defined $bin && -x "$bin/netmux";
+
+my ($dir, $pid, $pass, $fail, $mark) = ('', 0, 0, 0, 0);
+my %buffer;
+
+# The prototype matters.  Without it a match that fails is an empty list, and
+# the detail takes its place.
+#
+sub check($$;$) {
+    my ($name, $ok, $detail) = @_;
+    if ($ok) {
+        $pass++;
+        print "ok - $name\n";
+    } else {
+        $fail++;
+        $detail //= '';
+        $detail =~ s/[^\x20-\x7E]+/ /g;
+        $detail = '...' . substr($detail, -200) if 200 < length($detail);
+        print "not ok - $name", ('' eq $detail ? '' : " [$detail]"), "\n";
+    }
+}
+
+sub start {
+    $pid = fork();
+    die $! unless defined $pid;
+    if (0 == $pid) {
+        chdir $dir or die $!;
+        $ENV{$_} = './bin' for qw(LD_LIBRARY_PATH DYLD_LIBRARY_PATH LIBPATH);
+        open(STDOUT, '>>', 'server.out');
+        open(STDERR, '>&', \*STDOUT);
+        exec './bin/netmux', '-c', 't.conf', '-p', 't.pid', '-e', 'd';
+        die $!;
+    }
+}
+
+# No Timeout: see Makesmoke.
+#
+sub dial {
+    return IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => $port,
+        Proto => 'tcp');
+}
+
+sub up {
+    for (1 .. 150) {
+        my $s = dial();
+        if ($s) {
+            $s->autoflush(1);
+            return $s;
+        }
+        select(undef, undef, undef, 0.1);
+    }
+    return undef;
+}
+
+sub alive {
+    return waitpid($pid, WNOHANG) == 0;
+}
+
+# Read until the pattern is there, or the connection closes, or time is up.
+#
+sub until_text {
+    my ($s, $re, $seconds) = @_;
+    my $sel = IO::Select->new($s);
+    my $deadline = time + ($seconds // 15);
+    $buffer{$s} //= '';
+    while ($buffer{$s} !~ $re && time < $deadline) {
+        next unless $sel->can_read(0.5);
+        last unless sysread($s, my $buf, 65536);
+        $buffer{$s} .= $buf;
+    }
+    my $out = $buffer{$s};
+    $buffer{$s} = '';
+    return $out;
+}
+
+# Send commands, and return what they print.
+#
+sub ask {
+    my ($s, @commands) = @_;
+    return '' unless $s;
+    $mark++;
+    print $s join("\n", @commands, "think ENDMARK$mark"), "\n";
+    my $out = until_text($s, qr/^ENDMARK$mark\r?\n/m);
+    $out =~ s/^ENDMARK$mark\r?\n//m;
+    return $out;
+}
+
+sub login {
+    my ($who, $password) = @_;
+    my $s = up() or return undef;
+    print $s "connect $who $password\n";
+    ask($s);
+    return $s;
+}
+
+# The server refuses @restart for a while after it has started.
+#
+sub restart {
+    my ($s) = @_;
+    my ($before) = ask($s, 'think n=[restarts()].') =~ /n=(\d+)\./;
+    for (1 .. 40) {
+        my $out = ask($s, '@restart');
+        my ($after) = ask($s, 'think n=[restarts()].') =~ /n=(\d+)\./;
+        return defined $after && $after == $before + 1 if $out !~ /just started/;
+        select(undef, undef, undef, 1);
+    }
+    return 0;
+}
+
+# Start the server again if it has died, so that the next check means something.
+#
+sub survivor {
+    my ($s) = @_;
+    return $s if alive();
+    start();
+    return login('#1', 'potrzebie');
+}
+
+my %groups = (
+crash => sub {
+    my $s = login('#1', 'potrzebie');
+    my $min = '-9223372036854775808,-1';
+    my $out = ask($s, "think A=[idiv($min)] B=[remainder($min)] C=[mod($min)] D=[floordiv($min)]");
+    check('the smallest number divided by -1', $out =~ /A=-9223372036854775808 B=0 C=0 D=-9223372036854775808/, $out);
+
+    $s = survivor($s);
+    my $n = 3000;
+    my $x = ('[' x $n) . 'ifelse(gt(%0,0),u(me/X,sub(%0,1)),bottom)' . (']' x $n);
+    ask($s, "&X me=$x", 'think [strlen(u(me/X,6))]', 'think [strlen(u(me/X,40))]');
+    $out = ask($s, 'think still=[add(1,2)]');
+    check('deep brackets do not exhaust the stack', $out =~ /still=3/, $out);
+    $out = ask($s, '&R me=[ifelse(gt(%0,0),u(me/R,sub(%0,1)),bottom)]', 'think deep=[u(me/R,200)]');
+    check('ordinary recursion still works', $out =~ /deep=bottom/, $out);
+
+    $s = survivor($s);
+    $out = ask($s, 'think [tr(abc)]', 'think [tr(abc,a)]', 'think tr=[tr(abc,a,b)]');
+    check('tr() wants three arguments', $out =~ /EXPECTS 3.*EXPECTS 3.*tr=bbc/s, $out);
+
+    $s = survivor($s);
+    $out = ask($s, '@dig/teleport Hall', '@open away=home', '@open loose', '@open back=#0', 'think rooms=[lrooms(here,2)].');
+    check('lrooms() skips exits without a room', $out =~ /rooms=#0\./, $out);
+
+    $s = survivor($s);
+    $out = ask($s, '&F me=x', (map { "\@set me/F=$_" }
+        qw(visual no_inherit no_command html regexp case no_parse wizard hidden no_name trace)),
+        'think flags=[strlen(flags(me/F))].', 'examine me/F');
+    check('an attribute with many flags', $out =~ /flags=11\..*F \[/s, $out);
+
+    $s = survivor($s);
+    $out = ask($s, '@list cache');
+    check('@list cache', $out =~ /Hit rate: \d+\.\d%/, $out);
+
+    $s = survivor($s);
+    ask($s, '@addcommand zap=me/F', '@admin alias=zz zap', '@delcommand zap', '@create Filler', 'zz');
+    $out = ask($s, 'zz', 'think still=1');
+    check('an alias of a deleted command', $out =~ /Huh\?.*still=1/s, $out);
+
+    $s = survivor($s);
+    ask($s, '@cdestroy nosuch');
+    $out = ask($s, 'think still=1');
+    check('@cdestroy of an unknown channel', $out =~ /still=1/, $out);
+
+    $s = survivor($s);
+    $out = ask($s, '@create Twin One', '@create Twin Two', 'drop Twin One', 'drop Twin Two', 'whisper Twin=hello', 'think still=1');
+    check('whisper to an ambiguous name', $out =~ /still=1/, $out);
+
+    $s = survivor($s);
+    my $raw = dial();
+    if ($raw) {
+        print $raw "\xFF\xFB\x27";
+        print $raw "\xFF\xFA\x27\x00\x00USER\x01" . ('A' x 45) . "\xFF\xF0";
+        print $raw "connect #1 potrzebie\n";
+        $out = ask($raw, 'think host=[first(host(me),@)].');
+        check('a long USER value is cut', $out =~ /host=A{1,10}\./, $out);
+    }
+    $out = ask($s, 'think still=1');
+    check('the server survived the long value', $out =~ /still=1/, $out);
+},
+
+access => sub {
+    my $s = login('#1', 'potrzebie');
+    ask($s, '@pcreate Joe=joepassword', '@pcreate Ann=annpassword', '@dig Den', '@teleport *Joe=Den',
+        '@set *Joe=builder', '@power *Joe=builder', '@give *Joe=5000', 'give Joe=5000',
+        '@teleport *Joe=#0', '@chown Den=*Ann');
+    my $joe = login('Joe', 'joepassword');
+    my $out = ask($joe, 'think who=[name(me)]');
+    check('a mortal is connected', $out =~ /who=Joe/, $out);
+
+    # A hook which is not evaluated still decides.
+    ask($s, '@create Hooks', '&P_@emit Hooks=0', '@set Hooks/P_@emit=no_eval',
+        '@admin hook_obj=[num(Hooks)]', '@admin hook_cmd=@emit permit');
+    $out = ask($joe, '@emit LEAKED');
+    check('a permit hook of 0 refuses', $out !~ /LEAKED/, $out);
+    ask($s, '&P_@emit Hooks=1', '@set Hooks/P_@emit=no_eval');
+    $out = ask($joe, '@emit ALLOWED');
+    check('a permit hook of 1 permits', $out =~ /ALLOWED/, $out);
+    ask($s, '@admin hook_cmd=@emit !permit');
+
+    # step() runs the attribute as its object, like map() and u().
+    ask($s, '@create Box', 'drop Box', '@set Box=visual', '&FN Box=[num(me)]', '@set Box/FN=visual',
+        'think [set(me,BOX:[num(Box)])]');
+    $out = ask($s, 'think step=[strmatch(step(Box/FN,a,1),get(me/BOX))].');
+    check('step() runs as the object', $out =~ /step=1\./, $out);
+
+    ask($s, '&SPEECHMOD *Ann=changed %0');
+    $out = ask($joe, 'think mortal=[pose(*Ann,:waves)].');
+    check('pose() does not run code as another player', $out =~ /mortal=Ann waves\./, $out);
+    $out = ask($s, 'think wizard=[pose(*Ann,:waves)].');
+    check('pose() still does for one in control', $out =~ /wizard=Ann changed waves\./, $out);
+
+    ask($s, '@mail/quick Ann/Subject=privatebody');
+    $out = ask($s, 'think count=[mail(Ann)]. body=[objeval(*Ann,mail(1))].');
+    check('objeval() does not read mail', $out =~ /count=0 1 0\./ && $out =~ /body=/ && $out !~ /privatebody/, $out);
+
+    # Joe may not open exits from a room of another player.
+    ask($s, '@teleport me=#0', '@open gate=#0', '@set gate=visual', '@teleport *Joe=Den');
+    my $before = ask($s, 'think exits=[words(lexits(#0))].');
+    $out = ask($s, '@set gate=visual', 'think gate=[num(gate)].');
+    my ($gate) = $out =~ /gate=(#\d+)\./;
+    $gate //= '#0';
+    ask($joe, "\@clone $gate", "\@clone/cost $gate=10");
+    my $after = ask($s, 'think exits=[words(lexits(#0))].');
+    check('@clone/cost does not open an exit in the room of another', $before eq $after && $gate ne '#0', "$before $after");
+
+    ask($s, '@teleport *Joe=#0', '@teleport *Ann=#0', '@set *Ann=dark', '@set *Ann=visual');
+    my $ann = login('Ann', 'annpassword');
+    $out = ask($joe, 'think f=[flags(*Ann)].');
+    check('a hidden player does not look connected', $out =~ /f=[^.]*D/ && $out !~ /f=[^.]*c/, $out);
+
+    ask($s, '@pcreate Zed=zedpassword', '@teleport *Zed=#0');
+    $out = ask($joe, 'look', 'whisper "Zed"=hello');
+    check('whisper to a quoted name that is not connected', $out =~ /not connected/ && $out !~ /You whisper/, $out);
+
+    # Rules with the same first address, and a server that listens for IPv6.
+    ask($s, '@admin forbid_site=127.0.0.0/8', '@admin permit_site=127.0.0.0/32');
+    my $raw = dial();
+    my $text = $raw ? until_text($raw, qr/connect/i, 3) : '';
+    check('a narrow rule does not lift a wide ban', $text !~ /create|WHO/i, $text);
+},
+
+restart => sub {
+    my $s = login('#1', 'potrzebie');
+    ask($s, '@pcreate Joe=joepassword', '@ccreate Public', '@ccreate Other', 'addcom pub=Public',
+        'comtitle pub=Boss', 'addcom oth=Other', 'pub first', '@mail/quick Joe/Subject=mailbody', '@mail/quick me/Mine=ownbody');
+    for my $n (1, 2) {
+        check("restart $n", restart($s));
+        my $out = ask($s, "pub after$n");
+        check("channel alias and title after restart $n", $out =~ /\[Public\] Boss.*after$n/, $out);
+        $out = ask($s, 'oth there');
+        check("second channel after restart $n", $out =~ /\[Other\].*there/, $out);
+        $out = ask($s, '@mail 1');
+        check("mail after restart $n", $out =~ /ownbody/, $out);
+    }
+
+    # The address is needed by the site rules, and is not in restart.db.
+    ask($s, '@admin suspect_site=127.0.0.0/8');
+    my $out = ask($s, 'think site=[siteinfo(Wizard)].');
+    my $fresh = login('Joe', 'joepassword');
+    my $out2 = ask($s, 'think site=[siteinfo(Joe)].');
+    check('site rules apply to a connection kept across a restart', $out =~ /site=([^.#]+)\./ && index($out2, "site=$1.") >= 0, "$out $out2");
+
+    # It must not go down if it cannot come back.
+    mkdir "$dir/restart.db.tmp";
+    print $s "\@restart\n";
+    $out = until_text($s, qr/cancelled|Restart finished/, 15);
+    rmdir "$dir/restart.db.tmp";
+    check('restart is cancelled when restart.db cannot be written', $out =~ /cancelled/, $out);
+    $out = ask($s, 'think still=1');
+    check('the game goes on', $out =~ /still=1/, $out);
+},
+);
+
+my @names = @ARGV ? @ARGV : sort keys %groups;
+my @children;
+$| = 1;
+for my $i (0 .. $#names) {
+    my $name = $names[$i];
+    die "No group $name.\n" unless $groups{$name};
+    my $child = open(my $pipe, '-|');
+    die $! unless defined $child;
+    if ($child) {
+        push @children, [$name, $pipe];
+        next;
+    }
+
+    $port += $i;
+    $SIG{PIPE} = 'IGNORE';
+    die "Something is already listening on port $port.  Set SMOKE_PORT.\n" if dial();
+    $dir = tempdir('serverchecks-XXXXXX', TMPDIR => 1, CLEANUP => !$ENV{KEEP});
+    mkdir "$dir/d" or die $!;
+    symlink $bin, "$dir/bin" or die $!;
+    symlink "$game/text", "$dir/text" or die $!;
+    copy("$game/$_", "$dir/$_") or die "$_: $!" for qw(alias.conf compat.conf);
+    open(my $conf, '>', "$dir/t.conf") or die $!;
+    print $conf <<"END";
+input_database	d/t.db
+output_database	d/t.db.new
+crash_database	d/t.db.CRASH
+mail_database	d/mail.db
+comsys_database	d/comsys.db
+port $port
+mud_name ServerChecks
+command_quota_increment 1000
+command_quota_max 1000
+include alias.conf
+include compat.conf
+END
+    close $conf;
+    start();
+    $groups{$name}->();
+
+    my $s = alive() ? up() : undef;
+    if ($s) {
+        print $s "connect #1 potrzebie\n\@shutdown\n";
+    }
+    my $gone = 0;
+    for (1 .. 50) {
+        last if $gone = (waitpid($pid, WNOHANG) != 0);
+        select(undef, undef, undef, 0.1);
+    }
+    unless ($gone) {
+        kill 'KILL', $pid;
+        waitpid($pid, 0);
+    }
+    print "# $dir\n" if $ENV{KEEP};
+    print "$pass passed, $fail failed.\n";
+    close STDOUT;
+    exit($fail ? 1 : 0);
+}
+
+my ($allpass, $allfail) = (0, 0);
+for (@children) {
+    my ($name, $pipe) = @$_;
+    my $counted = 0;
+    while (my $line = <$pipe>) {
+        if ($line =~ /^(\d+) passed, (\d+) failed\.$/) {
+            $allpass += $1;
+            $allfail += $2;
+            $counted = 1;
+        } else {
+            $line =~ s/^((?:not )?ok - )/$1$name: /;
+            print $line;
+        }
+    }
+    close $pipe;
+    unless ($counted) {
+        $allfail++;
+        print "not ok - $name: the group did not finish\n";
+    }
+}
+print "$allpass passed, $allfail failed.\n";
+exit($allfail ? 1 : 0);

@@ -580,9 +580,8 @@ static void look_exits(dbref player, dbref loc, const UTF8 *exit_name)
                     /* Copy the exit name into 'buff' */
                     if (Html(player))
                     {
-                        /* XXX The exit name needs to be HTML escaped. */
                         safe_str(T("<a xch_cmd=\""), buff, &e);
-                        safe_str(buff1, buff, &e);
+                        html_escape(buff1, buff, &e);
                         safe_str(T("\"> "), buff, &e);
                         html_escape(buff1, buff, &e);
                         safe_str(T(" </a>"), buff, &e);
@@ -745,13 +744,13 @@ static void look_contents(dbref player, dbref loc, const UTF8 *contents_name, in
                         switch (style)
                         {
                         case CONTENTS_LOCAL:
-                            safe_str(Moniker(thing), html_buff, &html_cp);
+                            html_escape(Moniker(thing), html_buff, &html_cp);
                             break;
 
                         case CONTENTS_NESTED:
-                            safe_str(Moniker(Location(thing)), html_buff, &html_cp);
+                            html_escape(Moniker(Location(thing)), html_buff, &html_cp);
                             safe_str(T("\xE2\x80\x99s "), html_buff, &html_cp);
-                            safe_str(Moniker(thing), html_buff, &html_cp);
+                            html_escape(Moniker(thing), html_buff, &html_cp);
                             break;
 
                         case CONTENTS_REMOTE:

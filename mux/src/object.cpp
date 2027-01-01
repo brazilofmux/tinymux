@@ -1264,7 +1264,18 @@ static void purge_going(void)
             }
             else
             {
+                // Everything the player owned goes to the destroyer, and the
+                // attribute may be out of date (#1183).
+                //
                 dbref player =  static_cast<dbref>(mux_atol(p));
+                if (!Good_owner(player))
+                {
+                    STARTLOG(LOG_PROBLEMS, "OBJ", "DAMAG");
+                    log_type_and_name(i);
+                    log_text(T(" has an invalid destroyer.  Using God."));
+                    ENDLOG;
+                    player = GOD;
+                }
                 destroy_player(player, i);
             }
             break;

@@ -74,11 +74,11 @@ static bool DecodeN(const int nType, size_t len, const UTF8 *p, in_addr_t *pu32)
             }
             else if ('A' <= ch && ch <= 'F')
             {
-                ul |= ch - 'A';
+                ul |= ch - 'A' + 10;
             }
             else if ('a' <= ch && ch <= 'f')
             {
-                ul |= ch - 'a';
+                ul |= ch - 'a' + 10;
             }
             else
             {
@@ -136,35 +136,27 @@ static bool DecodeN(const int nType, size_t len, const UTF8 *p, in_addr_t *pu32)
         {
             return false;
         }
+        // Accumulate in 64 bits.  A 32-bit product can wrap to a value which
+        // is larger than the one before it.
+        //
+        uint64_t acc = 0;
         while (len)
         {
             const auto ch = *p;
-            ul2 = ul;
-            ul  = (ul * 10) & 0xFFFFFFFFUL;
-            if (ul < ul2)
-            {
-                // Overflow
-                //
-                return false;
-            }
-            ul2 = ul;
-            if ('0' <= ch && ch <= '9')
-            {
-                ul += ch - '0';
-            }
-            else
+            if (  ch < '0'
+               || '9' < ch)
             {
                 return false;
             }
-            if (ul < ul2)
+            acc = 10 * acc + (ch - '0');
+            if (0xFFFFFFFFUL < acc)
             {
-                // Overflow
-                //
                 return false;
             }
             p++;
             len--;
         }
+        ul = static_cast<in_addr_t>(acc);
     }
     if (ul > decode_IPv4_table[nType].maxValue)
     {
@@ -385,13 +377,6 @@ mux_subnet::SubnetComparison mux_subnet::compare_to(mux_subnet *t) const
         //
         return SubnetComparison::kLessThan;
     }
-    else if (  *m_iaBase < *(t->m_iaBase)
-            && *(t->m_iaEnd) < *m_iaEnd)
-    {
-        // this contains t
-        //
-        return SubnetComparison::kContains;
-    }
     else if (  *m_iaBase == *(t->m_iaBase)
             && m_iLeadingBits == t->m_iLeadingBits)
     {
@@ -399,12 +384,58 @@ mux_subnet::SubnetComparison mux_subnet::compare_to(mux_subnet *t) const
         //
         return SubnetComparison::kEqual;
     }
+    else if (  !(*(t->m_iaBase) < *m_iaBase)
+            && !(*m_iaEnd < *(t->m_iaEnd)))
+    {
+        // this contains t.  They may share the first or the last address, as
+        // 10.0.0.0/8 and 10.0.0.0/24 do (#799).
+        //
+        return SubnetComparison::kContains;
+    }
     else
     {
         // this is contained by t
         //
         return SubnetComparison::kContainedBy;
     }
+}
+
+#if defined(HAVE_IN6_ADDR) && defined(HAVE_IN_ADDR)
+// A listener for both families reports an IPv4 client as ::ffff:a.b.c.d.
+// IN6_IS_ADDR_V4MAPPED is a macro on some systems and a function on Windows.
+//
+static bool is_mapped_IPv4(const struct in6_addr *pia6)
+{
+    static const unsigned char prefix[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF };
+    return 0 == memcmp(pia6->s6_addr, prefix, sizeof(prefix));
+}
+#endif
+
+// Replace ::ffff:a.b.c.d with a.b.c.d, and leave other addresses alone.
+//
+void canonicalize_sockaddr(MUX_SOCKADDR *msa)
+{
+#if defined(HAVE_SOCKADDR_IN6) && defined(HAVE_SOCKADDR_IN) && defined(HAVE_IN6_ADDR) && defined(HAVE_IN_ADDR)
+    if (AF_INET6 != msa->Family())
+    {
+        return;
+    }
+
+    struct sockaddr_in6 sin6;
+    memcpy(&sin6, msa->saro(), sizeof(sin6));
+    if (is_mapped_IPv4(&sin6.sin6_addr))
+    {
+        struct sockaddr_in sin;
+        memset(&sin, 0, sizeof(sin));
+        sin.sin_family = AF_INET;
+        sin.sin_port = sin6.sin6_port;
+        memcpy(&sin.sin_addr, sin6.sin6_addr.s6_addr + 12, sizeof(sin.sin_addr));
+        memset(msa->sa(), 0, msa->maxaddrlen());
+        memcpy(msa->sa(), &sin, sizeof(sin));
+    }
+#else
+    UNUSED_PARAMETER(msa);
+#endif
 }
 
 mux_subnet::SubnetComparison mux_subnet::compare_to(MUX_SOCKADDR *msa) const
@@ -427,7 +458,20 @@ mux_subnet::SubnetComparison mux_subnet::compare_to(MUX_SOCKADDR *msa) const
         {
             struct in6_addr ia6{};
             msa->get_address(&ia6);
-            ma = static_cast<mux_addr *>(new mux_in6_addr(&ia6));
+#if defined(HAVE_IN_ADDR)
+            if (is_mapped_IPv4(&ia6))
+            {
+                // Rules for IPv4 apply to it (#800).
+                //
+                struct in_addr ia{};
+                memcpy(&ia, ia6.s6_addr + 12, sizeof(ia));
+                ma = static_cast<mux_addr *>(new mux_in_addr(&ia));
+            }
+            else
+#endif
+            {
+                ma = static_cast<mux_addr *>(new mux_in6_addr(&ia6));
+            }
         }
         break;
 #endif
@@ -566,8 +610,25 @@ mux_subnet *parse_subnet(UTF8 *str, const dbref player, UTF8 *cmd)
         // read the value as int64_t.  128 is the widest prefix any family
         // accepts; the family-specific checks below still apply.
         //
+        // mux_atoi64 wraps as well, so more than three digits, not counting
+        // leading zeros, are refused first.
+        //
+        const UTF8 *pDigits = mask_txt;
+        while (  mux_isspace(*pDigits)
+              || '+' == *pDigits
+              || '0' == *pDigits)
+        {
+            pDigits++;
+        }
+        int nDigits = 0;
+        while (mux_isdigit(pDigits[nDigits]))
+        {
+            nDigits++;
+        }
+
         const int64_t nMaskBits = mux_atoi64(mask_txt);
-        if (  nMaskBits < 0
+        if (  3 < nDigits
+           || nMaskBits < 0
            || 128 < nMaskBits)
         {
             cf_log_syntax(player, cmd, T("Mask bits (%s) in CIDR IP prefix out of range."), mask_txt);

@@ -1432,6 +1432,14 @@ void do_pemit_list
 //
 static bool noisy_check_whisper_target(dbref executor, dbref target, int key)
 {
+    // The name may match more than one object.
+    //
+    if (!Good_obj(target))
+    {
+        notify(executor, T("I don\xE2\x80\x99t know who you mean!"));
+        return false;
+    }
+
     bool ok_to_do = false;
 
     if (  nearby(executor, target)
@@ -1580,27 +1588,19 @@ void do_pemit_whisper
                 }
 
                 dbref target = lookup_player(executor, p, true);
-                if (NOTHING != target)
-                {
-                    aPlayers[nPlayers++] = target;
-                }
-                else
+                if (NOTHING == target)
                 {
                     init_match(executor, p, NOTYPE);
                     match_neighbor();
                     target = match_result();
+                }
 
-                    if (NOTHING != target)
-                    {
-                        if (!noisy_check_whisper_target(executor, target, key))
-                        {
-                            continue;
-                        }
-                        else
-                        {
-                            aPlayers[nPlayers++] = target;
-                        }
-                    }
+                // Do not continue here, because p must advance (#858).
+                //
+                if (  NOTHING != target
+                   && noisy_check_whisper_target(executor, target, key))
+                {
+                    aPlayers[nPlayers++] = target;
                 }
 
                 if (q)

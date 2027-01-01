@@ -790,6 +790,15 @@ void do_clone
         key &= ~CLONE_FROM_PARENT;
     }
 
+    // A cloned exit opens from the location, whatever it costs (#855).
+    //
+    if (  isExit(thing)
+       && !Controls(executor, loc))
+    {
+        notify_quiet(executor, NOPERM_MESSAGE);
+        return;
+    }
+
     // Determine the cost of cloning
     //
     const dbref new_owner = (key & CLONE_PRESERVE) ? Owner(thing) : Owner(executor);
@@ -817,12 +826,6 @@ void do_clone
             break;
 
         case TYPE_EXIT:
-
-            if (!Controls(executor, loc))
-            {
-                notify_quiet(executor, NOPERM_MESSAGE);
-                return;
-            }
             cost = mudconf.digcost;
             break;
         }

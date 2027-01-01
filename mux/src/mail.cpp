@@ -1794,7 +1794,11 @@ bool mail_from_player(dbref player, struct mail *mp)
     if (  ltaCreated.SetString(pCreated)
        && ltaMail.SetString(mp->time))
     {
-        return ltaCreated <= ltaMail;
+        // The time of the mail has no fraction, so mail sent in the same
+        // second as the player was created looks older than the player.
+        //
+        ltaMail += time_1s;
+        return ltaCreated < ltaMail;
     }
     return false;
 }
@@ -1818,7 +1822,11 @@ bool mail_to_player(dbref player, struct mail *mp)
     if (  ltaCreated.SetString(pCreated)
        && ltaMail.SetString(mp->time))
     {
-        return ltaCreated <= ltaMail;
+        // The time of the mail has no fraction, so mail sent in the same
+        // second as the player was created looks older than the player.
+        //
+        ltaMail += time_1s;
+        return ltaCreated < ltaMail;
     }
     return false;
 }

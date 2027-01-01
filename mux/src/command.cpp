@@ -1194,7 +1194,10 @@ static bool process_hook(dbref executor, CMDENT *cmdp, int key, bool save_flg)
         {
             if ((aflags & AF_NOEVAL) || NoEval(mudconf.hook_obj))
             {
-                // NOEVAL hook content is data, not code -- treat as true.
+                // The content is data, not code.  It still decides, so that a
+                // permit hook of 0 refuses the command (#1280).
+                //
+                retval = xlate(atext);
             }
             else
             {

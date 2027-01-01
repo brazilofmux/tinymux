@@ -3667,6 +3667,12 @@ bool dump_restart_db(void)
     return true;
 }
 
+static void copy_restart_string(UTF8 *pDest, size_t nDest, const UTF8 *pSource)
+{
+    mux_strncpy(pDest, pSource, nDest - 1);
+}
+
+
 void load_restart_db(void)
 {
     FILE *f;
@@ -3778,6 +3784,18 @@ void load_restart_db(void)
         d->raw_codepoint_length = 0;
         d->ttype = nullptr;
         d->encoding = mudconf.default_charset;
+        d->charset_request_pending = false;
+        d->retries_left = mudconf.retry_limit;
+
+        // The site rules need the address, and it is not in the file.  Without
+        // it no rule would match, so the connection is dropped, but only after
+        // the rest of its record has been read (#1039, #1141).
+        //
+        memset(d->address.sa(), 0, d->address.maxaddrlen());
+        socklen_t nAddress = static_cast<socklen_t>(d->address.maxaddrlen());
+        const bool bHaveAddress = (0 == getpeername(d->socket, d->address.sa(), &nAddress));
+        canonicalize_sockaddr(&d->address);
+
         if (3 <= version)
         {
             d->raw_input_state              = getref(f);
@@ -3855,17 +3873,17 @@ void load_restart_db(void)
             // Host address.
             //
             pBufferUnicode = reinterpret_cast<UTF8 *>(getstring_noalloc(f, true, &nBufferUnicode));
-            memcpy(d->addr, pBufferUnicode, nBufferUnicode+1);
+            copy_restart_string(d->addr, sizeof(d->addr), pBufferUnicode);
 
             // Doing.
             //
             pBufferUnicode = reinterpret_cast<UTF8 *>(getstring_noalloc(f, true, &nBufferUnicode));
-            memcpy(d->doing, pBufferUnicode, nBufferUnicode+1);
+            copy_restart_string(d->doing, sizeof(d->doing), pBufferUnicode);
 
             // User name.
             //
             pBufferUnicode = reinterpret_cast<UTF8 *>(getstring_noalloc(f, true, &nBufferUnicode));
-            memcpy(d->username, pBufferUnicode, nBufferUnicode+1);
+            copy_restart_string(d->username, sizeof(d->username), pBufferUnicode);
         }
         else
         {
@@ -3904,19 +3922,19 @@ void load_restart_db(void)
             //
             pBufferLatin1 = reinterpret_cast<char *>(getstring_noalloc(f, true, &nBufferLatin1));
             pBufferUnicode = ConvertToUTF8(pBufferLatin1, &nBufferUnicode);
-            memcpy(d->addr, pBufferUnicode, nBufferUnicode+1);
+            copy_restart_string(d->addr, sizeof(d->addr), pBufferUnicode);
 
             // Doing.
             //
             pBufferLatin1 = reinterpret_cast<char *>(getstring_noalloc(f, true, &nBufferLatin1));
             pBufferUnicode = ConvertToUTF8(pBufferLatin1, &nBufferUnicode);
-            memcpy(d->doing, pBufferUnicode, nBufferUnicode+1);
+            copy_restart_string(d->doing, sizeof(d->doing), pBufferUnicode);
 
             // User name.
             //
             pBufferLatin1 = reinterpret_cast<char *>(getstring_noalloc(f, true, &nBufferLatin1));
             pBufferUnicode = ConvertToUTF8(pBufferLatin1, &nBufferUnicode);
-            memcpy(d->username, pBufferUnicode, nBufferUnicode+1);
+            copy_restart_string(d->username, sizeof(d->username), pBufferUnicode);
         }
 
         d->output_size = 0;
@@ -3930,6 +3948,33 @@ void load_restart_db(void)
         d->nOption = 0;
         d->quota = mudconf.cmd_quota_max;
         d->program_data = nullptr;
+        d->negotiated_encoding = d->encoding;
+
+        if (!bHaveAddress)
+        {
+            STARTLOG(LOG_ALWAYS, "NET", "RSTRT");
+            log_text(T("Dropped a connection whose address is not available: "));
+            log_text(d->addr);
+            ENDLOG;
+
+            SOCKET_CLOSE(d->socket);
+            DebugTotalSockets--;
+            if (nullptr != d->output_prefix)
+            {
+                free_lbuf(d->output_prefix);
+            }
+            if (nullptr != d->output_suffix)
+            {
+                free_lbuf(d->output_suffix);
+            }
+            if (nullptr != d->ttype)
+            {
+                MEMFREE(d->ttype);
+            }
+            destroy_desc(d);
+            free_desc(d);
+            continue;
+        }
 
         auto it = mudstate.descriptors_list.insert(mudstate.descriptors_list.end(), d);
         mudstate.descriptors_map.insert(make_pair(d, it));

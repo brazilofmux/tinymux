@@ -630,6 +630,8 @@ private:
 };
 #endif
 
+void canonicalize_sockaddr(mux_sockaddr *msa);
+
 typedef struct addrinfo MUX_ADDRINFO;
 
 #endif // !CONFIG_H

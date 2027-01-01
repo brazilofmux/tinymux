@@ -880,12 +880,12 @@ UTF8 *decode_flags(dbref player, FLAGSET *fs)
                 continue;
             }
 
-            // Don't show CONNECT on dark wizards to mortals
+            // Don't show CONNECT on hidden players to mortals (#1184).
             //
             if (  flagtype == TYPE_PLAYER
                && fbe->flagflag == FLAG_WORD2
                && fbe->flagvalue == CONNECTED
-               && (fs->word[FLAG_WORD1] & (WIZARD | DARK)) == (WIZARD | DARK)
+               && (fs->word[FLAG_WORD1] & DARK)
                && !See_Hidden(player))
             {
                 continue;

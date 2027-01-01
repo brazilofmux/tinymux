@@ -1155,7 +1155,19 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
                                     }
                                     else if (mux_stricmp(varname, T("USER")) == 0)
                                     {
-                                        memcpy(d->username, varval, nVarval + 1);
+                                        // The client chooses the value, and it is
+                                        // shown to others.  Keep what fits.
+                                        //
+                                        size_t nUser = 0;
+                                        for (size_t iUser = 0; iUser < nVarval && nUser < sizeof(d->username) - 1; iUser++)
+                                        {
+                                            if (  0x20 < varval[iUser]
+                                               && varval[iUser] < 0x7F)
+                                            {
+                                                d->username[nUser++] = varval[iUser];
+                                            }
+                                        }
+                                        d->username[nUser] = '\0';
                                     }
 
                                     // We can also get 'DISPLAY' here if we were
