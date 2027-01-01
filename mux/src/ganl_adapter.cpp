@@ -2198,32 +2198,6 @@ void GanlAdapter::process_tinyMUX_tasks() {
         }
     }
 
-    // Close the connections whose client is gone and has nothing left to run
-    // or to send.
-    //
-    std::vector<std::shared_ptr<ganl::ConnectionBase>> finished;
-    for (const auto& entry : handle_to_conn_)
-    {
-        if (  entry.second
-           && entry.second->peerClosed()
-           && entry.second->getState() != ganl::ConnectionState::Closing
-           && entry.second->getState() != ganl::ConnectionState::Closed)
-        {
-            DESC* d = get_desc(entry.first);
-            if (  (  nullptr == d
-                  || (  d->input_queue.empty()
-                     && d->output_queue.empty()))
-               && !entry.second->hasPendingOutput())
-            {
-                finished.push_back(entry.second);
-            }
-        }
-    }
-    for (const auto& conn : finished)
-    {
-        conn->close(ganl::DisconnectReason::UserQuit);
-    }
-
     // Periodic socket-accounting breadcrumb for fd/socket leak diagnosis.
     log_socket_stats(false);
 

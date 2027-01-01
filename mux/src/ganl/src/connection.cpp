@@ -1066,10 +1066,10 @@ void ReadinessConnection::handleRead(size_t bytesTransferred)
         success = false;
     }
     else if (potentialEOF) {
-        // Text may have arrived together with the end.  Process it below; the
-        // owner closes the connection when the commands in it have run.
+        // The client is gone, and so is what it sent but has not run yet.
         //
-        setPeerClosed();
+        needsClose = true;
+        closeReason = DisconnectReason::UserQuit;
         success = true;
     }
     else {

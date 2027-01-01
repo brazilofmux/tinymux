@@ -15,7 +15,9 @@ use Cwd qw(abs_path);
 use File::Copy qw(copy);
 use File::Temp qw(tempdir);
 use IO::Select;
+use IO::Handle;
 use IO::Socket::INET;
+use Socket;
 use POSIX qw(WNOHANG);
 
 my $bin  = abs_path(shift(@ARGV) // '../mux/game/bin');
@@ -319,17 +321,59 @@ network => sub {
     my $s = login('#1', 'potrzebie');
     ask($s, '@pcreate Joe=joepassword', '@pcreate Ann=annpassword');
 
-    # Commands which arrive together with the end of the connection.
-    my $raw = dial();
+    # What a client sent is dropped when it goes, if it has not run yet.  There
+    # are more commands here than the quota lets run at once.
+    my $raw = login('Joe', 'joepassword');
+    ask($raw, '&RAN me=0');
     my $began = time;
-    print $raw "connect Joe joepassword\nthink first\nthink last[add(1,1)]\n";
+    print $raw "think x\n" x 300, "&RAN me=LAST\n";
     shutdown($raw, 1);
-    my $out = until_text($raw, qr/last2/, 5);
-    check('commands sent before the end still run', $out =~ /first.*last2/s, $out);
     until_text($raw, qr/never there/, 5);
     check('the server closes its side', time - $began < 5);
-    $out = ask($s, 'think who=[words(lwho())].');
+    my $out = ask($s, 'think who=[words(lwho())].');
     check('the player is gone', $out =~ /who=1\./, $out);
+    select(undef, undef, undef, 2);
+    $out = ask($s, 'think ran=[get(*Joe/RAN)].');
+    check('commands of a client which is gone do not run', $out =~ /ran=/ && $out !~ /LAST/, $out);
+
+    # Somebody who floods, and never reads, is gone as soon as they are booted.
+    for my $how ('@boot', '@toad') {
+        ask($s, '@pcreate Fay=faypassword');
+        # A small window, or the system takes all of the output for her.
+        socket(my $fay, PF_INET, SOCK_STREAM, 0) or die $!;
+        setsockopt($fay, SOL_SOCKET, SO_RCVBUF, pack('l', 4096));
+        connect($fay, sockaddr_in($port, inet_aton('127.0.0.1'))) or die $!;
+        syswrite($fay, "connect Fay faypassword\n" . "think [repeat(x,7900)]\n" x 100 . "think x\n" x 300);
+        select(undef, undef, undef, 2);
+        $out = ask($s, 'think who=[words(lwho())].');
+        check("$how: the flood is connected", $out =~ /who=2\./, $out);
+        ask($s, "$how *Fay");
+        $out = ask($s, 'think who=[words(lwho())].');
+        check("$how: gone at once", $out =~ /who=1\./, $out);
+        IO::Handle::blocking($fay, 0);
+        my ($ended, $end) = (0, time + 12);
+        select(undef, undef, undef, 7);
+        while (!$ended && time < $end) {
+            my $n = sysread($fay, my $buf, 65536);
+            $ended = 1 if (defined $n && 0 == $n) || (!defined $n && !$!{EAGAIN});
+            select(undef, undef, undef, 0.05) if !defined $n;
+        }
+        check("$how: the connection is closed", $ended);
+        close($fay);
+    }
+
+    # Who leaves, and reads, gets all of the output.
+    $raw = login('Joe', 'joepassword');
+    print $raw "think [repeat(x,7900)]\n" x 5, "think LASTLINE\nQUIT\n";
+    $out = until_text($raw, qr/never there/, 5);
+    check('QUIT sends the last output', 39500 == ($out =~ tr/x//) && $out =~ /LASTLINE/,
+        length($out));
+
+    $raw = login('Joe', 'joepassword');
+    print $raw "OUTPUTSUFFIX after\n\@boot me\nthink x\n";
+    until_text($raw, qr/never there/, 5);
+    $out = ask($s, 'think who=[words(lwho())].');
+    check('a player may boot themselves', $out =~ /who=1\./ && alive(), $out);
 
     my $ann = login('Ann', 'annpassword');
     $out = ask($s, 'think who=[words(lwho())].');
