@@ -40,6 +40,8 @@ did.
 
 ## Other fixes:
 
+ - The server no longer hangs when it exits just after it starts, as with
+   `netmux -v` or when the configuration file is missing.
  - A command removed by `@delcommand` is released the way it was
    allocated.
 
