@@ -29,4 +29,4 @@ case $# in
 	*)	echo Usage: $0 'basename source_file [log_file]'; exit 1 ;;
 esac
 
-exit 0
+exit $?

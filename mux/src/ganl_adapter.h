@@ -58,6 +58,11 @@ public:
     //
     void prepare_for_restart_panic();
 
+    // Only the first step: fill main_game_ports[] for dump_restart_db().
+    //
+    void record_listeners_for_restart();
+    void close_tls_for_restart();
+
     void run_main_loop();
 
     bool restarting_{false};

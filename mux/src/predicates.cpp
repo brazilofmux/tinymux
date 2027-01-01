@@ -1686,6 +1686,22 @@ void do_restart(dbref executor, dbref caller, dbref enactor, int eval, int key)
         return;
     }
 
+#if defined(HAVE_WORKING_FORK)
+    // Write restart.db while the game is still whole, so that a full disk only
+    // costs the restart (#2043).  It leaves TLS connections out by itself.
+    //
+    g_GanlAdapter.record_listeners_for_restart();
+    if (!dump_restart_db())
+    {
+        notify(executor, T("Could not write restart.db. Restart cancelled."));
+        STARTLOG(LOG_ALWAYS, "WIZ", "RSTRT");
+        log_text(T("Could not write restart.db. Restart cancelled for "));
+        log_name(executor);
+        ENDLOG;
+        return;
+    }
+#endif // HAVE_WORKING_FORK
+
 #ifdef UNIX_SSL
     raw_broadcast(0, T("GAME: Restart by %s, please wait.  (All SSL connections will be dropped.)"), Moniker(Owner(executor)));
 #else
@@ -1718,10 +1734,6 @@ void do_restart(dbref executor, dbref caller, dbref enactor, int eval, int key)
 #if defined(WINDOWS_PROCESSES)
     exit(12345678);
 #elif defined(UNIX_PROCESSES)
-#if defined(HAVE_WORKING_FORK)
-    dump_restart_db();
-#endif // HAVE_WORKING_FORK
-
     Log.StopLogging();
 
 #ifdef GAME_DOOFERMUX

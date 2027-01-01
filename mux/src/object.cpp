@@ -103,33 +103,6 @@ static bool sqlite_refresh_cached_attributes_in_sqlite(void)
     return true;
 }
 
-// Clear SQLite tables/meta after failed create-object reconcile attempts.
-//
-static bool sqlite_clear_after_reconcile_failure(CSQLiteDB &sqldb)
-{
-    if (!sqldb.Begin())
-    {
-        sqldb.Rollback();
-        if (!sqldb.Begin())
-        {
-            return false;
-        }
-    }
-
-    if (  !sqldb.ClearAttributes()
-       || !sqldb.ClearObjectTable()
-       || !sqldb.ClearAttrNames()
-       || !sqldb.PutMeta("attr_next", A_USER_START)
-       || !sqldb.PutMeta("db_top", 0)
-       || !sqldb.PutMeta("record_players", 0)
-       || !sqldb.Commit())
-    {
-        sqldb.Rollback();
-        return false;
-    }
-    return true;
-}
-
 // Force a newly-created object slot back to a reusable clean shape even
 // if backend attr deletes fail during teardown.
 //
@@ -268,14 +241,11 @@ static void reconcile_failed_create_backend(dbref obj)
         bRecovered = bRecovered && sqlite_sync_runtime();
         if (!bRecovered)
         {
-            if (!sqlite_clear_after_reconcile_failure(sqldb))
-            {
-                STARTLOG(LOG_ALWAYS, "DB", "OBJSYNC");
-                log_text(T("create_obj failed-cleanup fallback SQLite clear failed."));
-                ENDLOG;
-            }
+            // #1179: Leave SQLite as it is.  This used to delete every object
+            // and attribute, so one failed write could cost the whole game.
+            //
             STARTLOG(LOG_ALWAYS, "DB", "OBJSYNC");
-            log_text(T("create_obj failed-cleanup fallback cached refresh/sync failed."));
+            log_text(T("create_obj failed-cleanup fallback cached refresh/sync failed. The database file was left as it is. Look for a full disk."));
             ENDLOG;
         }
     }

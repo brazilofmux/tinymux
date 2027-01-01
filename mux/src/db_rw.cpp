@@ -326,6 +326,14 @@ static bool get_list(FILE *f, dbref i)
 
             break;
 
+        case EOF:
+
+            // Without this, a truncated file is read forever.
+            //
+            free_lbuf(buff);
+            Log.tinyprintf(T("Unexpected end of file in the attributes of object %d" ENDLINE), i);
+            return false;
+
         case '<':   // end of list
 
             free_lbuf(buff);

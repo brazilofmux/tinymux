@@ -3561,15 +3561,22 @@ void ReleaseAllResources(dbref obj)
 
 #if defined(HAVE_WORKING_FORK)
 /* ---------------------------------------------------------------------------
- * dump_restart_db: Writes out socket information.
+ * dump_restart_db: Writes out socket information.  Returns false if that
+ * failed, and then leaves no file.
  */
-void dump_restart_db(void)
+bool dump_restart_db(void)
 {
     FILE *f;
     DESC *d;
     int version = 5;
 
-    mux_assert(mux_fopen(&f, T("restart.db"), T("wb")));
+    // Publish only a file that was written completely (#2041).  A truncated
+    // one reads as zero ports, and the next process exits.
+    //
+    if (!mux_fopen(&f, T("restart.db.tmp"), T("wb")))
+    {
+        return false;
+    }
     mux_fprintf(f, T("+V%d\n"), version);
     putref(f, num_main_game_ports);
     for (int i = 0; i < num_main_game_ports; i++)
@@ -3646,7 +3653,18 @@ void dump_restart_db(void)
     }
     putref(f, 0);
 
-    fclose(f);
+    bool bWritten = (0 == ferror(f));
+    if (0 != fclose(f))
+    {
+        bWritten = false;
+    }
+    if (  !bWritten
+       || 0 != rename("restart.db.tmp", "restart.db"))
+    {
+        remove("restart.db.tmp");
+        return false;
+    }
+    return true;
 }
 
 void load_restart_db(void)

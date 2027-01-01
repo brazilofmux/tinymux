@@ -1501,8 +1501,8 @@ static DUMP_PROCEDURE DumpProcedures[NUM_DUMP_TYPES] =
     { nullptr,          T(""),     false, 0,                             T("") }, // 0 -- Handled specially.
     { &mudconf.crashdb, T(""),     false, UNLOAD_VERSION | UNLOAD_FLAGS, T("Opening crash file") }, // 1
     { &mudconf.indb,    T(""),     true,  OUTPUT_VERSION | OUTPUT_FLAGS, T("Opening input file") }, // 2
-    { &mudconf.indb,   T(".FLAT"), false, UNLOAD_VERSION | UNLOAD_FLAGS, T("Opening flatfile")   }, // 3
-    { &mudconf.indb,   T(".SIG"),  false, UNLOAD_VERSION | UNLOAD_FLAGS, T("Opening signalled flatfile")}  // 4
+    { &mudconf.indb,   T(".FLAT"), true,  UNLOAD_VERSION | UNLOAD_FLAGS, T("Opening flatfile")   }, // 3
+    { &mudconf.indb,   T(".SIG"),  true,  UNLOAD_VERSION | UNLOAD_FLAGS, T("Opening signalled flatfile")}  // 4
 };
 
 void dump_database_internal(int dump_type)
@@ -1578,15 +1578,40 @@ void dump_database_internal(int dump_type)
             {
                 DebugTotalFiles++;
                 setvbuf(f, nullptr, _IOFBF, 16384);
+                atr_enum_failures_reset();
                 db_write(f, F_MUX, dp->fType);
+
+                // #1869: db_write() reports neither a write error nor an
+                // object whose attributes it could not read.
+                //
+                bool bComplete = (  0 == ferror(f)
+                                 && 0 == atr_enum_failure_count());
                 if (fclose(f) == 0)
                 {
                     DebugTotalFiles--;
                 }
+                else
+                {
+                    bComplete = false;
+                }
 
                 if (dp->bUseTemporary)
                 {
-                    ReplaceFile(tmpfile, outfn);
+                    if (bComplete)
+                    {
+                        bComplete = (0 == ReplaceFile(tmpfile, outfn));
+                    }
+                    if (!bComplete)
+                    {
+                        RemoveFile(tmpfile);
+                    }
+                }
+
+                if (!bComplete)
+                {
+                    STARTLOG(LOG_ALWAYS, "DMP", "FAIL");
+                    log_printf(T("Could not write a complete %s. The previous file was kept."), outfn);
+                    ENDLOG;
                 }
             }
             else
@@ -2325,6 +2350,22 @@ static bool standalone_unload = false;
 static const UTF8 *standalone_comsys_file = nullptr;
 static const UTF8 *standalone_mail_file = nullptr;
 
+// Checking or converting a flatfile needs a database, but it must not be the
+// one of the game.
+//
+static UTF8 scratch_basename[SIZEOF_PATHNAME];
+static void remove_scratch_database(void)
+{
+    static const UTF8 *suffixes[] =
+        { T(".sqlite"), T(".sqlite-wal"), T(".sqlite-shm"), T(".sqlite-journal") };
+    for (const UTF8 *suffix : suffixes)
+    {
+        UTF8 path[SIZEOF_PATHNAME + 32];
+        mux_sprintf(path, sizeof(path), T("%s%s"), scratch_basename, suffix);
+        RemoveFile(path);
+    }
+}
+
 static void dbconvert(void)
 {
     int setflags, clrflags, ver;
@@ -2370,6 +2411,25 @@ static void dbconvert(void)
     // Open the database
     //
     init_attrtab();
+
+    if (nullptr != standalone_infile)
+    {
+        if (standalone_unload)
+        {
+            // The database is the input.  Reading a flatfile into it first
+            // would overwrite the game.
+            //
+            Log.tinyprintf(T("Ignoring -i %s: -u exports the SQLite database.\n"), standalone_infile);
+            standalone_infile = nullptr;
+        }
+        else if (!standalone_load)
+        {
+            mux_sprintf(scratch_basename, sizeof(scratch_basename), T("%s.scratch"), standalone_basename);
+            standalone_basename = scratch_basename;
+            remove_scratch_database();
+            atexit(remove_scratch_database);
+        }
+    }
 
     int cc = init_dbfile(standalone_basename);
     if (cc == HF_OPEN_STATUS_ERROR)

@@ -1625,6 +1625,11 @@ bool GanlAdapter::is_tls_connection(DESC* d)
 //           slave sees EOF.
 //
 void GanlAdapter::prepare_for_restart_panic() {
+    record_listeners_for_restart();
+    close_tls_for_restart();
+}
+
+void GanlAdapter::record_listeners_for_restart() {
     // 1. Populate main_game_ports[] from listener handles so dump_restart_db()
     //    can serialize them.  Listener handles ARE the file descriptors.
     num_main_game_ports = 0;
@@ -1662,8 +1667,9 @@ void GanlAdapter::prepare_for_restart_panic() {
         getsockname(static_cast<int>(pair.second),
                      main_game_ports[idx].msa.sa(), &n);
     }
+}
 
-
+void GanlAdapter::close_tls_for_restart() {
     // 2. Close TLS connections — their in-process session state cannot
     //    survive exec.  Non-TLS connections are kept open.
 #ifdef UNIX_SSL
