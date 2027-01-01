@@ -2559,6 +2559,33 @@ void GanlAdapter::run_main_loop() {
             }
         }
 
+        // The same for a connection which is closing.  On a quiet server nothing
+        // else wakes this loop when the time to send the rest is up.
+        //
+        {
+            const auto now = std::chrono::steady_clock::now();
+            for (const auto& entry : handle_to_conn_)
+            {
+                if (  !entry.second
+                   || !entry.second->isDraining())
+                {
+                    continue;
+                }
+                int remain_ms = 0;
+                if (now < entry.second->drainDeadline())
+                {
+                    // Round up, or the last millisecond is spent polling.
+                    //
+                    remain_ms = 1 + static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                        entry.second->drainDeadline() - now).count());
+                }
+                if (timeout_ms > remain_ms)
+                {
+                    timeout_ms = remain_ms;
+                }
+            }
+        }
+
         // Process Network Events
         constexpr int MAX_EVENTS_PER_CALL = 64;
         ganl::IoEvent events[MAX_EVENTS_PER_CALL];
