@@ -111,6 +111,12 @@ public:
     }
 
     /**
+     * Is the connection closing, and when does its time to send the rest end?
+     */
+    bool isDraining() const { return closeAfterWriteDrain_; }
+    std::chrono::steady_clock::time_point drainDeadline() const { return drainDeadline_; }
+
+    /**
      * Close now, without the output that is left.
      */
     void abortDrain();
