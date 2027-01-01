@@ -15,7 +15,9 @@ use Cwd qw(abs_path);
 use File::Copy qw(copy);
 use File::Temp qw(tempdir);
 use IO::Select;
+use IO::Handle;
 use IO::Socket::INET;
+use Socket;
 use POSIX qw(WNOHANG);
 
 my $bin  = abs_path(shift(@ARGV) // '../mux/game/bin');
@@ -62,6 +64,16 @@ sub start {
 sub dial {
     return IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => $port,
         Proto => 'tcp');
+}
+
+# For a client which does not read.  The window is small, or the system takes
+# the output for it.
+#
+sub deaf {
+    socket(my $s, PF_INET, SOCK_STREAM, 0) or die $!;
+    setsockopt($s, SOL_SOCKET, SO_RCVBUF, pack('l', 4096));
+    connect($s, sockaddr_in($port, inet_aton('127.0.0.1'))) or die $!;
+    return $s;
 }
 
 sub up {
@@ -258,6 +270,19 @@ crash => sub {
     }
     $out = ask($s, 'think still=1');
     check('the server survived the long value', $out =~ /still=1/, $out);
+
+    # Recursion goes as deep as the configuration says, and no deeper than the
+    # stack.  Who goes too deep is told so.
+    ask($s, '&DEEP me=[if(%0,add(1,u(me/DEEP,sub(%0,1))),0)]', '&FOREVER me=[u(me/FOREVER)]');
+    $out = ask($s, 'think deep=[u(me/DEEP,120)].');
+    check('120 levels of recursion', $out =~ /deep=120\./, $out);
+    $out = ask($s, 'think forever=[u(me/FOREVER)].');
+    check('the recursion limit is reported', $out =~ /forever=#-1 FUNCTION RECURSION/, $out);
+    ask($s, '@admin function_recursion_limit=1000000', '@admin function_invocation_limit=1000000');
+    $out = ask($s, 'think forever=[u(me/FOREVER)].');
+    check('the limit of the stack is reported', $out =~ /forever=#-1 FUNCTION RECURSION/, $out);
+    $out = ask($s, 'think [strlen(u(me/DEEP,1000000))]', 'think still=1');
+    check('recursion without a limit does not stop the server', $out =~ /still=1/ && alive(), $out);
 },
 
 access => sub {
@@ -325,17 +350,145 @@ network => sub {
     my $s = login('#1', 'potrzebie');
     ask($s, '@pcreate Joe=joepassword', '@pcreate Ann=annpassword');
 
-    # Commands which arrive together with the end of the connection.
-    my $raw = dial();
+    # What a client sent is dropped when it goes, if it has not run yet.  There
+    # are more commands here than the quota lets run at once.
+    my $raw = login('Joe', 'joepassword');
+    ask($raw, '&RAN me=0');
     my $began = time;
-    print $raw "connect Joe joepassword\nthink first\nthink last[add(1,1)]\n";
+    print $raw "think x\n" x 300, "&RAN me=LAST\n";
     shutdown($raw, 1);
-    my $out = until_text($raw, qr/last2/, 5);
-    check('commands sent before the end still run', $out =~ /first.*last2/s, $out);
     until_text($raw, qr/never there/, 5);
     check('the server closes its side', time - $began < 5);
-    $out = ask($s, 'think who=[words(lwho())].');
+    my $out = ask($s, 'think who=[words(lwho())].');
     check('the player is gone', $out =~ /who=1\./, $out);
+    select(undef, undef, undef, 2);
+    $out = ask($s, 'think ran=[get(*Joe/RAN)].');
+    check('commands of a client which is gone do not run', $out =~ /ran=/ && $out !~ /LAST/, $out);
+
+    # Somebody who floods, and never reads, is gone as soon as they are booted.
+    for my $how ('@boot', '@toad') {
+        ask($s, '@pcreate Fay=faypassword');
+        my $fay = deaf();
+        syswrite($fay, "connect Fay faypassword\n" . "think [repeat(x,7900)]\n" x 100 . "think x\n" x 300);
+        select(undef, undef, undef, 2);
+        $out = ask($s, 'think who=[words(lwho())].');
+        check("$how: the flood is connected", $out =~ /who=2\./, $out);
+        ask($s, "$how *Fay");
+        $out = ask($s, 'think who=[words(lwho())].');
+        check("$how: gone at once", $out =~ /who=1\./, $out);
+        IO::Handle::blocking($fay, 0);
+        my ($ended, $end) = (0, time + 12);
+        select(undef, undef, undef, 7);
+        while (!$ended && time < $end) {
+            my $n = sysread($fay, my $buf, 65536);
+            $ended = 1 if (defined $n && 0 == $n) || (!defined $n && !$!{EAGAIN});
+            select(undef, undef, undef, 0.05) if !defined $n;
+        }
+        check("$how: the connection is closed", $ended);
+        close($fay);
+    }
+
+    # Output for somebody who does not read must not fill the memory.  The
+    # oldest is dropped, and the newest is there when they read again.
+    my $deaf = deaf();
+    syswrite($deaf, "connect #1 potrzebie\n\@dolist/now lnum(600)={think N##:[repeat(x,7900)]}\n");
+    select(undef, undef, undef, 6);
+    # Through the small window it would take most of a minute on Linux.
+    setsockopt($deaf, SOL_SOCKET, SO_RCVBUF, pack('l', 1 << 20));
+    my ($bytes, $tail, $limit) = (0, '', time + 40);
+    my $ready = IO::Select->new($deaf);
+    while ($tail !~ /N599:x{7900}/ && time < $limit && $ready->can_read(4)) {
+        my $n = sysread($deaf, my $buf, 65536) or last;
+        $bytes += $n;
+        $tail = substr($tail . $buf, -70000);
+    }
+    check('output for a client which does not read is limited', 1000000 < $bytes && $bytes < 3500000, $bytes);
+    check('the newest output is kept', $tail =~ /N599:x{7900}/, substr($tail, -20));
+    syswrite($deaf, "think STILL[add(1,1)]\n");
+    $tail = '';
+    $tail .= $bytes while $tail !~ /STILL2/ && $ready->can_read(3) && sysread($deaf, $bytes, 65536);
+    check('and the connection still works', $tail =~ /STILL2/);
+    close($deaf);
+
+    # Who leaves, and reads, gets all of the output.
+    $raw = login('Joe', 'joepassword');
+    print $raw "think [repeat(x,7900)]\n" x 5, "think LASTLINE\nQUIT\n";
+    $out = until_text($raw, qr/never there/, 5);
+    check('QUIT sends the last output', 39500 == ($out =~ tr/x//) && $out =~ /LASTLINE/,
+        length($out));
+
+    # What somebody is told when their connection ends, and why it ended.
+    $raw = login('Joe', 'joepassword');
+    ask($s, '@boot *Joe');
+    $out = until_text($raw, qr/never there/, 3);
+    check('who is booted is told so', $out =~ /shows you the door/, $out);
+    $raw = login('Joe', 'joepassword');
+    print $raw "QUIT\n";
+    $out = until_text($raw, qr/never there/, 3);
+    check('QUIT shows quit.txt', $out =~ /\S/, $out);
+    $out = ask($s, 'think reason=[get(*Joe/Reason)].');
+    check('the reason of a QUIT', $out =~ /reason=Quit\./, $out);
+    $raw = login('Joe', 'joepassword');
+    close($raw);
+    select(undef, undef, undef, 1);
+    $out = ask($s, 'think reason=[get(*Joe/Reason)].');
+    check('the reason when a client hangs up', $out =~ /reason=Netfailure\./, $out);
+
+    # LOGOUT leaves the client where it is, and what it sent after that counts.
+    $raw = login('Joe', 'joepassword');
+    print $raw "\xFF\xFB\x1F\xFF\xFA\x1F\x00\x7B\x00\x2D\xFF\xF0";
+    $out = ask($raw, 'think wide=[width(me)].');
+    print $raw "LOGOUT\nconnect Ann annpassword\nthink now=[name(me)].[width(me)].\n";
+    $out .= until_text($raw, qr/now=\S+\r/, 5);
+    check('LOGOUT, and another player', $out =~ /now=Ann\./, $out);
+    check('LOGOUT keeps the size of the window', $out =~ /wide=123\..*now=Ann\.123\./s, $out);
+    close($raw);
+    $raw = up();
+    print $raw "LOGOUT\n";
+    $began = time;
+    until_text($raw, qr/never there/, 6);
+    check('LOGOUT without a player closes', time - $began < 5);
+    $raw = login('Joe', 'joepassword');
+    ask($s, '@admin forbid_site=127.0.0.0/8');
+    print $raw "LOGOUT\n";
+    $began = time;
+    until_text($raw, qr/never there/, 6);
+    check('LOGOUT from a forbidden site closes', time - $began < 5);
+    ask($s, '@admin reset_site=127.0.0.0/8');
+    $raw = up();
+    print $raw "think x\n";
+    $out = until_text($raw, qr/never there/, 1);
+    check('the site is allowed again', $out =~ /connect/i, $out);
+    close($raw);
+
+    # With two connections, the newest one counts.
+    my $old = login('Joe', 'joepassword');
+    ask($old, '@doing older');
+    my $new = login('Joe', 'joepassword');
+    $out = ask($s, 'think doing=[doing(*Joe)].');
+    check('doing() reads the newest connection', $out =~ /doing=\./, $out);
+    close($old);
+    close($new);
+    select(undef, undef, undef, 1);
+
+    # A connection at the login screen has a port as well.
+    $raw = up();
+    until_text($raw, qr/connect/i, 3);
+    my ($mine) = ask($s, 'think mine=[first(ports(me))].') =~ /mine=(\d+)/;
+    # On Windows the numbers are higher, and a multiple of 4.
+    my @ports = $^O =~ /^(?:msys|cygwin)$/ ? map { 4 * $_ } 1 .. 700 : 3 .. 40;
+    ask($s, map { "\@boot/port $_" } grep { $_ != $mine } @ports);
+    $began = time;
+    $out = until_text($raw, qr/never there/, 6);
+    check('@boot/port at the login screen', time - $began < 5 && $out =~ /shows you the door/, $out);
+
+    ask($s, '@set *Joe=wizard');
+    $raw = login('Joe', 'joepassword');
+    print $raw "OUTPUTSUFFIX after\n\@boot/port [first(ports(me))]\nthink x\n";
+    until_text($raw, qr/never there/, 5);
+    $out = ask($s, 'think who=[words(lwho())].');
+    ask($s, '@set *Joe=!wizard');
+    check('a wizard may boot themselves', $out =~ /who=1\./ && alive(), $out);
 
     my $ann = login('Ann', 'annpassword');
     $out = ask($s, 'think who=[words(lwho())].');
@@ -410,8 +563,11 @@ restart => sub {
     my $s = login('#1', 'potrzebie');
     ask($s, '@pcreate Joe=joepassword', '@ccreate Public', '@ccreate Other', 'addcom pub=Public',
         'comtitle pub=Boss', 'addcom oth=oTHER', 'pub first', '@mail/quick Joe/Subject=mailbody', '@mail/quick me/Mine=ownbody');
+    my $there = login('Joe', 'joepassword');
     for my $n (1, 2) {
         check("restart $n", restart($s));
+        my $told = until_text($there, qr/Restart finished/, 5);
+        check("players are told of the end of restart $n", $told =~ /Restart finished/, $told);
         my $out = ask($s, "pub after$n");
         check("channel alias and title after restart $n", $out =~ /\[Public\] Boss.*after$n/, $out);
         $out = ask($s, 'oth there');
@@ -419,6 +575,8 @@ restart => sub {
         $out = ask($s, '@mail 1');
         check("mail after restart $n", $out =~ /ownbody/, $out);
     }
+
+    close($there);
 
     # The address is needed by the site rules, and is not in restart.db.
     ask($s, '@admin suspect_site=127.0.0.0/8');

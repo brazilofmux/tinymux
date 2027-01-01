@@ -198,6 +198,7 @@ constexpr int DS_WEBSOCKET    = 0x0008;      // WebSocket connection (RFC 6455).
 constexpr int DS_WEBSOCKET_HS = 0x0010;      // WebSocket handshake in progress.
 constexpr int DS_NEED_PROTO   = 0x0020;      // Awaiting protocol detection (telnet vs WS).
 constexpr int DS_TLS          = 0x0040;      // Connection uses TLS (GANL transport layer).
+constexpr int DS_CLOSING      = 0x0080;      // Over, but the last output is still on its way.
 
 // Telnet option helpers (implementations access DESC internals)
 //
@@ -302,6 +303,7 @@ extern void raw_notify(dbref, const UTF8 *);
 extern void raw_notify_newline(dbref);
 extern void clearstrings(DESC *);
 extern void queue_write_LEN(DESC *, const UTF8 *, size_t n);
+extern void lose_output(DESC *d, size_t nchars);
 extern void queue_write(DESC *, const UTF8 *);
 extern void queue_string(DESC *, const UTF8 *);
 extern void freeqs(DESC *);

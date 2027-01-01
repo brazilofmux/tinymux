@@ -143,7 +143,7 @@ static const std::string *ast_call_raw_arg(const ASTNode *call, int argIndex)
 }
 
 // Hard cap on AST *parser* recursion depth, mirroring the evaluator's
-// AST_EVAL_MAX_DEPTH (below).  parseSequence/parseEvalBracket/parseBraceGroup/
+// AstEvalDepthGuard (below).  parseSequence/parseEvalBracket/parseBraceGroup/
 // parseFunctionCall are mutually recursive on the nesting of [], {}, and () in
 // the (LBUF-bounded) input.  On a default 8 MiB stack the LBUF cap already keeps
 // even maximally nested input ("[[[[...]]]]") from overflowing, but — like the
@@ -2451,20 +2451,50 @@ static void ast_eval_funccall(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
 // from blowing the native C stack before the soft limits trip on a
 // subsequent re-entry into mux_exec.
 //
-// Each AST_EVALBRACKET/AST_BRACEGROUP layer adds ~2 frames (bracket →
-// sequence → inner bracket), so a cap of 400 bounds the stack around
-// 800 frames — well under a default 8 MiB Linux stack and safe on
-// platforms with smaller defaults.
+// The cap is on the stack used since the outermost node, not on the number of
+// nodes.  A node takes about 1.5 KB, but that depends on the compiler and the
+// build, and a cap of 400 nodes stopped ordinary recursion at 100 levels,
+// whatever function_recursion_limit said.  Half of the stack is left for the
+// functions themselves.
 //
-static constexpr int AST_EVAL_MAX_DEPTH = 400;
+static size_t ast_stack_limit()
+{
+    size_t limit = static_cast<size_t>(4) << 20;    // netmux.vcxproj reserves 8 MB.
+#if !defined(_WIN32)
+    struct rlimit rl;
+    if (  0 == getrlimit(RLIMIT_STACK, &rl)
+       && RLIM_INFINITY != rl.rlim_cur
+       && rl.rlim_cur / 2 < limit)
+    {
+        limit = static_cast<size_t>(rl.rlim_cur / 2);
+    }
+#endif
+    return limit;
+}
+
 static thread_local int s_ast_eval_depth = 0;
+static thread_local uintptr_t s_ast_stack_base = 0;
 
 class AstEvalDepthGuard
 {
 public:
-    AstEvalDepthGuard() { s_ast_eval_depth++; }
+    AstEvalDepthGuard()
+    {
+        const uintptr_t here = reinterpret_cast<uintptr_t>(this);
+        if (0 == s_ast_eval_depth++)
+        {
+            s_ast_stack_base = here;
+        }
+        m_used = (here < s_ast_stack_base) ? s_ast_stack_base - here : here - s_ast_stack_base;
+    }
     ~AstEvalDepthGuard() { s_ast_eval_depth--; }
-    bool overflow() const { return s_ast_eval_depth > AST_EVAL_MAX_DEPTH; }
+    bool overflow() const
+    {
+        static const size_t limit = ast_stack_limit();
+        return limit < m_used;
+    }
+private:
+    size_t m_used;
 };
 
 // Evaluate a single AST node into buff/bufc.
@@ -2479,9 +2509,17 @@ static void ast_eval_node(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     }
 
     AstEvalDepthGuard depth_guard;
-    if (depth_guard.overflow())
+    if (  depth_guard.overflow()
+       && (  AST_FUNCCALL == node->type
+          || AST_EVALBRACKET == node->type
+          || AST_BRACEGROUP == node->type
+          || AST_SEQUENCE == node->type))
     {
+        // The others go no deeper.  Leaving out the name in u(name) would give
+        // an empty result instead of the error.
+        //
         mudstate.bStackLimitReached = true;
+        safe_str(S_("#-1 FUNCTION RECURSION LIMIT EXCEEDED"), buff, bufc);
         return;
     }
 

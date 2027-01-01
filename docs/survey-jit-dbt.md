@@ -59,7 +59,7 @@ artifact.
 - `while(*p)` aggregators (LADD/LMAX/LMIN/LAND/LOR, `softlib.c`) are correct for
   scalar numeric semantics (empty/trailing words are no-ops).
 - **Eval/JIT DoS robustness (live-tested, all safe):** deep nesting is bounded
-  by `func_nest_lim`=500 (`conf.cpp:272`) + the LBUF input cap — `add(1,add(1,
+  by `func_nest_lim`=750 (`conf.cpp:272`) + the LBUF input cap — `add(1,add(1,
   …×2000…))` evaluates (capped) without stack overflow. Wide expressions are
   bounded by the ~100 function-arg cap (`add(1,…×12000)` silently truncates to
   ~100 args, returns 99/100, no crash). HIR overflow is bounded: `hir.emit()`

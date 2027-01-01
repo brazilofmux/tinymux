@@ -549,6 +549,19 @@ bool ConnectionBase::processProtocolData() {
     return true; // Continue processing possible if more data arrives later
 }
 
+void ConnectionBase::deferClose() {
+    drainDeadline_ = std::chrono::steady_clock::now() + kDrainLimit;
+    if (sessionId_ != InvalidSessionId) {
+        sessionManager_.onConnectionClosing(sessionId_, disconnectReason_);
+    }
+}
+
+void ConnectionBase::abortDrain() {
+    if (closeAfterWriteDrain_ && getState() == ConnectionState::Closing) {
+        forceCloseAfterIoFailure();
+    }
+}
+
 void ConnectionBase::closeNetworkAfterDrain() {
     if (!closeAfterWriteDrain_ || pendingWriteFlag() || encryptedOutput_.readableBytes() > 0) {
         return;
@@ -658,6 +671,10 @@ void ConnectionBase::handleClose() {
     if (!resourcesCleanedUp_) {
         // This is a case where handleClose is called without resources being cleaned up already
         GANL_CONN_DEBUG(handle_, "Cleaning up resources in handleClose.");
+        if (DisconnectReason::Unknown == disconnectReason_) {
+            // Nobody here asked for it, so the network did.
+            disconnectReason_ = DisconnectReason::NetworkError;
+        }
         cleanupResources(disconnectReason_);
     } else {
         GANL_CONN_DEBUG(handle_, "Resources were already cleaned up. Skipping cleanup in handleClose.");
@@ -728,6 +745,7 @@ void ConnectionBase::close(DisconnectReason reason) {
                  closeAfterWriteDrain_ = false;
              } else {
                  if (pendingWrite_ || encryptedOutput_.readableBytes() > 0) {
+                     deferClose();
                      return;
                  }
                  closeAfterWriteDrain_ = false;
@@ -760,6 +778,7 @@ void ConnectionBase::close(DisconnectReason reason) {
         else
         {
             // Write posted (or already pending): defer.
+            deferClose();
             return;
         }
     }
@@ -1233,10 +1252,10 @@ void ReadinessConnection::handleRead(size_t bytesTransferred)
         success = false;
     }
     else if (potentialEOF) {
-        // Commands may have arrived together with the end, and they have not
-        // run yet.  The owner closes the connection when they have.
+        // The client is gone, and so is what it sent but has not run yet.
         //
-        setPeerClosed();
+        needsClose = true;
+        closeReason = DisconnectReason::NetworkError;
         success = true; // EOF is not a processing error itself
     }
     else {

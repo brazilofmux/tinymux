@@ -111,6 +111,34 @@ static void add_to_output_queue(DESC *d, const UTF8 *b, size_t n)
     d->output_queue.emplace_back(reinterpret_cast<const char *>(b), n);
 }
 
+// Count output that was dropped.  Somebody who does not read can lose a lot of
+// it, so write to the log only when the total reaches another power of two.
+//
+void lose_output(DESC *d, size_t nchars)
+{
+    const size_t before = d->output_lost;
+    d->output_lost += nchars;
+    if ((before ^ d->output_lost) <= before)
+    {
+        // The highest bit is the same.
+        //
+        return;
+    }
+
+    STARTLOG(LOG_NET, "NET", "WRITE");
+    UTF8 *buf = alloc_lbuf("lose_output.LOG");
+    mux_sprintf(buf, LBUF_SIZE, T("[%llu/%s] Output buffer overflow, %llu chars discarded so far by "),
+        static_cast<unsigned long long>(d->socket), d->addr,
+        static_cast<unsigned long long>(d->output_lost));
+    g_pILog->log_text(buf);
+    free_lbuf(buf);
+    if (d->flags & DS_CONNECTED)
+    {
+        g_pILog->log_name(d->player);
+    }
+    ENDLOG;
+}
+
 /*! \brief Add text to the output queue of the indicated network descriptor.
  *
  * This is the network output interface available to the rest of the server.
@@ -139,9 +167,8 @@ void queue_write_LEN(DESC *d, const UTF8 *b, size_t n)
     }
 
     // If the output queue has grown past output_limit, flush it into GANL's
-    // internal buffers before appending more.  With GANL, process_output()
-    // always fully drains the queue (buffer-to-buffer copy), so this call
-    // is never unproductive.
+    // internal buffers before appending more.  That takes everything, unless
+    // the client has stopped reading.
     //
     // #1134: match WS path — output_limit <= 0 means unset/unlimited
     // (skip drop-oldest).  Casting 0 or negative to size_t was wrong:
@@ -161,20 +188,8 @@ void queue_write_LEN(DESC *d, const UTF8 *b, size_t n)
             //
             const size_t nchars = d->output_queue.front().size();
 
-            STARTLOG(LOG_NET, "NET", "WRITE");
-            UTF8 *buf = alloc_lbuf("queue_write.LOG");
-            mux_sprintf(buf, LBUF_SIZE, T("[%llu/%s] Output buffer overflow, %zu chars discarded by "),
-                static_cast<unsigned long long>(d->socket), d->addr, nchars);
-            g_pILog->log_text(buf);
-            free_lbuf(buf);
-            if (d->flags & DS_CONNECTED)
-            {
-                g_pILog->log_name(d->player);
-            }
-            ENDLOG;
-
             d->output_size -= nchars;
-            d->output_lost += nchars;
+            lose_output(d, nchars);
             d->output_queue.pop_front();
         }
     }
@@ -425,6 +440,10 @@ void save_command(DESC *d, const UTF8 *cmd, size_t len)
     {
         return;
     }
+    if (d->flags & DS_CLOSING)
+    {
+        return;
+    }
     if (len > static_cast<size_t>(LBUF_SIZE - 1))
     {
         len = static_cast<size_t>(LBUF_SIZE - 1);
@@ -651,22 +670,19 @@ int boot_by_port(SOCKET port, bool bGod, const UTF8 *message)
     {
         DESC* d = *it;
         ++it;
-        if (d->flags & DS_CONNECTED)
+        if (  d->socket == port
+           && (  bGod
+              || !(d->flags & DS_CONNECTED)
+              || !God(d->player)))
         {
-            if (  d->socket == port
-               && (  bGod
-                  || !(d->flags & DS_CONNECTED)
-                  || !God(d->player)))
+            if (  message
+               && *message)
             {
-                if (  message
-                   && *message)
-                {
-                    queue_string(d, message);
-                    queue_write_LEN(d, T("\r\n"), 2);
-                }
-                ganl_close_connection(d, R_BOOT);
-                count++;
+                queue_string(d, message);
+                queue_write_LEN(d, T("\r\n"), 2);
             }
+            ganl_close_connection(d, R_BOOT);
+            count++;
         }
     }
     return count;
@@ -852,10 +868,15 @@ DESC *find_desc_by_socket(SOCKET s)
 //
 DESC *find_desc_by_player(dbref target)
 {
-    const auto range = g_dbref_to_descriptors_map.equal_range(target);
-    if (range.first != range.second)
+    // The list has the newest connection first.  As in 2.12, that is the one.
+    //
+    for (DESC *d : g_descriptors_list)
     {
-        return range.first->second;
+        if (  (d->flags & DS_CONNECTED)
+           && d->player == target)
+        {
+            return d;
+        }
     }
     return nullptr;
 }
@@ -2591,7 +2612,19 @@ static bool check_connect(DESC *d, UTF8 *msg)
         welcome_user(d);
         STARTLOG(LOG_LOGIN | LOG_SECURITY, "CON", "BAD");
         buff = alloc_mbuf("check_conn.LOG.bad");
-        msg[150] = '\0';
+        size_t nmsg = strlen(reinterpret_cast<const char *>(msg));
+        if (150 < nmsg)
+        {
+            // Do not cut a character in two.
+            //
+            nmsg = 150;
+            while (  0 < nmsg
+                  && 0x80 == (msg[nmsg] & 0xC0))
+            {
+                nmsg--;
+            }
+            msg[nmsg] = '\0';
+        }
         mux_sprintf(buff, MBUF_SIZE, T("[%llu/%s] Failed connect: ‘%s’"), static_cast<unsigned long long>(d->socket), d->addr, msg);
         g_pILog->log_text(buff);
         free_mbuf(buff);
@@ -2689,35 +2722,38 @@ void do_command(DESC *d, UTF8 *command)
             queue_string(d, d->output_prefix);
             queue_write_LEN(d, T("\r\n"), 2);
         }
-        drv_PrepareForCommand(d->player);
+        // The command may end this connection, and then d is not safe to use.
+        //
+        const dbref player = d->player;
+        drv_PrepareForCommand(player);
 
         CLinearTimeAbsolute ltaBegin;
         ltaBegin.GetUTC();
         alarm_clock.set(CLinearTimeDelta(g_dc.max_cmdsecs));
 
-        UTF8 *log_cmdbuf = drv_ProcessCommand(d->player, d->player, d->player,
+        UTF8 *log_cmdbuf = drv_ProcessCommand(player, player, player,
             0, true, command, nullptr, 0);
 
         CLinearTimeAbsolute ltaEnd;
         ltaEnd.GetUTC();
         if (alarm_clock.alarmed)
         {
-            notify(d->player, M_("GAME: Expensive activity abbreviated."));
+            notify(player, M_("GAME: Expensive activity abbreviated."));
 
             // Same exemption as the queue-side guard in cque.cpp: use
             // Wizard() (via drv_Wizard — owner inheritance), not the raw
             // WIZARD bit.  The command was already abbreviated mid-run, so
             // the HALT only quarantines future work. Don't dark a wizard
             // whose next typed command is often the fix.
-            if (!drv_Wizard(d->player))
+            if (!drv_Wizard(player))
             {
-                drv_HaltQueue(d->player, NOTHING);
-                drv_s_Flags(d->player, FLAG_WORD1, drv_Flags(d->player, FLAG_WORD1) | HALT);
+                drv_HaltQueue(player, NOTHING);
+                drv_s_Flags(player, FLAG_WORD1, drv_Flags(player, FLAG_WORD1) | HALT);
             }
             else
             {
                 STARTLOG(LOG_PROBLEMS, "CMD", "CPU");
-                g_pILog->log_name_and_loc(d->player);
+                g_pILog->log_name_and_loc(player);
                 g_pILog->log_text(T(" expensive activity abbreviated; wizard player exempted from HALT"));
                 ENDLOG;
             }
@@ -2728,7 +2764,7 @@ void do_command(DESC *d, UTF8 *command)
         if (ltd > CLinearTimeDelta(g_dc.rpt_cmdsecs))
         {
             STARTLOG(LOG_PROBLEMS, "CMD", "CPU");
-            g_pILog->log_name_and_loc(d->player);
+            g_pILog->log_name_and_loc(player);
             UTF8 *logbuf = alloc_lbuf("do_command.LOG.cpu");
             mux_sprintf(logbuf, LBUF_SIZE, T(" queued command taking %s secs: "),
                 ltd.ReturnSecondsString(4));
@@ -2739,7 +2775,8 @@ void do_command(DESC *d, UTF8 *command)
         }
 
         drv_FinishCommand();
-        if (d->output_suffix)
+        if (  g_descriptors_map.find(d) != g_descriptors_map.end()
+           && d->output_suffix)
         {
             queue_string(d, d->output_suffix);
             queue_write_LEN(d, T("\r\n"), 2);

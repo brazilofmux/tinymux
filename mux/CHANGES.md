@@ -7,6 +7,52 @@ author:
 
 Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
 
+# Changes in 2.14.0.13 (2027-JAN-01):
+
+This build ends connections the way 2.12 did, and fixes a memory error at the
+login screen.  Softcode can recurse as deeply as in 2.13 again.
+
+## Security
+
+ - **An unknown command at the login screen no longer writes outside a
+   buffer.**  Anyone who could reach the port could make the server write a
+   zero there, without logging in.  In 2.13, this changed the time at which
+   somebody else had connected (#2227).
+ - **`@boot`, `@toad` and timeouts also work on a client that does not read.**
+   Such a client stayed connected for as long as it liked, and its queued
+   commands went on running.  Now the player is gone at once, and the last
+   output has two seconds to get out.
+
+## Connections
+
+ - When a connection ends, the commands that it sent and that have not run yet
+   are dropped.  2.14.0.12 ran them when the client had closed the connection.
+ - When a client does not read, the oldest text is dropped first, not the
+   newest.
+ - Players see the last text before the server closes their connection, such as
+   `quit.txt` and the message of `@boot`.
+ - Players are told when a restart has finished.
+ - `@boot/port` works for a connection at the login screen.
+ - `LOGOUT` keeps the commands that the client sent after it, and what is known
+   about the client, such as the size of its window.  At the login screen, or
+   from a forbidden site, `LOGOUT` closes the connection.
+ - The reason for a disconnect is Netfailure when the client or the network
+   ended the connection.
+
+## Softcode
+
+ - Recursion is limited by the stack that it uses, and by
+   `function_recursion_limit`.  A fixed limit stopped it at about 100 levels,
+   and left out the rest of the result without an error.
+ - `function_recursion_limit` defaults to 750 instead of 500.  2.14 counts a
+   call before its arguments, so it needs the larger number to allow about 250
+   levels of `u()`, as 2.13 does.
+ - `doing()`, `host()` and `siteinfo()` read the newest connection of a player.
+
+## Commands
+
+ - A command removed by `@delcommand` is released the way it was allocated.
+
 # Changes in 2.14.0.12 (2027-JAN-01):
 
 This build has the security fixes of 2.13.0.17, and the fixes for lost data

@@ -411,7 +411,6 @@ namespace
         }
         else
         {
-            fcache_dump(d, FC_QUIT);
             STARTLOG(LOG_NET | LOG_LOGIN, "NET", "DISC")
             UTF8* buff = alloc_mbuf("ganl_close.LOG.disconn");
             mux_sprintf(buff, MBUF_SIZE, T("[%llu/%s] Logout by "), static_cast<unsigned long long>(d->socket), d->addr);
@@ -458,16 +457,12 @@ namespace
         site_mon_send(d->socket, d->addr, d, T("N/C Connection Closed"));
     }
 
-    void ResetDescriptorForLogout(DESC* d)
+    // Drop what is queued, and take the player off the descriptor.
+    //
+    void EndDescriptorSession(DESC* d)
     {
-        if (!d)
-        {
-            return;
-        }
-
         process_output(d, false);
         clearstrings(d);
-        freeqs(d);
 
         if (d->flags & DS_CONNECTED)
         {
@@ -500,8 +495,6 @@ namespace
             d->program_data = nullptr;
         }
 
-        drv_CancelTask(Task_ProcessCommand, d, 0);
-
         if (d->player != NOTHING)
         {
             const dbref player = d->player;
@@ -516,11 +509,25 @@ namespace
             }
         }
 
+        d->player = NOTHING;
+    }
+
+    void ResetDescriptorForLogout(DESC* d)
+    {
+        if (!d)
+        {
+            return;
+        }
+
+        // The client is the same.  Keep what is known about it, such as the size
+        // of its window, and what it has sent after the LOGOUT.
+        //
+        EndDescriptorSession(d);
+
         d->connected_at.GetUTC();
         d->retries_left = g_dc.retry_limit;
         d->command_count = 0;
         d->timeout = g_dc.idle_timeout;
-        d->player = NOTHING;
         d->username[0] = '\0';
         d->doing[0] = '\0';
         d->quota = g_dc.cmd_quota_max;
@@ -1136,6 +1143,39 @@ public:
                              static_cast<int>(data.size()));
     }
 
+    // The last output is still on its way, but the session ends now: nothing
+    // more runs, and the player is not connected any more.  Only the DESC stays,
+    // because a caller may still be using it; onConnectionClose() frees it.
+    //
+    void onConnectionClosing(ganl::SessionId sessionId, ganl::DisconnectReason reason) override {
+        DESC* d = adapter_.get_desc(static_cast<ganl::ConnectionHandle>(sessionId));
+        if (  !d
+           || (d->flags & DS_CLOSING)) {
+            return;
+        }
+        d->flags |= DS_CLOSING;
+
+        CLinearTimeAbsolute ltaNow;
+        ltaNow.GetUTC();
+        const int clamped_reason = ClampMuxReason(MapGanlReasonToMux(reason));
+        if (d->player != NOTHING) {
+            HandleConnectedDescriptorPreAnnounce(d, clamped_reason, ltaNow);
+            announce_disconnect(d->player, d, disc_messages[clamped_reason]);
+        }
+        else {
+            HandleUnconnectedDescriptorClose(d);
+        }
+        EndDescriptorSession(d);
+        freeqs(d);
+        drv_CancelTask(Task_ProcessCommand, d, 0);
+
+        const auto it = g_descriptors_map.find(d);
+        if (it != g_descriptors_map.end()) {
+            g_descriptors_list.erase(it->second);
+            g_descriptors_map.erase(it);
+        }
+    }
+
     void onConnectionClose(ganl::SessionId sessionId, ganl::DisconnectReason reason) override {
         ganl::ConnectionHandle handle = static_cast<ganl::ConnectionHandle>(sessionId);
         adapter_.connections_closed_++;
@@ -1169,7 +1209,10 @@ public:
             return;
         }
 
-        if (d->player != NOTHING) {
+        if (d->flags & DS_CLOSING) {
+            // onConnectionClosing() has done this.
+        }
+        else if (d->player != NOTHING) {
             HandleConnectedDescriptorPreAnnounce(d, clamped_reason, ltaNow);
             announce_disconnect(d->player, d, disc_messages[clamped_reason]);
         }
@@ -2516,6 +2559,33 @@ void GanlAdapter::run_main_loop() {
             }
         }
 
+        // The same for a connection which is closing.  On a quiet server nothing
+        // else wakes this loop when the time to send the rest is up.
+        //
+        {
+            const auto now = std::chrono::steady_clock::now();
+            for (const auto& entry : handle_to_conn_)
+            {
+                if (  !entry.second
+                   || !entry.second->isDraining())
+                {
+                    continue;
+                }
+                int remain_ms = 0;
+                if (now < entry.second->drainDeadline())
+                {
+                    // Round up, or the last millisecond is spent polling.
+                    //
+                    remain_ms = 1 + static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                        entry.second->drainDeadline() - now).count());
+                }
+                if (timeout_ms > remain_ms)
+                {
+                    timeout_ms = remain_ms;
+                }
+            }
+        }
+
         // Process Network Events
         constexpr int MAX_EVENTS_PER_CALL = 64;
         ganl::IoEvent events[MAX_EVENTS_PER_CALL];
@@ -3075,31 +3145,21 @@ void GanlAdapter::process_tinyMUX_tasks() {
         }
     }
 
-    // Close the connections whose client is gone and has nothing left to run
-    // or to send.
+    // A connection which is closing has had its time to send the rest.
     //
-    std::vector<std::shared_ptr<ganl::ConnectionBase>> finished;
+    const auto now = std::chrono::steady_clock::now();
+    std::vector<std::shared_ptr<ganl::ConnectionBase>> expired;
     for (const auto& entry : handle_to_conn_)
     {
-        const auto& conn = entry.second;
-        if (  conn
-           && conn->peerClosed()
-           && conn->getState() != ganl::ConnectionState::Closing
-           && conn->getState() != ganl::ConnectionState::Closed
-           && 0 == conn->pendingOutputBytes())
+        if (  entry.second
+           && entry.second->drainExpired(now))
         {
-            const DESC* d = get_desc(entry.first);
-            if (  nullptr == d
-               || (  d->input_queue.empty()
-                  && d->output_queue.empty()))
-            {
-                finished.push_back(conn);
-            }
+            expired.push_back(entry.second);
         }
     }
-    for (const auto& conn : finished)
+    for (const auto& conn : expired)
     {
-        conn->close(ganl::DisconnectReason::UserQuit);
+        conn->abortDrain();
     }
 
     // Periodic socket-accounting breadcrumb for fd/socket leak diagnosis.
@@ -4352,6 +4412,34 @@ MUX_RESULT GanlAdapter::pump_stubslave()
 #endif // HAVE_WORKING_FORK && STUB_SLAVE
 
 
+// How much output may wait in the buffer of a connection (#794).
+//
+static size_t output_backlog_limit()
+{
+    const size_t perFlush = (g_dc.output_limit > 0)
+        ? static_cast<size_t>(g_dc.output_limit)
+        : static_cast<size_t>(2 * LBUF_SIZE);
+    return std::max<size_t>(perFlush * 16, static_cast<size_t>(1) << 20);
+}
+
+bool GanlAdapter::has_output_room(DESC* d, size_t len)
+{
+    // After @restart, there is text before there is a connection to send it to.
+    //
+    const std::shared_ptr<ganl::ConnectionBase> conn = get_connection(d);
+    if (!conn)
+    {
+        return false;
+    }
+
+    // Without output_limit the queue has no limit either, so do not leave
+    // anything there.  send_data() drops what does not fit.
+    //
+    return g_dc.output_limit <= 0
+        || 0 == conn->pendingOutputBytes()
+        || conn->pendingOutputBytes() + len <= output_backlog_limit();
+}
+
 void GanlAdapter::send_data(DESC* d, const char* data, size_t len) {
     if (!d) return;
     std::shared_ptr<ganl::ConnectionBase> conn = get_connection(d);
@@ -4378,7 +4466,8 @@ void GanlAdapter::send_data(DESC* d, const char* data, size_t len) {
     // exception barrier in the dispatch chain that abort takes down the whole
     // server, not just the one connection.
     //
-    // Cap the per-connection backlog.  When it is reached, drop this whole
+    // Cap the per-connection backlog.  process_output() keeps to it, and leaves
+    // the rest in output_queue.  For everybody else, drop this whole
     // write rather than append: output_queue entries are complete lines /
     // complete WebSocket frames, so dropping at this granularity keeps the
     // stream aligned for both telnet and WS, and mirrors the existing MUX
@@ -4386,12 +4475,7 @@ void GanlAdapter::send_data(DESC* d, const char* data, size_t len) {
     // client is then reaped by the idle timeout or the next write error.  We
     // must NOT close here: send_data runs inside process_output's
     // output_queue drain loop, and close() synchronously frees d.
-    const size_t perFlush = (g_dc.output_limit > 0)
-        ? static_cast<size_t>(g_dc.output_limit)
-        : static_cast<size_t>(2 * LBUF_SIZE);
-    const size_t backlogLimit = std::max<size_t>(perFlush * 16,
-                                                 static_cast<size_t>(1) << 20);
-    if (conn->pendingOutputBytes() + len > backlogLimit) {
+    if (conn->pendingOutputBytes() + len > output_backlog_limit()) {
         d->output_lost += len;
         return;
     }
@@ -4417,6 +4501,16 @@ void GanlAdapter::close_connection(DESC* d, ganl::DisconnectReason reason) {
     if (!d) return;
     std::shared_ptr<ganl::ConnectionBase> conn = get_connection(d);
     if (conn) {
+        // Once it is closing, the connection takes no more text.
+        //
+        if (d->player != NOTHING)
+        {
+            fcache_dump(d, FC_QUIT);
+        }
+        if (g_descriptors_map.find(d) != g_descriptors_map.end())
+        {
+            process_output(d, false);
+        }
         conn->close(reason);
         // Note: Connection::close() might trigger SessionManager::onConnectionClose
         // which can lead to remove_mapping and free_desc being called.
@@ -4601,6 +4695,16 @@ void ganl_send_data_str(DESC* d, const UTF8* data) {
 void ganl_close_connection(DESC* d, int reason) {
     if (!d) {
         return;
+    }
+
+    // As in 2.12, LOGOUT is the same as QUIT for somebody who has not logged in,
+    // and for a site which may not connect again.
+    //
+    if (  R_LOGOUT == reason
+       && (  NOTHING == d->player
+          || g_access_list.isForbid(&d->address)))
+    {
+        reason = R_QUIT;
     }
 
     if (reason == R_LOGOUT) {

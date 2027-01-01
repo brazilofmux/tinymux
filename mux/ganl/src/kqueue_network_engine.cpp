@@ -1008,13 +1008,8 @@ int KqueueNetworkEngine::processEvents(int timeoutMs, IoEvent* events, int maxEv
             bool connectionClosed = false; // Flag to prevent processing read/write after close/error
             bool closeEmitted = false;     // Whether the EV_EOF branch actually emitted its Close
 
-            // The client has closed its side without an error, and there may be
-            // text to read before the end.  Report it as readable; read()
-            // finds the end.
-            const bool gracefulEnd = (kev.filter == EVFILT_READ && 0 == kev.fflags);
-
             // Check for EV_EOF first (often indicates graceful close or error)
-            if ((kev.flags & EV_EOF) && !gracefulEnd) {
+            if (kev.flags & EV_EOF) {
                  GANL_KQUEUE_DEBUG(fd, "EV_EOF detected.");
                  if (eventCount < maxEvents) {
                      IoEvent& ev = events[eventCount++];

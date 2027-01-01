@@ -68,6 +68,7 @@ public:
 
     // --- TinyMUX Interface ---
     void send_data(DESC* d, const char* data, size_t len);
+    bool has_output_room(DESC* d, size_t len);
     void close_connection(DESC* d, ganl::DisconnectReason reason);
     std::string get_remote_address(DESC* d);
     int get_socket_descriptor(DESC* d); // For legacy functions needing descriptor num

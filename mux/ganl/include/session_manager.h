@@ -61,6 +61,19 @@ public:
     virtual void onConnectionClose(SessionId sessionId, DisconnectReason reason) = 0;
 
     /**
+     * Called when a connection is closing, but still has output to send.  The
+     * session is over: drop its input.  onConnectionClose() follows when the
+     * output is sent, or when the time for that is up.
+     *
+     * @param sessionId Session ID
+     * @param reason Disconnect reason
+     */
+    virtual void onConnectionClosing(SessionId sessionId, DisconnectReason reason) {
+        (void)sessionId;
+        (void)reason;
+    }
+
+    /**
      * Called when protocol (e.g., Telnet) state changes for a session.
      * Default implementation is a no-op so existing managers can ignore it.
      */

@@ -37,7 +37,7 @@ new mechanism.
 | Path | Bound | Kind | Airtight? |
 |---|---|---|---|
 | Interpreter (AST) | `max_cmdsecs`=60s alarm, cooperatively polled at the AST loop, arg-eval, and every iterating builtin (`ast.cpp:2283`, and ~40 loop sites) | **wall-clock** | **Yes** |
-| `func_invk_lim`=25000 / `func_nest_lim`=500 / `wild_invk_lim`=100000 / `nStackLimit`=10000 | interpreter counters | count | Yes (interp only) |
+| `func_invk_lim`=25000 / `func_nest_lim`=750 / `wild_invk_lim`=100000 / `nStackLimit`=10000 | interpreter counters | count | Yes (interp only) |
 | **JIT / MUSHcode-DBT** | `max_dispatch`=10M dispatches (env-tunable, `0`=unlimited); **`alarm_clock.alarmed` never checked** in `dbt_run` (`dbt.cpp:482-501`) | **instructions, not time** | **NO — GAP** |
 | JIT self-loop superblocks (ECALL-free) | escape even the dispatch counter (`dbt_x64_sysv.cpp:1293-1406`) | none per-iter | NO (narrow reach) |
 | JIT / Lua | `lua_instruction_limit`=100K per-back-edge budget in guest code (`hir_lower_lua.cpp:54-83`) | instructions | bounded, not time |

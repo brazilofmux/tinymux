@@ -327,15 +327,25 @@ void process_output(DESC *d, int bHandleShutdown)
 {
     UNUSED_PARAMETER(bHandleShutdown);
 
-    while (!d->output_queue.empty())
+    // A client which does not read fills the buffer of its connection.  Leave the
+    // rest in the queue, which has a limit, and drops the oldest text first.
+    //
+    while (  !d->output_queue.empty()
+          && g_GanlAdapter.has_output_room(d, d->output_queue.front().size()))
     {
-        auto &entry = d->output_queue.front();
+        const std::string entry = std::move(d->output_queue.front());
+        d->output_queue.pop_front();
+        d->output_size -= entry.size();
         if (!entry.empty())
         {
             g_GanlAdapter.send_data(d, entry.c_str(), entry.size());
-            d->output_size -= entry.size();
+            if (g_descriptors_map.find(d) == g_descriptors_map.end())
+            {
+                // An error has closed the connection, and d is gone.
+                //
+                return;
+            }
         }
-        d->output_queue.pop_front();
     }
 }
 

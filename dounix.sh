@@ -22,9 +22,9 @@ set -o pipefail   # A failure anywhere in a pipe fails the pipe
 export LC_ALL=C   # sort and comm must agree on the order
 
 # Version information
-OLD_BUILD=11
+OLD_BUILD=12
 OLD_VERSION="2.14.0.$OLD_BUILD"
-NEW_BUILD=12
+NEW_BUILD=13
 NEW_VERSION="2.14.0.$NEW_BUILD"
 
 # Directory structure
