@@ -20,7 +20,7 @@ To use a binary distribution:
  1. Open a Command Prompt window and unpack the distribution.  Windows 10
     and later include tar, which reads .zip:
 
-        tar xf mux-2.14.0.11.win32.bin.zip
+        tar xf mux-2.14.0.12.win32.bin.zip
 
     Any archiver that preserves long filenames will do as well.
 
