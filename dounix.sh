@@ -197,7 +197,10 @@ if [ "${#changed_blobs[@]}" -gt 0 ]; then
         echo "     in a text patch:"
         echo "       tar xzf $BLOBS_FILE"
         echo
-        echo "  3. Rebuild as usual."
+        echo "  3. Give the generated build files one time, as described at the"
+        echo "     top of the patch, or the build may ask for automake."
+        echo
+        echo "  4. Rebuild as usual."
         echo
         echo "Blobs delivered in $BLOBS_FILE:"
         for b in "${changed_blobs[@]}"; do
@@ -245,6 +248,28 @@ if is_binary "$PATCH_FILE"; then
 fi
 echo "Patch is text-only ($(grep -ac '^diff -Naudr' "$PATCH_FILE") files)."
 
+# patch gives each file the time at which it was patched, and then make believes
+# that configure and the Makefile.in files are out of date.  patch ignores the
+# text in front of the first file, so the advice goes there.
+#
+cat > "$PATCH_FILE.note" << EOF
+This patch is for the source of $OLD_VERSION.  Apply it like this, in the
+directory which contains $DISTRO_DIR:
+
+    gunzip -c $PATCH_FILE.gz | patch -p0
+    touch stamp
+    find $DISTRO_DIR \\( -name aclocal.m4 -o -name configure -o -name Makefile.in \\
+        -o -name autoconf.h.in \\) -exec touch -r stamp {} +
+    rm stamp
+
+Without the last three commands, the build may ask for automake.  Then run
+configure and make as usual.
+
+EOF
+cat "$PATCH_FILE.note" "$PATCH_FILE" > "$PATCH_FILE.new"
+mv "$PATCH_FILE.new" "$PATCH_FILE"
+rm "$PATCH_FILE.note"
+
 # --- Self-test: patch + blobs must reconstruct the new tree exactly -------
 
 echo "Verifying the patch reconstructs $NEW_VERSION..."
@@ -291,6 +316,13 @@ clean_files "$NEW_DIR"
 
 echo "Creating distribution directory..."
 cp -r "$NEW_DIR" "$DISTRO_DIR"
+
+# One time for all files.  Otherwise, whatever was copied last looks newer, and
+# make tries to run autoheader or automake, which most sites do not have.
+#
+touch "$NEW_DIR/stamp"
+find "$DISTRO_DIR" -exec touch -r "$NEW_DIR/stamp" {} +
+rm "$NEW_DIR/stamp"
 
 echo "Creating compressed tarballs..."
 rm -f "$TARGZ_FILE" "$TARBZ2_FILE"
