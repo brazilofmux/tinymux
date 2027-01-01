@@ -1418,6 +1418,8 @@ bool sqlite_sync_runtime(void);
 int sqlite_load_game(void);
 bool sqlite_sync_comsys(void);
 int sqlite_load_comsys(void);
+bool sqlite_adopt_comsys(void);
+bool sqlite_adopt_mail(void);
 bool sqlite_sync_mail(void);
 int sqlite_load_mail(void);
 

@@ -151,6 +151,9 @@ public:
     bool DeletePlayerChannel(int who, const UTF8 *alias);
     bool DeleteAllPlayerChannels(int who);
     bool ClearComsysTables();
+    bool SaveUnloadedComsys();
+    bool SaveUnloadedMail();
+    int  CountRows(const char *table);
 
     typedef std::function<void(const UTF8 *name, const UTF8 *header,
         int type, int temp1, int temp2, int charge, int charge_who,

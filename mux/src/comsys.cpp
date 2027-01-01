@@ -98,6 +98,8 @@ static void sqlite_wt_delete_player_channel(int who, const UTF8 *alias)
     }
 }
 
+static void purge_all_aliases_for_channel(struct channel *ch);
+
 // Return value is a static buffer.
 //
 static UTF8* RestrictTitleValue(const UTF8* pTitleRequest)
@@ -1951,6 +1953,7 @@ void do_joinchannel(const dbref player, struct channel* ch)
         user->who = player;
         user->bUserIsOn = true;
         user->ComTitleStatus = true;
+        user->bGagJoinLeave = false;
         user->title = StringClone(T(""));
 
         // if (Connected(player))&&(isPlayer(player))
@@ -2472,9 +2475,9 @@ void do_addcom
     where = j;
     memcpy(c->alias + where * ALIAS_SIZE, pValidAlias, nValidAlias);
     *(c->alias + where * ALIAS_SIZE + nValidAlias) = '\0';
-    c->channels[where] = StringClone(channel);
+    c->channels[where] = StringClone(ch->name);
 
-    sqlite_wt_player_channel(executor, pValidAlias, channel);
+    sqlite_wt_player_channel(executor, pValidAlias, ch->name);
 
     if (!select_user(ch, executor))
     {
@@ -2727,17 +2730,12 @@ void do_destroychannel
     UNUSED_PARAMETER(cargs);
     UNUSED_PARAMETER(ncargs);
 
-    const auto channel_name_length = strlen(reinterpret_cast<char*>(channel_name));
-    const vector<UTF8> channel_name_vector(channel_name, channel_name + channel_name_length);
-    const auto it = mudstate.channel_names.find(channel_name_vector);
-
-    if (it != mudstate.channel_names.end())
+    auto ch = select_channel(channel_name);
+    if (nullptr == ch)
     {
-        raw_notify(executor, tprintf(T("Could not find channel_name %s."), channel_name));
+        raw_notify(executor, tprintf(T("Could not find channel %s."), channel_name));
         return;
     }
-
-    auto ch = it->second;
 
     if (  !Comm_All(executor)
        && !Controls(executor, ch->charge_who))
@@ -2745,8 +2743,18 @@ void do_destroychannel
         raw_notify(executor, NOPERM_MESSAGE);
         return;
     }
+    purge_all_aliases_for_channel(ch);
     num_channels--;
     sqlite_wt_delete_channel(ch->name);
+
+    for (auto it = mudstate.channel_names.begin(); it != mudstate.channel_names.end(); ++it)
+    {
+        if (it->second == ch)
+        {
+            mudstate.channel_names.erase(it);
+            break;
+        }
+    }
 
     for (int j = 0; j < ch->num_users; j++)
     {
@@ -2755,10 +2763,9 @@ void do_destroychannel
     }
     MEMFREE(ch->users);
     ch->users = nullptr;
+    raw_notify(executor, tprintf(T("Channel %s destroyed."), ch->name));
     MEMFREE(ch);
     ch = nullptr;
-    mudstate.channel_names.erase(it);
-    raw_notify(executor, tprintf(T("Channel %s destroyed."), channel_name));
 }
 
 
@@ -2986,6 +2993,7 @@ void do_channelnuke(const dbref player)
 
             if (player == ch->charge_who)
             {
+                purge_all_aliases_for_channel(ch);
                 num_channels--;
                 sqlite_wt_delete_channel(ch->name);
 
@@ -3770,6 +3778,19 @@ static void purge_comsys_aliases_for_channel(comsys_t *c, struct channel *ch)
     }
 }
 
+// A channel is about to be destroyed.  Drop every alias for it, whoever has it.
+//
+static void purge_all_aliases_for_channel(struct channel *ch)
+{
+    for (int i = 0; i < NUM_COMSYS; i++)
+    {
+        for (comsys_t *c = comsys_table[i]; c; c = c->next)
+        {
+            purge_comsys_aliases_for_channel(c, ch);
+        }
+    }
+}
+
 void do_chboot
 (
     const dbref executor,
@@ -4354,13 +4375,18 @@ bool sqlite_sync_comsys(void)
             {
                 // Skip orphaned aliases for channels that no longer exist.
                 //
-                if (nullptr == select_channel(c->channels[j]))
+                const struct channel *ch = select_channel(c->channels[j]);
+                if (nullptr == ch)
                 {
                     continue;
                 }
+
+                // The alias may spell the name in another case, and the
+                // foreign key is case-sensitive.
+                //
                 if (!sqldb.SyncPlayerChannel(c->who,
                     c->alias + j * ALIAS_SIZE,
-                    c->channels[j]))
+                    ch->name))
                 {
                     sqldb.Rollback();
                     return false;
@@ -4381,6 +4407,45 @@ bool sqlite_sync_comsys(void)
         return false;
     }
     return true;
+}
+
+// The tables are only loaded once 'has_comsys' is set.  Versions before
+// 2.13.0.17 set it in dbconvert only.  Any other game wrote to the tables but
+// loaded the flatfile, or nothing, at every start.  Call this after such a
+// load: it makes the tables complete, so that the next start can use them.
+//
+bool sqlite_adopt_comsys(void)
+{
+    CSQLiteDB &sqldb = g_pSQLiteBackend->GetDB();
+
+    int has_comsys = 0;
+    const auto rc = sqldb.GetMetaEx("has_comsys", &has_comsys);
+    if (CSQLiteDB::MetaGetResult::Error == rc)
+    {
+        return false;
+    }
+    if (  CSQLiteDB::MetaGetResult::Found == rc
+       && 0 != has_comsys)
+    {
+        return true;
+    }
+
+    const int nRows = sqldb.CountRows("channels");
+    if (nRows < 0)
+    {
+        return false;
+    }
+    if (0 < nRows)
+    {
+        if (!sqldb.SaveUnloadedComsys())
+        {
+            return false;
+        }
+        STARTLOG(LOG_ALWAYS, "INI", "COMSYS")
+        log_printf(T("%d channels of earlier sessions were never loaded. They are kept in saved_channels."), nRows);
+        ENDLOG
+    }
+    return sqlite_sync_comsys();
 }
 
 int sqlite_load_comsys(void)

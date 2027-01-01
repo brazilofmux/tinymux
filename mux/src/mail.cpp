@@ -5459,6 +5459,11 @@ void MailList::RemoveItem(void)
 
     struct mail *miNext = m_mi->next;
 
+    // Nothing follows the last item.  The list is circular, so a walk which
+    // went on from here would visit the first items again.
+    //
+    const bool bLast = (miNext == m_miHead);
+
     if (m_mi == m_miHead)
     {
         if (miNext == m_miHead)
@@ -5491,7 +5496,7 @@ void MailList::RemoveItem(void)
     m_mi->tolist = nullptr;
     delete m_mi;
 
-    m_mi = miNext;
+    m_mi = bLast ? nullptr : miNext;
     m_bRemoved = true;
 }
 
@@ -5816,6 +5821,47 @@ bool sqlite_sync_mail(void)
         return false;
     }
     return true;
+}
+
+// See sqlite_adopt_comsys().  Body numbers were used again after every start, so
+// an old header may point to the text of a newer message.  That is why the old
+// rows are kept for the administrator, and not delivered.
+//
+bool sqlite_adopt_mail(void)
+{
+    CSQLiteDB &sqldb = g_pSQLiteBackend->GetDB();
+
+    int mail_top = 0;
+    const auto rc = sqldb.GetMetaEx("mail_db_top", &mail_top);
+    if (CSQLiteDB::MetaGetResult::Error == rc)
+    {
+        return false;
+    }
+    if (CSQLiteDB::MetaGetResult::Found == rc)
+    {
+        return true;
+    }
+
+    const int nHeaders = sqldb.CountRows("mail_headers");
+    const int nBodies  = sqldb.CountRows("mail_bodies");
+    const int nAliases = sqldb.CountRows("mail_aliases");
+    if (  nHeaders < 0
+       || nBodies < 0
+       || nAliases < 0)
+    {
+        return false;
+    }
+    if (0 < nHeaders + nBodies + nAliases)
+    {
+        if (!sqldb.SaveUnloadedMail())
+        {
+            return false;
+        }
+        STARTLOG(LOG_ALWAYS, "INI", "MAIL")
+        log_printf(T("%d mail messages of earlier sessions were never loaded. They are kept in saved_mail_headers and saved_mail_bodies."), nHeaders);
+        ENDLOG
+    }
+    return sqlite_sync_mail();
 }
 
 int sqlite_load_mail(void)

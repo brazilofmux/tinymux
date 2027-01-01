@@ -3194,6 +3194,18 @@ int DCL_CDECL main(int argc, char *argv[])
         }
     }
 
+    // From here on, every change to channels and mail goes to SQLite.  Be sure
+    // that the next start loads it from there.
+    //
+    if (  !sqlite_adopt_comsys()
+       || !sqlite_adopt_mail())
+    {
+        STARTLOG(LOG_ALWAYS, "INI", "LOAD")
+        log_text(T("Couldn\xE2\x80\x99t store channels and mail in SQLite."));
+        ENDLOG
+        return 2;
+    }
+
     set_signals();
     Guest.StartUp();
 

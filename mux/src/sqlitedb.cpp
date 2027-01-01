@@ -677,10 +677,19 @@ bool CSQLiteDB::PrepareStatements()
 
     // Comsys statements.
     //
+    // This must not be INSERT OR REPLACE.  REPLACE deletes the old row first,
+    // and ON DELETE CASCADE then deletes every member and every alias of the
+    // channel.
+    //
     if (!Prepare(m_db,
-        "INSERT OR REPLACE INTO channels "
+        "INSERT INTO channels "
         "(name, header, type, temp1, temp2, charge, charge_who, amount_col, num_messages, chan_obj) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+        "VALUES (?,?,?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(name) DO UPDATE SET "
+        "header=excluded.header, type=excluded.type, temp1=excluded.temp1, "
+        "temp2=excluded.temp2, charge=excluded.charge, "
+        "charge_who=excluded.charge_who, amount_col=excluded.amount_col, "
+        "num_messages=excluded.num_messages, chan_obj=excluded.chan_obj",
         &m_stmtChannelSync))
     {
         return false;
@@ -1511,6 +1520,48 @@ bool CSQLiteDB::ClearComsysTables()
     return SQLITE_OK == sqlite3_exec(m_db,
         "DELETE FROM channels; DELETE FROM channel_users; DELETE FROM player_channels;",
         nullptr, nullptr, nullptr);
+}
+
+// Set aside the rows which earlier versions wrote, but never loaded.
+//
+bool CSQLiteDB::SaveUnloadedComsys()
+{
+    return SQLITE_OK == sqlite3_exec(m_db,
+        "DROP TABLE IF EXISTS saved_channels;"
+        "DROP TABLE IF EXISTS saved_channel_users;"
+        "DROP TABLE IF EXISTS saved_player_channels;"
+        "CREATE TABLE saved_channels AS SELECT * FROM channels;"
+        "CREATE TABLE saved_channel_users AS SELECT * FROM channel_users;"
+        "CREATE TABLE saved_player_channels AS SELECT * FROM player_channels;",
+        nullptr, nullptr, nullptr);
+}
+
+bool CSQLiteDB::SaveUnloadedMail()
+{
+    return SQLITE_OK == sqlite3_exec(m_db,
+        "DROP TABLE IF EXISTS saved_mail_headers;"
+        "DROP TABLE IF EXISTS saved_mail_bodies;"
+        "DROP TABLE IF EXISTS saved_mail_aliases;"
+        "CREATE TABLE saved_mail_headers AS SELECT * FROM mail_headers;"
+        "CREATE TABLE saved_mail_bodies AS SELECT * FROM mail_bodies;"
+        "CREATE TABLE saved_mail_aliases AS SELECT * FROM mail_aliases;",
+        nullptr, nullptr, nullptr);
+}
+
+// The number of rows in a table, or -1.  The name is never user input.
+//
+int CSQLiteDB::CountRows(const char *table)
+{
+    int n = -1;
+    sqlite3_stmt *stmt = nullptr;
+    const std::string sql = std::string("SELECT count(*) FROM ") + table;
+    if (  SQLITE_OK == sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr)
+       && SQLITE_ROW == sqlite3_step(stmt))
+    {
+        n = sqlite3_column_int(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+    return n;
 }
 
 bool CSQLiteDB::SyncChannel(const UTF8 *name, const UTF8 *header,
