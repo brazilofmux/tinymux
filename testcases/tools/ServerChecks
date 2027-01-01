@@ -206,6 +206,67 @@ commands => sub {
     check('a missing configuration file is fatal', 2 == $rc >> 8, 'exit code ' . ($rc >> 8));
 },
 
+helpers => sub {
+    # A server which cannot open its port must say so, and not keep running.
+    my $s = login('#1', 'potrzebie');
+    mkdir("$dir/e") or die $!;
+    open(my $in, '<', "$dir/t.conf") or die $!;
+    open(my $out, '>', "$dir/e.conf") or die $!;
+    while (<$in>) {
+        s/\bd\//e\//g;
+        print $out $_;
+    }
+    close($in);
+    close($out);
+    my $said = `cd '$dir' && LD_LIBRARY_PATH=./bin DYLD_LIBRARY_PATH=./bin perl -e 'alarm 20; exec \@ARGV' ./bin/netmux -c e.conf -p e.pid -e e 2>&1`;
+    check('no port, no server', 256 == $?, "status $?");
+    my $still = ask($s, 'think STILL[add(1,1)]');
+    check('the other server goes on', $still =~ /STILL2/, $still);
+
+    # @email always uses port 25, which not every system lets us listen on.
+    my $post = IO::Socket::INET->new(LocalAddr => '0.0.0.0', LocalPort => 25,
+        Listen => 1, ReuseAddr => 1, Proto => 'tcp');
+    if ($post) {
+        print $s "\@email joe\@game.invalid/Good news=The body\n";
+        my ($mail, $data) = ('', 0);
+        if (IO::Select->new($post)->can_read(5) && (my $c = $post->accept())) {
+            $c->autoflush(1);
+            print $c "220 hello\r\n";
+            local $SIG{ALRM} = sub { close($c) };
+            alarm 10;
+            while (my $line = <$c>) {
+                $mail .= $line;
+                if ($data) {
+                    print $c "250 queued\r\n" unless $data = $line ne ".\r\n";
+                } elsif ($line =~ /^QUIT/) {
+                    last;
+                } else {
+                    $data = $line =~ /^DATA/;
+                    print $c $data ? "354 go\r\n" : "250 ok\r\n";
+                }
+            }
+            alarm 0;
+        }
+        check('@email: the subject and the text', $mail =~ /^Subject: Good news\r\n/m && $mail =~ /^The body\r\n/m, $mail);
+    }
+
+    # The server may write many addresses before the slave reads, or a part.
+    my $slave = sub {
+        my ($command) = @_;
+        my @lines = split(/\n/, `cd '$dir' && ($command; sleep 2) | ./bin/slave 2>/dev/null`);
+        return join(' ', sort map { /^(\S*) / ? $1 : "?$_" } @lines);
+    };
+    SKIP_SLAVE: {
+        last SKIP_SLAVE unless -x "$dir/bin/slave";
+        my $got = $slave->('printf "127.0.0.1\n127.0.0.2\n127.0.0.3\n"');
+        check('three lookups at once', $got eq '127.0.0.1 127.0.0.2 127.0.0.3', $got);
+        $got = $slave->('printf "127.0."; sleep 1; printf "0.1\n"');
+        check('a lookup in two parts', $got eq '127.0.0.1', $got);
+        $got = $slave->('perl -e \'print "9" x 5000, "\n127.0.0.1\n"\'');
+        check('an address that is too long', $got eq '127.0.0.1', $got);
+    }
+},
+
 crash => sub {
     my $s = login('#1', 'potrzebie');
     my $min = '-9223372036854775808,-1';
@@ -684,6 +745,9 @@ port $port
 mud_name ServerChecks
 command_quota_increment 1000
 command_quota_max 1000
+mail_server 127.0.0.1
+mail_sendaddr game\@game.invalid
+mail_ehlo game.invalid
 include alias.conf
 include compat.conf
 END
