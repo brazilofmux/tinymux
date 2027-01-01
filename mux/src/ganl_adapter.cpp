@@ -1334,7 +1334,15 @@ bool GanlAdapter::initialize() {
 
         // Adopt surviving connection fds from the descriptor list
         // (loaded by load_restart_db into mudstate.descriptors_list).
-        for (DESC* d : mudstate.descriptors_list) {
+        //
+        // A failed initialize() may close the connection, which removes its
+        // entry from the list, so walk a copy.  What could not be adopted is
+        // dropped afterwards, or the player would look connected for ever
+        // (#1042).
+        const std::vector<DESC*> survivors(mudstate.descriptors_list.begin(),
+            mudstate.descriptors_list.end());
+        std::vector<DESC*> orphans;
+        for (DESC* d : survivors) {
             if (!d || d->socket < 0) {
                 continue;
             }
@@ -1344,6 +1352,7 @@ bool GanlAdapter::initialize() {
             if (connHandle == ganl::InvalidConnectionHandle) {
                 Log.tinyprintf(T("GANL: Failed to adopt connection fd %d: %s\n"),
                     d->socket, networkEngine_->getErrorString(error).c_str());
+                orphans.push_back(d);
                 continue;
             }
 
@@ -1358,6 +1367,8 @@ bool GanlAdapter::initialize() {
                 Log.tinyprintf(T("GANL: Failed to create ConnectionBase for adopted fd %d\n"),
                     d->socket);
                 networkEngine_->closeConnection(connHandle);
+                d->socket = INVALID_SOCKET;
+                orphans.push_back(d);
                 continue;
             }
 
@@ -1367,14 +1378,21 @@ bool GanlAdapter::initialize() {
 
             // initialize(false) triggers onConnectionOpen via the restart path
             if (!conn->initialize(false)) {
-                Log.tinyprintf(T("GANL: Connection initialize failed for adopted fd %d\n"),
-                    d->socket);
+                Log.tinyprintf(T("GANL: Connection initialize failed for adopted fd %llu\n"),
+                    static_cast<unsigned long long>(connHandle));
                 handle_to_conn_.erase(connHandle);
+                orphans.push_back(d);
                 continue;
             }
 
             Log.tinyprintf(T("GANL: Adopted connection fd %d (player %d)\n"),
                 d->socket, d->player);
+        }
+        for (DESC* d : orphans) {
+            // It may be gone already, so look for the address only.
+            if (mudstate.descriptors_map.find(d) != mudstate.descriptors_map.end()) {
+                shutdownsock(d, R_RESTART);
+            }
         }
 
         restarting_ = false;
@@ -2166,6 +2184,32 @@ void GanlAdapter::process_tinyMUX_tasks() {
         {
             process_output(d, false);
         }
+    }
+
+    // Close the connections whose client is gone and has nothing left to run
+    // or to send.
+    //
+    std::vector<std::shared_ptr<ganl::ConnectionBase>> finished;
+    for (const auto& entry : handle_to_conn_)
+    {
+        if (  entry.second
+           && entry.second->peerClosed()
+           && entry.second->getState() != ganl::ConnectionState::Closing
+           && entry.second->getState() != ganl::ConnectionState::Closed)
+        {
+            DESC* d = get_desc(entry.first);
+            if (  (  nullptr == d
+                  || (  d->input_queue.empty()
+                     && d->output_queue.empty()))
+               && !entry.second->hasPendingOutput())
+            {
+                finished.push_back(entry.second);
+            }
+        }
+    }
+    for (const auto& conn : finished)
+    {
+        conn->close(ganl::DisconnectReason::UserQuit);
     }
 
     // Periodic socket-accounting breadcrumb for fd/socket leak diagnosis.
@@ -3426,6 +3470,26 @@ void GanlAdapter::close_connection(DESC* d, ganl::DisconnectReason reason) {
             d->flags &= ~DS_CONNECTED;
         }
         scheduler.CancelTask(Task_ProcessCommand, d, 0);
+
+        // Nothing may refer to d after this.
+        //
+        const auto range = mudstate.dbref_to_descriptors_map.equal_range(d->player);
+        for (auto itPlayer = range.first; itPlayer != range.second; ++itPlayer)
+        {
+            if (itPlayer->second == d)
+            {
+                mudstate.dbref_to_descriptors_map.erase(itPlayer);
+                break;
+            }
+        }
+        const auto itDesc = mudstate.descriptors_map.find(d);
+        if (itDesc != mudstate.descriptors_map.end())
+        {
+            mudstate.descriptors_list.erase(itDesc->second);
+            mudstate.descriptors_map.erase(itDesc);
+        }
+        remove_mapping(d);
+
         destroy_desc(d);
         free_desc(d); // Free DESC if GANL doesn't know about it
     }

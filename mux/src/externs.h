@@ -171,8 +171,9 @@ LBUF_OFFSET trimmed_name(dbref player, UTF8 cbuff[MBUF_SIZE], LBUF_OFFSET nMin, 
 
 /* From cque.cpp */
 int  nfy_que(dbref, int, int, int);
+void halt_runaway(dbref thing);
 int  halt_que(dbref, dbref);
-void wait_que(dbref executor, dbref caller, dbref enactor, int, bool,
+bool wait_que(dbref executor, dbref caller, dbref enactor, int, bool,
               const CLinearTimeAbsolute&, dbref, int, UTF8 *, int, const UTF8 *[], reg_ref *[],
               NamedRegsMap *named_sargs = nullptr);
 void query_complete(uint32_t hQuery, uint32_t iError, CResultsSet *prs);

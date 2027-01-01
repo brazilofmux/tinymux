@@ -2812,8 +2812,7 @@ void do_command(DESC *d, UTF8 *command)
         if (alarm_clock.alarmed)
         {
             notify(d->player, T("GAME: Expensive activity abbreviated."));
-            halt_que(d->player, NOTHING);
-            s_Flags(d->player, FLAG_WORD1, Flags(d->player) | HALT);
+            halt_runaway(d->player);
         }
         alarm_clock.clear();
 

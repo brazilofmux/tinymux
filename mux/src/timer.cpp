@@ -10,6 +10,29 @@
 
 CScheduler scheduler;
 
+// Run the body of a recurring task.  The scheduler catches what it throws, but
+// each task schedules its next run in its last statement, so without this the
+// task, such as the one that saves the database, never ran again (#2011).
+//
+template<typename F>
+static void run_task_body(F body, const UTF8 *pName)
+{
+    const UTF8 *cmdsave = mudstate.debug_cmd;
+    try
+    {
+        body();
+    }
+    catch (const std::exception &e)
+    {
+        Log.tinyprintf(T("Exception in the %s task (%s).  It will run again." ENDLINE), pName, e.what());
+    }
+    catch (...)
+    {
+        Log.tinyprintf(T("Unknown exception in the %s task.  It will run again." ENDLINE), pName);
+    }
+    mudstate.debug_cmd = cmdsave;
+}
+
 // Free List Reconstruction Task routine.
 //
 void dispatch_FreeListReconstruction(void *pUnused, int iUnused)
@@ -17,16 +40,19 @@ void dispatch_FreeListReconstruction(void *pUnused, int iUnused)
     UNUSED_PARAMETER(pUnused);
     UNUSED_PARAMETER(iUnused);
 
-    if (mudconf.control_flags & CF_DBCHECK)
+    run_task_body([]()
     {
-        const UTF8 *cmdsave = mudstate.debug_cmd;
-        mudstate.debug_cmd = T("< dbck >");
-        do_dbck(NOTHING, NOTHING, NOTHING, 0, 0);
-        Guest.CleanUp();
-        pcache_trim();
-        pool_reset();
-        mudstate.debug_cmd = cmdsave;
-    }
+        if (mudconf.control_flags & CF_DBCHECK)
+        {
+            const UTF8 *cmdsave = mudstate.debug_cmd;
+            mudstate.debug_cmd = T("< dbck >");
+            do_dbck(NOTHING, NOTHING, NOTHING, 0, 0);
+            Guest.CleanUp();
+            pcache_trim();
+            pool_reset();
+            mudstate.debug_cmd = cmdsave;
+        }
+    }, T("dbck"));
 
     // Schedule ourselves again.
     //
@@ -48,27 +74,30 @@ void dispatch_DatabaseDump(void *pUnused, int iUnused)
 
     int nNextTimeInSeconds = mudconf.dump_interval;
 
-    if (mudconf.control_flags & CF_CHECKPOINT)
+    run_task_body([&nNextTimeInSeconds]()
     {
-        const UTF8 *cmdsave = mudstate.debug_cmd;
-        mudstate.debug_cmd = T("< dump >");
+        if (mudconf.control_flags & CF_CHECKPOINT)
+        {
+            const UTF8 *cmdsave = mudstate.debug_cmd;
+            mudstate.debug_cmd = T("< dump >");
 #if defined(HAVE_WORKING_FORK)
-        if (mudstate.dumping)
-        {
-            // There is a dump in progress. These usually happen very quickly.
-            // We will reschedule ourselves to try again in 20 seconds.
-            // Ordinarily, you would think "...a dump is a dump...", but some
-            // dumps might not be the type of dump we're going to do.
-            //
-            nNextTimeInSeconds = 20;
-        }
-        else
+            if (mudstate.dumping)
+            {
+                // There is a dump in progress. These usually happen very quickly.
+                // We will reschedule ourselves to try again in 20 seconds.
+                // Ordinarily, you would think "...a dump is a dump...", but some
+                // dumps might not be the type of dump we're going to do.
+                //
+                nNextTimeInSeconds = 20;
+            }
+            else
 #endif // HAVE_WORKING_FORK
-        {
-            fork_and_dump(0);
+            {
+                fork_and_dump(0);
+            }
+            mudstate.debug_cmd = cmdsave;
         }
-        mudstate.debug_cmd = cmdsave;
-    }
+    }, T("dump"));
 
     // Schedule ourselves again.
     //
@@ -87,13 +116,16 @@ void dispatch_IdleCheck(void *pUnused, int iUnused)
     UNUSED_PARAMETER(pUnused);
     UNUSED_PARAMETER(iUnused);
 
-    if (mudconf.control_flags & CF_IDLECHECK)
+    run_task_body([]()
     {
-        const UTF8 *cmdsave = mudstate.debug_cmd;
-        mudstate.debug_cmd = T("< idlecheck >");
-        check_idle();
-        mudstate.debug_cmd = cmdsave;
-    }
+        if (mudconf.control_flags & CF_IDLECHECK)
+        {
+            const UTF8 *cmdsave = mudstate.debug_cmd;
+            mudstate.debug_cmd = T("< idlecheck >");
+            check_idle();
+            mudstate.debug_cmd = cmdsave;
+        }
+    }, T("idle check"));
 
     // Schedule ourselves again.
     //
@@ -134,19 +166,22 @@ void dispatch_KeepAlive(void *pUnused, int iUnused)
     UNUSED_PARAMETER(pUnused);
     UNUSED_PARAMETER(iUnused);
 
-    for (auto it = mudstate.descriptors_list.begin(); it != mudstate.descriptors_list.end(); ++it)
+    run_task_body([]()
     {
-        DESC* d = *it;
-        if (  (d->flags & DS_CONNECTED)
-           && KeepAlive(d->player))
+        for (auto it = mudstate.descriptors_list.begin(); it != mudstate.descriptors_list.end(); ++it)
         {
-            // Send a Telnet NOP code - creates traffic to keep NAT routers
-            // happy.
-            //
-            const UTF8 aNOP[2] = { NVT_IAC, NVT_NOP };
-            queue_write_LEN(d, aNOP, sizeof(aNOP));
+            DESC* d = *it;
+            if (  (d->flags & DS_CONNECTED)
+               && KeepAlive(d->player))
+            {
+                // Send a Telnet NOP code - creates traffic to keep NAT routers
+                // happy.
+                //
+                const UTF8 aNOP[2] = { NVT_IAC, NVT_NOP };
+                queue_write_LEN(d, aNOP, sizeof(aNOP));
+            }
         }
-    }
+    }, T("keepalive"));
 
     // Schedule ourselves again.
     //
@@ -165,13 +200,16 @@ void dispatch_CheckEvents(void *pUnused, int iUnused)
     UNUSED_PARAMETER(pUnused);
     UNUSED_PARAMETER(iUnused);
 
-    if (mudconf.control_flags & CF_EVENTCHECK)
+    run_task_body([]()
     {
-        const UTF8 *cmdsave = mudstate.debug_cmd;
-        mudstate.debug_cmd = T("< eventcheck >");
-        check_events();
-        mudstate.debug_cmd = cmdsave;
-    }
+        if (mudconf.control_flags & CF_EVENTCHECK)
+        {
+            const UTF8 *cmdsave = mudstate.debug_cmd;
+            mudstate.debug_cmd = T("< eventcheck >");
+            check_events();
+            mudstate.debug_cmd = cmdsave;
+        }
+    }, T("event check"));
 
     // Schedule ourselves again.
     //
@@ -196,7 +234,10 @@ void dispatch_CacheTick(void *pUnused, int iUnused)
         mudconf.cache_tick_period.SetSeconds(1);
     }
 
-    cache_tick();
+    run_task_body([]()
+    {
+        cache_tick();
+    }, T("cache tick"));
 
     // Schedule ourselves again.
     //
@@ -271,7 +312,7 @@ void init_timer(void)
 
     // Setup one-shot task to enable restarting 10 seconds after startmux.
     //
-    scheduler.DeferTask(ltaNow+time_15s, PRIORITY_OBJECT, dispatch_CanRestart, 0, 0);
+    scheduler.DeferTask(ltaNow+time_15s, PRIORITY_SYSTEM, dispatch_CanRestart, 0, 0);
 }
 
 /*

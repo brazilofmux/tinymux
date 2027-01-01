@@ -78,6 +78,30 @@ static bool add_to(const dbref executor, const int am, int attrnum, int *pnum)
     return true;
 }
 
+// A command of this object took too long.  Keep the rest of its commands from
+// running.  A wizard is spared, because the next command is likely to be the
+// one which repairs things (#896).  The queue is kept by owner, so for an
+// object halt only its own commands (#1052).
+//
+void halt_runaway(dbref thing)
+{
+    if (  !Good_obj(thing)
+       || (  isPlayer(thing)
+          && Wizard(thing)))
+    {
+        return;
+    }
+    s_Halted(thing);
+    if (isPlayer(thing))
+    {
+        halt_que(thing, NOTHING);
+    }
+    else
+    {
+        halt_que(Owner(thing), thing);
+    }
+}
+
 // This Task assumes that pEntry is already unlinked from any lists it may
 // have been related to.
 //
@@ -178,10 +202,8 @@ static void Task_RunQueueEntry(void *pEntry, const int iUnused)
                     if (alarm_clock.alarmed)
                     {
                         notify(executor, T("GAME: Expensive activity abbreviated."));
-                        s_Flags(point->enactor, FLAG_WORD1, Flags(point->enactor) | HALT);
-                        s_Flags(point->executor, FLAG_WORD1, Flags(point->executor) | HALT);
-                        halt_que(point->enactor, NOTHING);
-                        halt_que(executor, NOTHING);
+                        halt_runaway(point->enactor);
+                        halt_runaway(executor);
                     }
                     alarm_clock.clear();
 
@@ -899,12 +921,12 @@ static BQUE *setup_que
 
     // Make sure executor can afford to do it.
     //
-    int a = mudconf.waitcost;
+    int cost = mudconf.waitcost;
     if (mudconf.machinecost && RandomINT32(0, mudconf.machinecost-1) == 0)
     {
-        a++;
+        cost++;
     }
-    if (!payfor(executor, a))
+    if (!payfor(executor, cost))
     {
         notify(Owner(executor), T("Not enough money to queue command."));
         return nullptr;
@@ -913,10 +935,11 @@ static BQUE *setup_que
     // Wizards and their objs may queue up to db_top+1 cmds. Players are
     // limited to QUEUE_QUOTA. -mnp
     //
-    a = QueueMax(Owner(executor));
+    int a = QueueMax(Owner(executor));
     if (a < a_Queue(Owner(executor), 1))
     {
         a_Queue(Owner(executor), -1);
+        giveto(executor, cost);
 
         notify(Owner(executor),
             T("Run away objects: too many commands queued.  Halted."));
@@ -1037,7 +1060,9 @@ static BQUE *setup_que
 // ---------------------------------------------------------------------------
 // wait_que: Add commands to the wait or semaphore queues.
 //
-void wait_que
+// Returns false if the command was not queued.
+//
+bool wait_que
 (
     const dbref    executor,
     const dbref    caller,
@@ -1056,7 +1081,7 @@ void wait_que
 {
     if (!(mudconf.control_flags & CF_INTERP))
     {
-        return;
+        return false;
     }
 
     BQUE *tmp = setup_que(executor, caller, enactor, eval,
@@ -1066,7 +1091,7 @@ void wait_que
 
     if (!tmp)
     {
-        return;
+        return false;
     }
 
     int iPriority;
@@ -1110,6 +1135,7 @@ void wait_que
         }
         scheduler.DeferTask(tmp->waittime, iPriority, Task_SemaphoreTimeout, tmp, 0);
     }
+    return true;
 }
 
 #if defined(STUB_SLAVE)
@@ -1335,6 +1361,7 @@ void do_wait
             notify_quiet(executor, T("Semaphore update failed."));
             return;
         }
+        const dbref semaphore = thing;
         if (num <= 0)
         {
             // Thing over-notified, run the command immediately.
@@ -1342,10 +1369,16 @@ void do_wait
             thing = NOTHING;
             bTimed = false;
         }
-        wait_que(executor, caller, enactor, eval, bTimed, ltaWhen, thing, atr,
-            cmd,
-            ncargs, cargs,
-            mudstate.global_regs);
+        if (  !wait_que(executor, caller, enactor, eval, bTimed, ltaWhen, thing, atr,
+                cmd,
+                ncargs, cargs,
+                mudstate.global_regs)
+           && Good_obj(semaphore))
+        {
+            // Nothing waits, so the count must not say so (#1051).
+            //
+            (void)add_to(semaphore, -1, atr, nullptr);
+        }
     }
 }
 

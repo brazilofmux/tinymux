@@ -34,11 +34,10 @@
   }
 -
 #
-# Test Case #2 - addcom re-joins through an alias that outlived its channel.
+# Test Case #2 - destroying the owner of a channel drops every alias for it.
 #
-# @destroy of the channel owner runs do_channelnuke, which frees the channel
-# and does not touch anyone else's aliases.  Recreating the name is the
-# shape a 2.13 database carries after that, and after the older @cdestroy.
+# Until 2.13.0.17 the alias outlived the channel, and named the next channel
+# of that name.  addcom can still repair such an alias from an old database.
 #
 &tr.tc002 test_comsys_fn=
   @create CSOwner;
@@ -51,13 +50,13 @@
   @cset/public csstale=on;
   think setq(b,[member(cwho(csstale,all),num(me))]:[comalias(me,csstale)]);
   addcom cst=csstale;
-  @if strmatch(%qb/[member(cwho(csstale,all),num(me))]:[comalias(me,csstale)], 0:cst/1:cst)=
+  @if strmatch(%qb/[member(cwho(csstale,all),num(me))]:[comalias(me,csstale)], 0:#-1 OBJECT NOT ON THAT CHANNEL/1:cst)=
   {
-    @log smoke=TC002: addcom re-joins through a stale alias. Succeeded.;
+    @log smoke=TC002: a destroyed channel leaves no alias behind. Succeeded.;
     @trig me/tr.done
   },
   {
-    @log smoke=TC002: addcom re-joins through a stale alias. Failed (before=%qb, after=[member(cwho(csstale,all),num(me))]:[comalias(me,csstale)]).;
+    @log smoke=TC002: a destroyed channel leaves no alias behind. Failed (before=%qb, after=[member(cwho(csstale,all),num(me))]:[comalias(me,csstale)]).;
     @trig me/tr.done
   }
 -

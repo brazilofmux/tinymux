@@ -1042,24 +1042,28 @@ void ReadinessConnection::handleRead(size_t bytesTransferred)
             else { lastErrorString = "::read failed: " + std::string(strerror(errno)); readError = true; break; }
 #endif
         }
+    }
 
-        GANL_CONN_DEBUG(handle_, "Readiness read loop finished. Total read: " << totalBytesReadInCall
-            << ", EOF=" << potentialEOF << ", Error=" << readError);
+    // Every way out of the loop is a break, so this belongs after it (#737).
+    //
+    GANL_CONN_DEBUG(handle_, "Readiness read loop finished. Total read: " << totalBytesReadInCall
+        << ", EOF=" << potentialEOF << ", Error=" << readError);
 
-        if (readError) {
-            needsClose = true;
-            closeReason = DisconnectReason::NetworkError;
-            success = false;
-        }
-        else if (potentialEOF) {
-            needsClose = true;
-            closeReason = DisconnectReason::UserQuit;
-            success = true; // EOF is not a processing error itself
-        }
-        else {
-            success = true; // Read attempts finished normally (hit EAGAIN or read some data)
-        }
-    } // End Readiness Logic
+    if (readError) {
+        needsClose = true;
+        closeReason = DisconnectReason::NetworkError;
+        success = false;
+    }
+    else if (potentialEOF) {
+        // Text may have arrived together with the end.  Process it below; the
+        // owner closes the connection when the commands in it have run.
+        //
+        setPeerClosed();
+        success = true;
+    }
+    else {
+        success = true; // Read attempts finished normally (hit EAGAIN or read some data)
+    }
 
     // --- Common Processing After Read Attempt ---
     if (needsClose) {

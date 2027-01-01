@@ -262,6 +262,50 @@ access => sub {
     check('a narrow rule does not lift a wide ban', $text !~ /create|WHO/i, $text);
 },
 
+network => sub {
+    my $s = login('#1', 'potrzebie');
+    ask($s, '@pcreate Joe=joepassword', '@pcreate Ann=annpassword');
+
+    # Commands which arrive together with the end of the connection.
+    my $raw = dial();
+    my $began = time;
+    print $raw "connect Joe joepassword\nthink first\nthink last[add(1,1)]\n";
+    shutdown($raw, 1);
+    my $out = until_text($raw, qr/last2/, 5);
+    check('commands sent before the end still run', $out =~ /first.*last2/s, $out);
+    until_text($raw, qr/never there/, 5);
+    check('the server closes its side', time - $began < 5);
+    $out = ask($s, 'think who=[words(lwho())].');
+    check('the player is gone', $out =~ /who=1\./, $out);
+
+    my $ann = login('Ann', 'annpassword');
+    $out = ask($s, 'think who=[words(lwho())].');
+    check('another player is there', $out =~ /who=2\./, $out);
+    close($ann);
+    select(undef, undef, undef, 1);
+    $out = ask($s, 'think who=[words(lwho())].');
+    check('a closed connection is noticed', $out =~ /who=1\./, $out);
+
+    # A @wait that cannot be paid for must not count.
+    ask($s, '@create Gate', 'drop Gate', '@set Gate=link_ok', '@lock/use Gate=', '@chown Gate=*Joe',
+        '@admin wait_cost=100000');
+    my $joe = login('Joe', 'joepassword');
+    $out = ask($joe, '@wait Gate=think never');
+    my $count = ask($s, '@admin wait_cost=10', 'think count=[default(Gate/Semaphore,0)].');
+    check('a refused @wait leaves the semaphore alone', $out =~ /Not enough money/ && $count =~ /count=0?\./, "$out $count");
+
+    # A command that takes too long stops its object, and nothing else.
+    ask($s, '@create Slow', '@create Other', '&GO Slow=think [iter(lnum(1500),iter(lnum(1500),iter(lnum(1500),add(##,1),,@@),,@@),,@@)]',
+        '@wait 60=think mine',
+        '@admin function_invocation_limit=100000000', '@admin lag_limit=1');
+    ask($s, '@trigger Slow/GO');
+    select(undef, undef, undef, 2);
+    $out = ask($s, '@admin lag_limit=60', 'think halted=[hasflag(Slow,halt)][hasflag(Other,halt)][hasflag(me,halt)].');
+    check('a runaway command halts its object only', $out =~ /halted=100\./, $out);
+    $out = ask($s, '@ps');
+    check('the queue of its owner is kept', $out =~ /think mine/, $out);
+},
+
 restart => sub {
     my $s = login('#1', 'potrzebie');
     ask($s, '@pcreate Joe=joepassword', '@ccreate Public', '@ccreate Other', 'addcom pub=Public',

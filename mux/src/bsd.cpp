@@ -273,8 +273,12 @@ void shutdownsock(DESC *d, int reason)
         d->socket = INVALID_SOCKET;
 
         auto it = mudstate.descriptors_map.find(d);
-        mudstate.descriptors_list.erase(it->second);
-        mudstate.descriptors_map.erase(it);
+        if (it != mudstate.descriptors_map.end())
+        {
+            mudstate.descriptors_list.erase(it->second);
+            mudstate.descriptors_map.erase(it);
+        }
+        g_GanlAdapter.remove_mapping(d);
 
         // If we don't have queued IOs, then we can free these, now.
         //

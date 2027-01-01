@@ -108,6 +108,17 @@ public:
     ConnectionState getState() const { return state_; }
 
     /**
+     * Has the client closed its side?  What it sent before that may still be
+     * waiting to be processed, so the owner closes the connection once it is.
+     */
+    bool peerClosed() const { return peerClosed_; }
+
+    /**
+     * Is there output which the network has not taken yet?
+     */
+    bool hasPendingOutput() const { return encryptedOutput_.readableBytes() > 0; }
+
+    /**
      * Get remote address
      *
      * @return Remote address string
@@ -171,8 +182,11 @@ protected:
         return state_ == ConnectionState::Closing || state_ == ConnectionState::Closed;
     }
     bool isTlsEnabled() const { return useTls_; }
+    void setPeerClosed() { peerClosed_ = true; }
 
 private:
+    bool peerClosed_{ false };
+
     // Buffer management
     IoBuffer encryptedInput_;    // Raw data from network
     IoBuffer decryptedInput_;    // After TLS decryption
