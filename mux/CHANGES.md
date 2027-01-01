@@ -7,9 +7,13 @@ author:
 
 # Changes in 2.13.0.17 (2027-JAN-01):
 
-This is a security release. Every game that runs 2.13 should upgrade.
-Eddy Beaupré of the TinyMUSH project found both of the problems in the
-first section, reported them privately, and wrote the first fixes.
+This is a security release, and it also stops several ways of losing
+data. Every game that runs 2.13 should upgrade.
+
+Eddy Beaupré of the TinyMUSH project found the first two problems below,
+reported them privately, and wrote the first fixes. Looking for more, we
+compared 2.13 with the development version, and brought over what was
+fixed there and still broken here.
 
 ## Security fixes:
 
@@ -26,9 +30,73 @@ first section, reported them privately, and wrote the first fixes.
    the other configuration parameters that name an object (such as
    `thing_parent`, `player_parent` and `global_error_obj`), and channel
    objects.
+ - Site bans hold. A narrow rule in `forbid_site` and the like replaced a
+   wider one that begins at the same address (#799). No IPv4 rule matched
+   a client that reached an IPv6 listener over IPv4 (#800), and no rule
+   matched a connection that was kept across `@restart` (#1039, #1141).
+   Hexadecimal numbers and numbers that are too large are now handled
+   correctly in these rules.
+ - A hook object set NO_EVAL let every command through its `permit` and
+   `ignore` hooks. (#1280)
+ - `step()` ran the attribute with the privileges of the caller instead of
+   those of the object that owns it. `pose()` ran the SPEECHMOD of any
+   player (#1107), and `objeval()` could read mail (#1106).
+ - `@clone/cost` could open an exit in a room of somebody else (#855).
+   `elock()` went on after it refused.
+ - Hidden players no longer look connected in the flags shown for them
+   (#1184), and names are escaped for Pueblo clients (#1186).
+ - When a player was destroyed, their objects could go to whoever had
+   taken the dbref of the one who gave the command. (#1183)
+ - Nothing is sent in the clear on a TLS connection whose handshake is not
+   complete. (#950)
+
+## Fixes for lost data:
+
+ - Channels keep their members and aliases. Each message on a channel
+   deleted them from the database on disk, so they were gone after the
+   next start. (#1191)
+ - Channels and mail are loaded again at the next start in every game.
+   Before, this only worked in a game that was converted with
+   `dbconvert -C -m`. (#783)
+ - When the creation of an object failed, for example because the disk was
+   full, the server could delete every object in the database. (#1179)
+ - `dbconvert -k` only checks a flatfile, but it replaced the database of
+   the game with it. `dbconvert -u` did the same when it was given `-i`,
+   as `db_unload` does.
+ - `@dump/flatfile` keeps the previous file until the new one is complete,
+   and reports errors. (#1869)
+ - `@restart` is cancelled when `restart.db` cannot be written. The server
+   used to go down and not come back. (#2041, #2043)
+ - `dbconvert` no longer hangs on a flatfile that ends in the middle of
+   the attribute list.
+ - An error in a recurring task, such as the one that saves the database,
+   no longer stops that task for good. (#2011)
 
 ## What an administrator should know:
 
+ - Members and aliases of channels that were already lost cannot be
+   recovered. Players whose aliases are gone have to join again, once.
+ - If the log says that channels or mail of earlier sessions were never
+   loaded, the server found rows that an earlier version wrote and never
+   read. It keeps them in the tables `saved_channels`,
+   `saved_channel_users`, `saved_player_channels`, `saved_mail_headers`,
+   `saved_mail_bodies` and `saved_mail_aliases` of the database, and does
+   not use them.
+ - Look at your site rules before the upgrade. Rules that had no effect
+   begin to work, and may refuse players whom you did not expect.
+ - If a hook object is set NO_EVAL, test its `permit` and `ignore` hooks.
+   They now decide.
+ - `step()` runs its attribute as the object that has it, as `u()` does.
+   Softcode that depended on the privileges of the caller must change.
+ - The server does not start when it cannot read its configuration file.
+   It used to start with an empty database under the default name.
+   (#1601)
+ - `db_load`, `db_unload` and `db_check` return the result of
+   `dbconvert`, so a script can notice an error.
+ - `@cdestroy` also removes the aliases for the channel.
+ - `@dolist/now` runs its body as a list of commands, as `@dolist` does,
+   and `@break` and `@assert` end the loop. A `;` in the body now
+   separates commands.
  - `@destroy` now refuses any object that a configuration parameter
    names. It already refused four of them. Unset the parameter first, in
    the running game and in the configuration file.
@@ -45,6 +113,22 @@ first section, reported them privately, and wrote the first fixes.
 
 ## Crash and denial-of-service fixes:
 
+ - `idiv()`, `remainder()` and `floordiv()` of the smallest integer by -1
+   stopped the server on x86. (#805)
+ - Nested brackets are limited by `function_recursion_limit`. They could
+   use up the stack.
+ - Other crashes: `tr()` with too few arguments, `lrooms()` with an exit
+   linked to HOME (#1108), an attribute with many flags (#846),
+   `@list cache` (#1382), `@cdestroy` of an unknown channel (#1189), an
+   alias of a deleted command, `whisper` to an ambiguous name or to a
+   quoted one (#858), a password that the system cannot check (#842), and
+   a long USER value from a client (#1813).
+ - A command that takes too long halts its own object, not the one that
+   caused it. That could be #1. (#896, #1052)
+ - SIGXFSZ no longer stops the server. (#1130)
+ - Windows: closing a connection while the system was still using its
+   buffers could damage memory (#796, #1832), and an error at the wrong
+   moment could stop the server from accepting connections (#1830).
  - The stubslave no longer wedges the server. Lost bytes on its pipe
    could leave the whole server waiting for an answer that never came.
    (#2238) A damaged frame length is now refused instead of trusted.
@@ -61,8 +145,40 @@ first section, reported them privately, and wrote the first fixes.
    SHA-512 salts wrote one byte past its end. (#2277)
  - Telnet COPY lengths for UTF-8 are read as unsigned. (#2298)
 
+## Connections and the queue:
+
+ - On Linux, the server notices at once when a client closes its
+   connection. (#737) A player whose connection could not be kept across a
+   restart does not stay connected. (#1042)
+ - A `@wait` that is refused does not count on the semaphore (#1051), and
+   the fee for a refused command is returned (#1080).
+ - Windows: TLS connections handle large output (#951) and several records
+   in one packet (#1067). The number of connections is not limited to 57
+   (#1069).
+ - `max_players` also applies to `create`. (#1806)
+
 ## Other fixes:
 
+ - Mail that arrives in the same second as the player is created is no
+   longer hidden.
+ - Wildcards and `wordpos()` work on characters instead of bytes, and
+   wildcards ignore case in all alphabets.
+ - `convtime()` accepts ISO dates such as `2000-01-01` again, and refuses
+   a year that is out of range instead of changing it.
+ - `rand()`, `die()`, `xor()`, `shl()`, `shr()`, `abs()`, `iabs()`,
+   `max()` and `hasquota()` are correct with very large numbers. (#1109,
+   #1255, #1402)
+ - Arithmetic such as `mul(1.224744871391589,1)` does not change the last
+   digit.
+ - `accent(E,-)` is an E with a macron. (#816) `hastype()` does not add a 0
+   to its error, and `timefmt()` refuses a time that is not a number.
+ - `@clone/preserve` keeps the owner of a room or an exit (#1181), a page
+   that is not delivered is free (#1187), `@poor` handles large numbers
+   (#1402), and `@ps` shows the queue of an object with another owner
+   (#857).
+ - `@cboot`, `@cset/log`, `@flag/remove` and `@mail/fstats` report
+   correctly.
+ - Text that is cut to fit ends at a whole character. (#2232)
  - An object that was a player no longer inherits the credits or the
    queue limits of that player after `@toad` or `@destroy`, and neither
    does a new object with the same dbref. (#2279)
