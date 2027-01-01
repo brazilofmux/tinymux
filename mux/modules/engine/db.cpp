@@ -2167,7 +2167,8 @@ bool atr_add_raw_LEN(dbref thing, int atr, const UTF8 *szValue, size_t nValue)
         return atr_clr(thing, atr);
     }
 
-    if (nValue > LBUF_SIZE-1)
+    const bool bCut = (nValue > LBUF_SIZE-1);
+    if (bCut)
     {
         nValue = LBUF_SIZE-1;
     }
@@ -2183,6 +2184,12 @@ bool atr_add_raw_LEN(dbref thing, int atr, const UTF8 *szValue, size_t nValue)
     int   raw_flags = 0;
     const UTF8 *clean = atr_decode_flags_owner(szValue, &raw_owner, &raw_flags);
     size_t clean_len = nValue - static_cast<size_t>(clean - szValue);
+    if (bCut)
+    {
+        // Do not end inside a character.
+        //
+        clean_len = TrimPartialSequence(clean_len, clean);
+    }
 
     // Normalize user text to NFC for consistent storage.
     // Legacy internal packed attribute list is deprecated and ignored.
@@ -2225,6 +2232,14 @@ bool atr_add_raw_LEN(dbref thing, int atr, const UTF8 *szValue, size_t nValue)
         nfc_buf[nNfc] = '\0';
         clean = nfc_buf;
         clean_len = nNfc;
+    }
+    else if (bCut)
+    {
+        // The text goes on after the cut, so the terminator has to be added.
+        //
+        memcpy(nfc_buf, clean, clean_len);
+        nfc_buf[clean_len] = '\0';
+        clean = nfc_buf;
     }
 
     if (!cache_put(&okey, clean, clean_len + 1, raw_owner, raw_flags))

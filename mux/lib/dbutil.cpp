@@ -205,6 +205,34 @@ static const int action_table[2][8] =
     { 2,   1,   2,   2,   5,   6,   7,   8}  // STATE_HAVE_ESC
 };
 
+// Read past the rest of a quoted string which does not fit in the buffer, and
+// past the end of its last line.
+//
+static void skip_quoted_string(FILE *f, bool bEscaped)
+{
+    int c;
+    while (EOF != (c = fgetc(f)))
+    {
+        if (bEscaped)
+        {
+            bEscaped = false;
+        }
+        else if ('\\' == c)
+        {
+            bEscaped = true;
+        }
+        else if ('"' == c)
+        {
+            while (  EOF != (c = fgetc(f))
+                  && '\n' != c)
+            {
+                ; // Nothing.
+            }
+            return;
+        }
+    }
+}
+
 // getstring_noalloc — read and de-escape a string from the next line(s).
 //
 void *getstring_noalloc(FILE *f, bool new_strings, size_t *pnBuffer)
@@ -324,8 +352,12 @@ void *getstring_noalloc(FILE *f, bool new_strings, size_t *pnBuffer)
 
             // Do we have any more room?
             //
-            if (nBufferLeft <= 0)
+            if (nBufferLeft <= 1)
             {
+                // fgets() needs two bytes to make progress.  The rest of a
+                // longer string is dropped.
+                //
+                skip_quoted_string(f, STATE_HAVE_ESC == iState);
                 *pOutput = 0;
                 if (pnBuffer)
                 {

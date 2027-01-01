@@ -7,6 +7,16 @@ author:
 
 Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
 
+# Changes in 2.14.0.14 (not released yet):
+
+## Loading a Database
+
+ - A flatfile with a text of more than about 65,000 characters no longer hangs
+   `dbconvert` and the server.  The text is cut to the 32,767 characters that
+   2.14 allows.
+ - A text that was cut while a flatfile was loaded is stored with its end
+   marker, and not cut inside a character.
+
 # Changes in 2.14.0.13 (2027-JAN-01):
 
 This build ends connections the way 2.12 did, and fixes a memory error at the
