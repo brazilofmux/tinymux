@@ -278,15 +278,17 @@ namespace TimezoneCache {
     CLinearTimeDelta getCurrentLocalOffset(bool* is_dst);
 }
 
+// #805: INT64_MIN / -1 does not fit, and the instruction traps on x86.
+//
 #ifdef SMALLEST_INT_GTE_NEG_QUOTIENT
 int64_t i64Mod(int64_t x, int64_t y);
 int64_t i64FloorDivision(int64_t x, int64_t y);
-inline int64_t i64Division(int64_t x, int64_t y) { return x / y; }
-inline int64_t i64Remainder(int64_t x, int64_t y) { return x % y; }
+inline int64_t i64Division(int64_t x, int64_t y) { return (INT64_MIN == x && -1 == y) ? INT64_MIN : x / y; }
+inline int64_t i64Remainder(int64_t x, int64_t y) { return (INT64_MIN == x && -1 == y) ? 0 : x % y; }
 int iFloorDivisionMod(int x, int y, int *piMod);
 #else // SMALLEST_INT_GTE_NEG_QUOTIENT
-inline int64_t i64Mod(int64_t x, int64_t y) { return x % y; }
-inline int64_t i64FloorDivision(int64_t x, int64_t y) { return x / y; }
+inline int64_t i64Mod(int64_t x, int64_t y) { return (INT64_MIN == x && -1 == y) ? 0 : x % y; }
+inline int64_t i64FloorDivision(int64_t x, int64_t y) { return (INT64_MIN == x && -1 == y) ? INT64_MIN : x / y; }
 int64_t i64Division(int64_t x, int64_t y);
 int64_t i64Remainder(int64_t x, int64_t y);
 inline int iFloorDivisionMod(int x, int y, int *piMod) \

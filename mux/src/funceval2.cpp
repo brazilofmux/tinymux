@@ -589,6 +589,7 @@ FUNCTION(fun_lastcreate)
     if (  nullptr == newobject_string
        || '\0' == newobject_string[0])
     {
+        free_lbuf(newobject_string);
         safe_str(T("#-1"), buff, bufc);
         return;
     }
@@ -2629,7 +2630,11 @@ static void room_list
                 DOLIST(thing, Exits(parent))
                 {
                     dbref loc = Location(thing);
-                    if (  exit_visible(thing, player, key)
+
+                    // An exit may be linked to HOME, or to nothing.
+                    //
+                    if (  Good_obj(loc)
+                       && exit_visible(thing, player, key)
                        && !mudstate.bfTraverse.IsSet(loc))
                     {
                         mudstate.bfTraverse.Set(loc);

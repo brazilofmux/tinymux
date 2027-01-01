@@ -354,17 +354,21 @@ void list_cache_stats(dbref player)
 {
     size_t nEntries = mudstate.attribute_lru_cache_map.size();
     uint64_t total = cache_hits + cache_misses;
-    double hit_pct = (total > 0) ? (100.0 * cache_hits / total) : 0.0;
+
+    // mux_vsnprintf() has no floating point, and stops the server if asked.
+    //
+    const unsigned long hit_permille = (total > 0)
+        ? static_cast<unsigned long>((1000 * cache_hits + total / 2) / total) : 0;
 
     notify(player, T("--- Attribute Cache ---"));
     notify(player, tprintf(T("Entries: %lu   Size: %lu bytes   Max: %d bytes"),
         static_cast<unsigned long>(nEntries),
         static_cast<unsigned long>(cache_size),
         mudconf.max_cache_size));
-    notify(player, tprintf(T("Hits: %llu   Misses: %llu   Hit rate: %.1f%%"),
+    notify(player, tprintf(T("Hits: %llu   Misses: %llu   Hit rate: %lu.%lu%%"),
         static_cast<unsigned long long>(cache_hits),
         static_cast<unsigned long long>(cache_misses),
-        hit_pct));
+        hit_permille / 10, hit_permille % 10));
 
     CSQLiteDB::Stats st = g_pSQLiteBackend->GetDB().GetStats();
 

@@ -1130,6 +1130,24 @@ void do_listcommands(dbref player, dbref caller, dbref enactor, int eval,
     }
 }
 
+// An alias is another key for the same command.  Remove every key before the
+// command is freed.
+//
+static void forget_command(const CMDENT *old)
+{
+    for (auto it = mudstate.command_htab.begin(); it != mudstate.command_htab.end(); )
+    {
+        if (it->second == old)
+        {
+            it = mudstate.command_htab.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+}
+
 void do_delcommand
 (
     dbref player,
@@ -1230,6 +1248,7 @@ void do_delcommand
                 // TODO: Delete everything related to 'old'.
                 //
             }
+            forget_command(old);
             MEMFREE(old->cmdname);
             old->cmdname = nullptr;
             MEMFREE(old);
@@ -1273,6 +1292,7 @@ void do_delcommand
                                     cmd);
                                 for (auto &[k, v] : mudstate.command_htab) { if (v == old) v = cmd; }
                             }
+                            forget_command(old);
                             MEMFREE(old->cmdname);
                             old->cmdname = nullptr;
                             MEMFREE(old);

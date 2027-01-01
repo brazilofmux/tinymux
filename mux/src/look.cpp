@@ -883,7 +883,7 @@ static void view_atr
 
     // Generate flags.
     //
-    UTF8 xbuf[11];
+    UTF8 xbuf[NUM_ATTRIBUTE_CODES+1];
     decode_attr_flags(aflags, xbuf);
 
     if (  aowner != Owner(thing)

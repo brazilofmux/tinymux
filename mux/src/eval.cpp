@@ -1295,7 +1295,24 @@ void mux_exec( const UTF8 *pStr, size_t nStr, UTF8 *buff, UTF8 **bufc, dbref exe
 
     // Stack Limit checking with thanks to RhostMUSH.
     //
-    if (mudconf.nStackLimit < mudstate.nStackNest)
+    // This counts the calls which are on the C stack.  A frame takes up to
+    // about 550 bytes, and a function level adds its own frames, so the limit
+    // keeps well inside 8 MB.  It grows with function_recursion_limit, because
+    // a level of softcode takes several calls.
+    //
+    class CDepth
+    {
+    public:
+        CDepth() : m_nSaved(mudstate.nStackNest) { mudstate.nStackNest++; }
+        ~CDepth() { mudstate.nStackNest = m_nSaved; }
+    private:
+        int m_nSaved;
+    } depth;
+
+    const int nDepthLimit = (mudconf.func_nest_lim <= mudconf.nStackLimit / 8)
+        ? ((mudconf.func_nest_lim < 500) ? 4000 : 8 * mudconf.func_nest_lim)
+        : mudconf.nStackLimit;
+    if (nDepthLimit < mudstate.nStackNest)
     {
         mudstate.bStackLimitReached = true;
         return;
@@ -2316,7 +2333,6 @@ void mux_exec( const UTF8 *pStr, size_t nStr, UTF8 *buff, UTF8 **bufc, dbref exe
             // as a function. If no closing bracket, insert the '[' and
             // continue.
             //
-            mudstate.nStackNest++;
             tstr = parse_to_lite(pStr + iStr + 1, ']', '\0', &n, &at_space);
             at_space = 0;
             if (tstr == nullptr)
@@ -2334,7 +2350,6 @@ void mux_exec( const UTF8 *pStr, size_t nStr, UTF8 *buff, UTF8 **bufc, dbref exe
                 {
                     n = nStr - iStr;
                 }
-                mudstate.nStackNest--;
                 mux_exec(pStr + iStr, n, buff, bufc, executor, caller, enactor,
                     (eval | EV_FCHECK | EV_FMAND) & ~EV_TOP, cargs,
                     ncargs);
@@ -2371,7 +2386,6 @@ void mux_exec( const UTF8 *pStr, size_t nStr, UTF8 *buff, UTF8 **bufc, dbref exe
             // without parsing. If no closing brace, insert the '{' and
             // continue.
             //
-            mudstate.nStackNest++;
             tstr = parse_to_lite(pStr + iStr + 1, '}', '\0', &n, &at_space);
             at_space = 0;
             if (nullptr == tstr)
@@ -2385,7 +2399,6 @@ void mux_exec( const UTF8 *pStr, size_t nStr, UTF8 *buff, UTF8 **bufc, dbref exe
             else
             {
                 iStr++;
-                mudstate.nStackNest--;
                 if (!(eval & EV_STRIP_CURLY))
                 {
                     if (nBufferAvailable)

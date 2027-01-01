@@ -812,7 +812,12 @@ static bool check_pass(dbref player, const UTF8 *pPassword)
     UTF8 *pTarget = atr_get("check_pass.466", player, A_PASS, &aowner, &aflags);
     if (*pTarget)
     {
-        if (strcmp(reinterpret_cast<const char *>(mux_crypt(pPassword, pTarget, &iType)), reinterpret_cast<const char *>(pTarget)) == 0)
+        // #842: crypt() returns a null pointer for a salt that it does not
+        // support.
+        //
+        const UTF8 *pCrypted = mux_crypt(pPassword, pTarget, &iType);
+        if (  nullptr != pCrypted
+           && strcmp(reinterpret_cast<const char *>(pCrypted), reinterpret_cast<const char *>(pTarget)) == 0)
         {
             bValidPass = true;
             if (0 == (iType & mudconf.password_methods))
