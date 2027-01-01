@@ -66,6 +66,16 @@ sub dial {
         Proto => 'tcp');
 }
 
+# For a client which does not read.  The window is small, or the system takes
+# the output for it.
+#
+sub deaf {
+    socket(my $s, PF_INET, SOCK_STREAM, 0) or die $!;
+    setsockopt($s, SOL_SOCKET, SO_RCVBUF, pack('l', 4096));
+    connect($s, sockaddr_in($port, inet_aton('127.0.0.1'))) or die $!;
+    return $s;
+}
+
 sub up {
     for (1 .. 150) {
         my $s = dial();
@@ -339,10 +349,7 @@ network => sub {
     # Somebody who floods, and never reads, is gone as soon as they are booted.
     for my $how ('@boot', '@toad') {
         ask($s, '@pcreate Fay=faypassword');
-        # A small window, or the system takes all of the output for her.
-        socket(my $fay, PF_INET, SOCK_STREAM, 0) or die $!;
-        setsockopt($fay, SOL_SOCKET, SO_RCVBUF, pack('l', 4096));
-        connect($fay, sockaddr_in($port, inet_aton('127.0.0.1'))) or die $!;
+        my $fay = deaf();
         syswrite($fay, "connect Fay faypassword\n" . "think [repeat(x,7900)]\n" x 100 . "think x\n" x 300);
         select(undef, undef, undef, 2);
         $out = ask($s, 'think who=[words(lwho())].');
@@ -361,6 +368,26 @@ network => sub {
         check("$how: the connection is closed", $ended);
         close($fay);
     }
+
+    # Output for somebody who does not read must not fill the memory.  The
+    # oldest is dropped, and the newest is there when they read again.
+    my $deaf = deaf();
+    syswrite($deaf, "connect #1 potrzebie\n\@dolist/now lnum(600)={think N##:[repeat(x,7900)]}\n");
+    select(undef, undef, undef, 6);
+    my ($bytes, $tail, $limit) = (0, '', time + 20);
+    my $ready = IO::Select->new($deaf);
+    while ($tail !~ /N599:x{7900}/ && time < $limit && $ready->can_read(4)) {
+        my $n = sysread($deaf, my $buf, 65536) or last;
+        $bytes += $n;
+        $tail = substr($tail . $buf, -70000);
+    }
+    check('output for a client which does not read is limited', 1000000 < $bytes && $bytes < 3500000, $bytes);
+    check('the newest output is kept', $tail =~ /N599:x{7900}/, substr($tail, -20));
+    syswrite($deaf, "think STILL[add(1,1)]\n");
+    $tail = '';
+    $tail .= $bytes while $tail !~ /STILL2/ && $ready->can_read(3) && sysread($deaf, $bytes, 65536);
+    check('and the connection still works', $tail =~ /STILL2/);
+    close($deaf);
 
     # Who leaves, and reads, gets all of the output.
     $raw = login('Joe', 'joepassword');

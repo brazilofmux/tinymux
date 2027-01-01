@@ -108,6 +108,11 @@ public:
     ConnectionState getState() const { return state_; }
 
     /**
+     * How much output is still waiting for the network?
+     */
+    size_t pendingOutputBytes() const { return encryptedOutput_.readableBytes(); }
+
+    /**
      * Get remote address
      *
      * @return Remote address string

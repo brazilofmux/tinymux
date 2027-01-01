@@ -316,6 +316,34 @@ static void add_to_output_queue(DESC *d, const UTF8 *b, size_t n)
     d->output_queue.emplace_back(reinterpret_cast<const char *>(b), n);
 }
 
+// Count output that was dropped.  Somebody who does not read can lose a lot of
+// it, so write to the log only when the total reaches another power of two.
+//
+static void lose_output(DESC *d, size_t nchars)
+{
+    const size_t before = d->output_lost;
+    d->output_lost += nchars;
+    if ((before ^ d->output_lost) <= before)
+    {
+        // The highest bit is the same.
+        //
+        return;
+    }
+
+    STARTLOG(LOG_NET, "NET", "WRITE");
+    UTF8 *buf = alloc_lbuf("lose_output.LOG");
+    mux_sprintf(buf, LBUF_SIZE, T("[%llu/%s] Output buffer overflow, %llu chars discarded so far by "),
+        static_cast<unsigned long long>(d->socket), d->addr,
+        static_cast<unsigned long long>(d->output_lost));
+    log_text(buf);
+    free_lbuf(buf);
+    if (d->flags & DS_CONNECTED)
+    {
+        log_name(d->player);
+    }
+    ENDLOG;
+}
+
 /*! \brief Add text to the output queue of the indicated network descriptor.
  *
  * This is the network output interface available to the rest of the server.
@@ -364,20 +392,8 @@ void queue_write_LEN(DESC *d, const UTF8 *b, size_t n)
         //
         const size_t nchars = d->output_queue.front().size();
 
-        STARTLOG(LOG_NET, "NET", "WRITE");
-        UTF8 *buf = alloc_lbuf("queue_write.LOG");
-        mux_sprintf(buf, LBUF_SIZE, T("[%u/%s] Output buffer overflow, %zu chars discarded by "),
-            d->socket, d->addr, nchars);
-        log_text(buf);
-        free_lbuf(buf);
-        if (d->flags & DS_CONNECTED)
-        {
-            log_name(d->player);
-        }
-        ENDLOG;
-
         d->output_size -= nchars;
-        d->output_lost += nchars;
+        lose_output(d, nchars);
         d->output_queue.pop_front();
     }
 

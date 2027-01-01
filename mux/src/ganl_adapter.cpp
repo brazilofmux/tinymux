@@ -3377,10 +3377,45 @@ MUX_RESULT GanlAdapter::pump_stubslave()
 #endif // HAVE_WORKING_FORK && STUB_SLAVE
 
 
+// How much output may wait in the buffer of a connection (#794).
+//
+static size_t output_backlog_limit()
+{
+    const size_t perFlush = (mudconf.output_limit > 0)
+        ? static_cast<size_t>(mudconf.output_limit)
+        : static_cast<size_t>(2 * LBUF_SIZE);
+    return std::max<size_t>(perFlush * 16, static_cast<size_t>(1) << 20);
+}
+
+bool GanlAdapter::has_output_room(DESC* d, size_t len)
+{
+    // Without output_limit the queue has no limit either, so do not leave
+    // anything there.  send_data() drops what does not fit.
+    //
+    if (mudconf.output_limit <= 0)
+    {
+        return true;
+    }
+    const std::shared_ptr<ganl::ConnectionBase> conn = get_connection(d);
+    return !conn
+        || 0 == conn->pendingOutputBytes()
+        || conn->pendingOutputBytes() + len <= output_backlog_limit();
+}
+
 void GanlAdapter::send_data(DESC* d, const char* data, size_t len) {
     if (!d) return;
     std::shared_ptr<ganl::ConnectionBase> conn = get_connection(d);
     if (conn) {
+        // process_output() keeps to this limit.  For everybody else, and when
+        // there is no output_limit, drop the whole line.
+        //
+        if (  0 != conn->pendingOutputBytes()
+           && conn->pendingOutputBytes() + len > output_backlog_limit())
+        {
+            d->output_lost += len;
+            return;
+        }
+
         // Last-resort barrier (#2006).  A throw from the send path (the
         // std::string temporary below, or a bad_alloc from the queue it is
         // appended to) must never propagate to the main loop: there is no
