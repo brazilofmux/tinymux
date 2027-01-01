@@ -26,6 +26,20 @@ author:
  - An `input_database` name of nearly the maximum length no longer writes
    outside a buffer. (#1411)
 
+## Network:
+
+ - Host names are found again when several players connect at once. The
+   helper took everything it read as one address, so the lookups were
+   lost. One slow lookup no longer holds up the ones after it, and a
+   name from outside is cleaned before it is shown. (#801, #1220, #1826,
+   #1827)
+ - The server stops with an error if it cannot open any of its ports,
+   and no longer keeps running where nobody can connect. (#1803)
+ - `@email` sends the subject. It sent the name of the mail server
+   instead.
+ - A mail server that never ends its line no longer fills the memory, and
+   one that does not answer is given up after two minutes. (#1802)
+
 ## Shutting down:
 
  - The server no longer uses memory it has released when its host name
