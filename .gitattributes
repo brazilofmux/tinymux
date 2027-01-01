@@ -4,3 +4,6 @@
 # TOC files are read by shell scripts and must also have LF endings.
 win32/TOC.* text eol=lf
 unix/TOC.* text eol=lf
+
+# The smoke database is loaded byte for byte, and the loader rejects CR.
+testcases/smoke.flat -text
