@@ -331,6 +331,7 @@ size_t strlen(const char *s) {
 
 /* Forward declarations for helpers defined below. */
 static int sitoa(char *buf, int val);
+static char *sput_int(char *op, const char *end, int val);
 static int satoi(const char *s);
 static int sisspace(char c);
 static int sis_integer(const char *s);
@@ -1197,17 +1198,20 @@ char *co_lpos_wrap(char *out, const char **fargs, int nfargs) {
     size_t nPat = rv64_slen(fargs[1]);
     if (nPat == 0) { pPat = spacePat; nPat = 1; }
 
+    /* The result can be longer than the string.  Once it is full, go no
+     * further: each position is counted from the start of the string. */
     char *op = out;
+    const char *end = out + LBUF_SIZE - 1;
     int first = 1;
     const unsigned char *pCur = pStr;
     const unsigned char *pe = pStr + nStr;
     size_t nRemain = nStr;
-    while (nRemain > 0) {
+    while (nRemain > 0 && op < end) {
         const unsigned char *match = co_search(pCur, nRemain, pPat, nPat);
         if (match == 0) break;
         if (!first) *op++ = ' ';
         first = 0;
-        op += sitoa(op,
+        op = sput_int(op, end,
             (int)co_cluster_count(pStr, (size_t)(match - pStr)));
         /* Advance past the match by one visible code point. */
         const unsigned char *pNext = co_skip_color(match, pe);
@@ -1820,10 +1824,7 @@ char *rv64_lnum(char *out, const char **fargs, int nfargs) {
         if (step < 0 && i < end_val) break;
         if (!first && op < end) *op++ = (char)osep;
         first = 0;
-        {
-            int n = sitoa(op, i);
-            op += n;
-        }
+        op = sput_int(op, end, i);
         if (op >= end) break;
         i += step;
     }
@@ -2512,6 +2513,15 @@ static int sitoa(char *buf, int val) {
     return (int)(p - buf);
 }
 
+/* Write val at op, and no further than end.  Like safe_ltoa(), this cuts a
+ * number which does not fit.  Returns the new end, without a NUL. */
+static char *sput_int(char *op, const char *end, int val) {
+    char num[20];
+    sitoa(num, val);
+    for (const char *s = num; *s != '\0' && op < end; ) *op++ = *s++;
+    return op;
+}
+
 /* ---------------------------------------------------------------
  * cat(s1, s2, ..., sN) — concatenate with space separators.
  *
@@ -2520,11 +2530,12 @@ static int sitoa(char *buf, int val) {
 
 char *rv64_cat(char *out, const char **fargs, int nfargs) {
     char *p = out;
-    for (int i = 0; i < nfargs; i++) {
+    char *end = out + LBUF_SIZE - 1;   /* reserve the NUL */
+    for (int i = 0; i < nfargs && p < end; i++) {
         if (i > 0) *p++ = ' ';
-        p = rv64_scopy(p, fargs[i]);
+        for (const char *s = fargs[i]; *s != '\0' && p < end; ) *p++ = *s++;
     }
-    if (nfargs == 0) *p = '\0';
+    *p = '\0';
     return out;
 }
 

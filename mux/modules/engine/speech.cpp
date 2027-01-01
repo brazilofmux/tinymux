@@ -1457,6 +1457,14 @@ void do_pemit_list
 //
 static bool noisy_check_whisper_target(dbref executor, dbref target, int key)
 {
+    // The name may match more than one object.
+    //
+    if (!Good_obj(target))
+    {
+        notify(executor, M_("I don’t know who you mean!"));
+        return false;
+    }
+
     bool ok_to_do = false;
 
     if (  nearby(executor, target)

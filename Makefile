@@ -10,7 +10,7 @@
 
 # Keep test-lua-jit (added on master after this branch was cut) alongside
 # the new dual-route smoke targets.
-.PHONY: all install clean realclean test test-buildconfig test-db test-ios test-ganl test-netaddr test-nfc test-digest test-shacrypt test-libmux test-color-ops test-table test-slave test-stubslave-teardown test-stubwedge test-hir test-format test-dbt test-alarm test-blob test-codiff test-codiff-2019 test-smoke test-smoke-ast test-smoke-builtin test-comsys-handoff test-comsys-mogrify test-comsys-conformance test-comsys-cmdparity test-dbref-reuse test-scenario test-poison test-perf test-growth test-parity213 test-stress test-jit-qreg test-jit-ifelse test-jit-recursion test-lua-jit test-lua-ecall test-vacuous test-narrowing test-config test-nls test-nls-plural test-nls-runtime test-nls-ko test-asan hooks
+.PHONY: all install clean realclean test test-buildconfig test-db test-ios test-ganl test-netaddr test-nfc test-digest test-shacrypt test-libmux test-color-ops test-table test-slave test-stubslave-teardown test-stubwedge test-hir test-format test-dbt test-alarm test-blob test-softlib test-codiff test-codiff-2019 test-smoke test-smoke-ast test-smoke-builtin test-comsys-handoff test-comsys-mogrify test-comsys-conformance test-comsys-cmdparity test-dbref-reuse test-server test-scenario test-poison test-perf test-growth test-parity213 test-stress test-jit-qreg test-jit-ifelse test-jit-recursion test-lua-jit test-lua-ecall test-vacuous test-narrowing test-config test-nls test-nls-plural test-nls-runtime test-nls-ko test-asan hooks
 
 # Install git hooks on first build so all developers get protection
 # against accidentally editing generated files.
@@ -52,11 +52,11 @@ TEST_TARGETS = \
     test-slave test-stubslave-teardown test-stubwedge test-hir test-format test-nfc \
     test-nls test-nls-plural test-nls-runtime test-nls-ko \
     test-vacuous test-narrowing test-config test-dbt test-alarm \
-    test-blob test-codiff \
+    test-blob test-softlib test-codiff \
     test-jit-qreg test-jit-ifelse test-jit-recursion test-lua-ecall test-ios \
     test-smoke test-smoke-ast test-smoke-builtin \
     test-comsys-handoff test-comsys-mogrify test-comsys-conformance \
-    test-comsys-cmdparity test-dbref-reuse
+    test-comsys-cmdparity test-dbref-reuse test-server
 
 TEST_LOG_DIR = test-logs
 
@@ -205,6 +205,13 @@ test-comsys-mogrify:
 test-dbref-reuse:
 	@echo "==> Running dbref reuse cases"
 	bash tests/dbref_reuse/run.sh
+
+# What needs a running server and sockets: crashes, restarts, connections, what
+# one player may do to another, and dbconvert.
+#
+test-server:
+	@echo "==> Running server checks"
+	cd testcases && ./tools/ServerChecks
 
 # Whole-output differential across both implementations (#1614 step 4).
 #
@@ -648,6 +655,12 @@ test-alarm:
 test-blob:
 	@echo "==> Checking softlib.rv64 against its source"
 	@tests/blob/run.sh
+
+# No function of the JIT library may write past its output buffer.
+#
+test-softlib:
+	@echo "==> Checking the bounds of the JIT library"
+	$(MAKE) -C tests/softlib test
 
 # Does color_ops.c mean the same thing on every route that executes it?
 # color_ops.c is compiled twice (host libmux, rv64 blob) and the blob is then

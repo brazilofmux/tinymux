@@ -1498,8 +1498,8 @@ static DUMP_PROCEDURE DumpProcedures[NUM_DUMP_TYPES] =
     { nullptr,          T(""),     false, 0,                             T("") }, // 0 -- Handled specially.
     { &mudconf.crashdb, T(""),     false, UNLOAD_VERSION | UNLOAD_FLAGS, T("Opening crash file") }, // 1
     { &mudconf.indb,    T(""),     true,  OUTPUT_VERSION | OUTPUT_FLAGS, T("Opening input file") }, // 2
-    { &mudconf.indb,   T(".FLAT"), false, UNLOAD_VERSION | UNLOAD_FLAGS, T("Opening flatfile")   }, // 3
-    { &mudconf.indb,   T(".SIG"),  false, UNLOAD_VERSION | UNLOAD_FLAGS, T("Opening signalled flatfile")}  // 4
+    { &mudconf.indb,   T(".FLAT"), true,  UNLOAD_VERSION | UNLOAD_FLAGS, T("Opening flatfile")   }, // 3
+    { &mudconf.indb,   T(".SIG"),  true,  UNLOAD_VERSION | UNLOAD_FLAGS, T("Opening signalled flatfile")}  // 4
 };
 
 void dump_database_internal(int dump_type)

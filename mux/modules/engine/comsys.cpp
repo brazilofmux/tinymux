@@ -2648,11 +2648,13 @@ void do_addcom
 
     com_alias newAlias;
     newAlias.alias = sAlias;
-    newAlias.channel.assign(reinterpret_cast<const char *>(channel));
+    newAlias.channel.assign(reinterpret_cast<const char *>(ch->name));
     c->aliases.push_back(std::move(newAlias));
     sort_com_aliases(*c);
 
-    sqlite_wt_player_channel(executor, pValidAlias, channel);
+    // The foreign key is case-sensitive, so use the channel's own name.
+    //
+    sqlite_wt_player_channel(executor, pValidAlias, ch->name);
 
     if (!select_user(ch, executor))
     {

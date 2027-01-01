@@ -4828,7 +4828,11 @@ static FUNCTION(fun_lpos)
     const unsigned char *pCur = pStr;
     size_t nRemain = nStr;
 
-    while (nRemain > 0)
+    // Each position is counted from the start of the string, so do not go on
+    // when nothing more fits.
+    //
+    while (  nRemain > 0
+          && *bufc < buff + LBUF_SIZE - 1)
     {
         const unsigned char *match = co_search(pCur, nRemain, pPat, nPat);
         if (nullptr == match)

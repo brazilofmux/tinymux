@@ -1,11 +1,93 @@
 ---
 title: TinyMUX 2.14 CHANGES
-date: August 2026
+date: January 2027
 author:
  - Brazil
 ---
 
 Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
+
+# Changes in 2.14.0.12 (2027-JAN-01):
+
+This build has the security fixes of 2.13.0.17, and the fixes for lost data
+that 2.14 still needed.  It also fixes memory errors in the JIT, and reads the
+flatfile of TinyMUSH 4.
+
+Eddy Beaupré of the TinyMUSH project found and first fixed the two security
+problems shared with 2.13, and wrote several of the other changes below.
+
+## Security
+
+ - **A player without any privileges could stop the server on x86-64.**  A
+   random-number function computed the size of its range in 32 bits, and the
+   widest range overflowed to zero.
+ - **The links to an object are released when it is destroyed.**  Tables
+   outside the database kept its dbref.  When the dbref was used again, the
+   owner of the new object could supply softcode that ran with the privileges
+   of the old one.
+ - **The compiled `cat()`, `lnum()` and `lpos()` stay inside their buffers.**
+   With `--enable-jit`, a long result overwrote the results next to it, and
+   `lpos()` of a long string might not end.  `make test-softlib` now runs the
+   functions of the JIT library under AddressSanitizer.
+
+## Lost Data
+
+ - `dbconvert -k` only checks a flatfile, but it replaced the database of the
+   game with it.  `dbconvert -u` did the same when it was given `-i`.
+ - `@dump/flatfile` keeps the previous file until the new one is complete.
+ - `@restart` is cancelled when `restart.db` cannot be written.
+ - Mail that arrives in the same second as the player is created is no longer
+   hidden.
+ - Commands that arrive together with the end of a connection are run.  On
+   Windows they can still be lost.
+ - The database is closed completely at shutdown.  One statement was left open.
+
+## Softcode
+
+ - Numbers, truth values, counts and lists of positions ignore color.
+ - `rand()` and `die()` work with arguments over 32 bits, and counts past 2^32
+   no longer wrap (#2329).
+ - `printf()` no longer cuts values that are longer than the width.
+ - The JIT handles `switch()` patterns that start with `<` or `>`.
+ - An unterminated function call gives a diagnostic, and text is emitted as
+   typed (#2323).
+ - `timefmt()` rejects seconds that it cannot read, and a fraction whose
+   digits are all 0 has no `.` (#2330).
+ - Graphemes follow UAX #29 on every route (#2283), and the collation handles
+   more contractions.
+ - Function names are resolved once, and the body of a loop is parsed once,
+   instead of for every call (#2327, #2335).
+
+## Commands and Channels
+
+ - `addcom` joins again through an alias that the player already has, and
+   `@cboot` drops the victim's aliases for the channel (#2295).
+ - `page/noeval` honors the switch when there is no `=` (#2310).
+ - An alias for a channel is saved when the channel's name is typed in another
+   case.
+ - `whisper` to an ambiguous name no longer reads before the first object, and
+   `@delcommand` of one attribute leaves no alias that points to freed memory.
+
+## Network and Modules
+
+ - A damaged or lost byte on the pipe of the stubslave no longer wedges the
+   server (#2238, #2244).
+ - Telnet COPY lengths for UTF-8 are read as unsigned (#2298).
+
+## Converters
+
+ - Omega reads the flatfile of TinyMUSH 4, and keeps the created and modified
+   times of objects.
+ - The current password format of PennMUSH is accepted (#2292).
+
+## Building and Packages
+
+ - The Windows patches are now made with graft.  One patch updates from either
+   of the last two builds, and it refuses files that were changed.
+ - The Unix packages build without the autotools.
+ - Windows takes PCRE2 from vcpkg (#2212).
+ - There is a static build, with the modules linked in, and 32-bit hosts work.
+ - `make test-server` runs checks against a live server.
 
 # Changes in 2.14.0.11 (2026-AUG-07):
 
