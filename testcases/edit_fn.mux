@@ -76,7 +76,7 @@
       @log smoke=TC003: Regressions. Failed (%q0).
     }
   }
---
+-
 #
 # Test Case #4 - Length of single change
 #
