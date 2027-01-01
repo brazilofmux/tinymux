@@ -1169,7 +1169,18 @@ bool CSQLiteDB::GetAllAttributes(dbref obj, AttrCallback cb)
         dbref owner = static_cast<dbref>(sqlite3_column_int(m_stmtAttrGetObj, 2));
         int flags = sqlite3_column_int(m_stmtAttrGetObj, 3);
 
-        cb(attrnum, value, len, owner, flags);
+        // The reader copies this into a buffer of LBUF_SIZE.  The value is null
+        // only when memory has run out.
+        //
+        if (len > LBUF_SIZE)
+        {
+            len = LBUF_SIZE;
+        }
+        if (  nullptr != value
+           || 0 == len)
+        {
+            cb(attrnum, value, len, owner, flags);
+        }
     }
 
     sqlite3_reset(m_stmtAttrGetObj);
@@ -1201,7 +1212,18 @@ bool CSQLiteDB::GetBuiltinAttributes(dbref obj, AttrCallback cb)
         dbref owner = static_cast<dbref>(sqlite3_column_int(m_stmtAttrGetBuiltin, 2));
         int flags = sqlite3_column_int(m_stmtAttrGetBuiltin, 3);
 
-        cb(attrnum, value, len, owner, flags);
+        // The reader copies this into a buffer of LBUF_SIZE.  The value is null
+        // only when memory has run out.
+        //
+        if (len > LBUF_SIZE)
+        {
+            len = LBUF_SIZE;
+        }
+        if (  nullptr != value
+           || 0 == len)
+        {
+            cb(attrnum, value, len, owner, flags);
+        }
     }
 
     sqlite3_reset(m_stmtAttrGetBuiltin);

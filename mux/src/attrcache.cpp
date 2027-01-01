@@ -39,20 +39,18 @@ int cache_init(const UTF8 *indb)
 
     g_pSQLiteBackend = new CSQLiteBackend();
 
-    // Derive SQLite database path from the input database name.
-    // Replace .db extension with .sqlite, or append .sqlite if no .db suffix.
+    // Derive the SQLite database path from the input database name.
+    // Shared with the bMinDB path in game.cpp, which could overflow (#1411).
     //
-    char szPath[LBUF_SIZE];
-    mux_strncpy((UTF8 *)szPath, indb, sizeof(szPath) - 1);
-    szPath[sizeof(szPath) - 1] = '\0';
-    size_t n = strlen(szPath);
-    if (n > 3 && strcmp(szPath + n - 3, ".db") == 0)
+    char szPath[SIZEOF_PATHNAME];
+    if (!derive_sqlite_path(szPath, sizeof(szPath), indb))
     {
-        strcpy(szPath + n - 3, ".sqlite");
-    }
-    else
-    {
-        strcat(szPath, ".sqlite");
+        STARTLOG(LOG_ALWAYS, "INI", "LOAD");
+        log_text(T("cache_init: input_database too long to derive a .sqlite path."));
+        ENDLOG;
+        delete g_pSQLiteBackend;
+        g_pSQLiteBackend = nullptr;
+        return HF_OPEN_STATUS_ERROR;
     }
 
     // Check if the database file exists before opening.
@@ -157,6 +155,12 @@ const UTF8 *cache_get(Aname *nam, size_t *pLen, dbref *owner, int *flags)
                               sqlite_attr_buf, sizeof(sqlite_attr_buf), &nLength,
                               &db_owner, &db_flags))
     {
+        if (0 < nLength)
+        {
+            // Only a damaged database has a value without its terminator.
+            //
+            sqlite_attr_buf[nLength-1] = '\0';
+        }
         *pLen = nLength;
         *owner = static_cast<dbref>(db_owner);
         *flags = db_flags;
@@ -335,6 +339,12 @@ void cache_preload(dbref obj)
 
             statedata::AttrCacheEntry entry;
             entry.data.assign(value, value + len);
+            if (!entry.data.empty())
+            {
+                // Only a damaged database has a value without its terminator.
+                //
+                entry.data.back() = '\0';
+            }
             entry.lru_it = mudstate.attribute_lru_cache_list.insert(
                 mudstate.attribute_lru_cache_list.end(), nam);
             entry.attr_owner = static_cast<dbref>(db_owner);

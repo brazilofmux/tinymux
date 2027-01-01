@@ -51,11 +51,28 @@ static bool mux_AttrNameInitialSet_latin1[256] =
  * This is only used to import v2 flatfiles.
  */
 
-static BOOLEXP *getboolexp1(FILE *f)
+// Set when getboolexp1() meets a lock that is malformed or nested too deeply, so
+// that db_read() can refuse the file instead of stopping with an assertion or a
+// stack overflow (#807).
+//
+static bool s_boolexp_corrupt = false;
+
+// Far more than a real lock has (lock_nest_lim is 20 by default), and far less
+// than what uses up the stack.
+//
+static const int BOOLEXP_LOAD_NEST_MAX = 1024;
+
+static BOOLEXP *getboolexp1(FILE *f, int depth)
 {
     BOOLEXP *b;
     UTF8 *buff, *s;
     int d;
+
+    if (depth > BOOLEXP_LOAD_NEST_MAX)
+    {
+        s_boolexp_corrupt = true;
+        return TRUE_BOOLEXP;
+    }
 
     int c = getc(f);
     switch (c)
@@ -68,8 +85,7 @@ static BOOLEXP *getboolexp1(FILE *f)
 
         // Unexpected EOF in boolexp.
         //
-        mux_assert(0);
-        break;
+        goto error;
 
     case '(':
         b = alloc_bool("getboolexp1.openparen");
@@ -77,32 +93,32 @@ static BOOLEXP *getboolexp1(FILE *f)
         {
         case NOT_TOKEN:
             b->type = BOOLEXP_NOT;
-            b->sub1 = getboolexp1(f);
+            b->sub1 = getboolexp1(f, depth + 1);
             break;
 
         case INDIR_TOKEN:
             b->type = BOOLEXP_INDIR;
-            b->sub1 = getboolexp1(f);
+            b->sub1 = getboolexp1(f, depth + 1);
             break;
 
         case IS_TOKEN:
             b->type = BOOLEXP_IS;
-            b->sub1 = getboolexp1(f);
+            b->sub1 = getboolexp1(f, depth + 1);
             break;
 
         case CARRY_TOKEN:
             b->type = BOOLEXP_CARRY;
-            b->sub1 = getboolexp1(f);
+            b->sub1 = getboolexp1(f, depth + 1);
             break;
 
         case OWNER_TOKEN:
             b->type = BOOLEXP_OWNER;
-            b->sub1 = getboolexp1(f);
+            b->sub1 = getboolexp1(f, depth + 1);
             break;
 
         default:
             ungetc(c, f);
-            b->sub1 = getboolexp1(f);
+            b->sub1 = getboolexp1(f, depth + 1);
             if ('\n' == (c = getc(f)))
             {
                 c = getc(f);
@@ -118,9 +134,15 @@ static BOOLEXP *getboolexp1(FILE *f)
                 break;
 
             default:
+                // Bad connective: b->sub1 (built above) and the node leak
+                // otherwise.  b->type is not yet set, so free sub1 explicitly
+                // rather than via free_boolexp(b).
+                //
+                free_boolexp(b->sub1);
+                free_bool(b);
                 goto error;
             }
-            b->sub2 = getboolexp1(f);
+            b->sub2 = getboolexp1(f, depth + 1);
         }
 
         if ('\n' == (d = getc(f)))
@@ -129,6 +151,10 @@ static BOOLEXP *getboolexp1(FILE *f)
         }
         if (')' != d)
         {
+            // Missing close paren: b->type and its subtree(s) are fully set
+            // here, so free_boolexp() unwinds them correctly.
+            //
+            free_boolexp(b);
             goto error;
         }
         return b;
@@ -223,6 +249,10 @@ static BOOLEXP *getboolexp1(FILE *f)
 
             if (EOF == c)
             {
+                // b->sub1 is not set yet, so free only the node.
+                //
+                free_lbuf(buff);
+                free_bool(b);
                 goto error;
             }
             *s = '\0';
@@ -236,9 +266,11 @@ static BOOLEXP *getboolexp1(FILE *f)
 
 error:
 
-    // Bomb Out.
+    // Malformed lock (EOF mid-expression, bad syntax, or over-nesting).  Flag
+    // the corruption and unwind without crashing; getboolexp()/db_read abort
+    // the load cleanly instead of mux_assert-ing.
     //
-    mux_assert(0);
+    s_boolexp_corrupt = true;
     return TRUE_BOOLEXP;
 }
 
@@ -250,9 +282,15 @@ error:
 
 static BOOLEXP *getboolexp(FILE *f)
 {
-    BOOLEXP *b = getboolexp1(f);
+    s_boolexp_corrupt = false;
+    BOOLEXP *b = getboolexp1(f, 0);
     int c = getc(f);
-    mux_assert(c == '\n');
+    if (c != '\n')
+    {
+        // Malformed lock: the expression was not terminated by a newline.
+        //
+        s_boolexp_corrupt = true;
+    }
 
     if ((c = getc(f)) != '\n')
     {
@@ -438,6 +476,26 @@ dbref db_read(FILE *f, int *db_format, int *db_version, int *db_flags)
                 // USER-NAMED ATTRIBUTE
                 //
                 anum = getref(f);
+
+                // Validate the user-attribute number before it reaches
+                // g_max_nam_atr (which seeds attr_next) or vattr_define_LEN ->
+                // anum_set/anum_extend (#808).  A negative number from a
+                // corrupt/malicious flatfile would OOB-write anum_table; a huge
+                // one would set attr_next enormous (runtime OOM) and make
+                // anum_extend allocate a giant table.  User attribute numbers
+                // are always >= A_USER_START.  Skip the bad record (still drain
+                // its value string) so the load degrades gracefully rather than
+                // corrupting memory.
+                //
+                if (  anum < A_USER_START
+                   || anum > A_USER_MAX)
+                {
+                    Log.tinyprintf(T(ENDLINE "db_read: user-attribute number #%d is out of range; skipping a corrupt flatfile +A record." ENDLINE), anum);
+                    size_t nUnused;
+                    (void)getstring_noalloc(f, true, &nUnused);
+                    break;
+                }
+
                 tstr = reinterpret_cast<UTF8 *>(getstring_noalloc(f, true, &nBuffer));
                 if (mux_isdigit(*tstr))
                 {
@@ -569,6 +627,30 @@ dbref db_read(FILE *f, int *db_format, int *db_version, int *db_flags)
 
         case '!':   // MUX entry
             i = getref(f);
+
+            // Validate the object dbref before using it to index db[] or to
+            // size db_grow() (#806).  getref() returns an unchecked mux_atol()
+            // result, and s_Name()/s_Location()/etc. write db[i] with no bounds
+            // check (SIZE_HACK == 1, so only db[-1] is valid).  A corrupt or
+            // malicious flatfile can therefore carry a negative dbref (OOB write
+            // into db[] -> SIGSEGV / heap corruption) or an enormous one
+            // (db_grow's MEMALLOC fails -> mux_assert abort).  The SQLite load
+            // path already validates this (sqlite_load_game, db.cpp); mirror it
+            // here.  DB_LOAD_MAX_DBREF is far above any real game (init_size
+            // defaults to 1000; the largest MUX databases are a few million
+            // objects), so a legitimate flatfile never trips it, while a
+            // clearly-garbage dbref aborts the load cleanly (return -1; the
+            // caller rolls back the in-progress SQLite import).
+            //
+            {
+                const dbref DB_LOAD_MAX_DBREF = 0x10000000; // 268,435,456
+                if (i < 0 || i > DB_LOAD_MAX_DBREF)
+                {
+                    Log.tinyprintf(T(ENDLINE "db_read: object dbref #%d is out of range; aborting load of a corrupt or malicious flatfile." ENDLINE), i);
+                    return -1;
+                }
+            }
+
             db_grow(i + 1);
 
             if (read_name)
@@ -622,6 +704,15 @@ dbref db_read(FILE *f, int *db_format, int *db_version, int *db_flags)
                 // Only used when reading v2 format.
                 //
                 tempbool = getboolexp(f);
+                if (s_boolexp_corrupt)
+                {
+                    // Malformed / over-nested lock in the flatfile (#806
+                    // sibling): abort the load cleanly rather than crash.
+                    //
+                    free_boolexp(tempbool);
+                    Log.tinyprintf(T(ENDLINE "db_read: malformed or over-nested lock for object #%d; aborting load of a corrupt or malicious flatfile." ENDLINE), i);
+                    return -1;
+                }
                 if (!atr_add_raw(i, A_LOCK, unparse_boolexp_quiet(1, tempbool)))
                 {
                     free_boolexp(tempbool);

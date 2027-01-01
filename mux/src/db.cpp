@@ -2039,7 +2039,8 @@ bool atr_add_raw_LEN(dbref thing, int atr, const UTF8 *szValue, size_t nValue)
         return atr_clr(thing, atr);
     }
 
-    if (nValue > LBUF_SIZE-1)
+    const bool bCut = (nValue > LBUF_SIZE-1);
+    if (bCut)
     {
         nValue = LBUF_SIZE-1;
     }
@@ -2055,6 +2056,12 @@ bool atr_add_raw_LEN(dbref thing, int atr, const UTF8 *szValue, size_t nValue)
     int   raw_flags = 0;
     const UTF8 *clean = atr_decode_flags_owner(szValue, &raw_owner, &raw_flags);
     size_t clean_len = nValue - static_cast<size_t>(clean - szValue);
+    if (bCut)
+    {
+        // Do not end inside a character.
+        //
+        clean_len = TrimPartialSequence(clean_len, clean);
+    }
 
     // Normalize user text to NFC for consistent storage.
     // Legacy internal packed attribute list is deprecated and ignored.
@@ -2074,6 +2081,14 @@ bool atr_add_raw_LEN(dbref thing, int atr, const UTF8 *szValue, size_t nValue)
         nfc_buf[nNfc] = '\0';
         clean = nfc_buf;
         clean_len = nNfc;
+    }
+    else if (bCut)
+    {
+        // The text goes on after the cut, so the terminator has to be added.
+        //
+        memcpy(nfc_buf, clean, clean_len);
+        nfc_buf[clean_len] = '\0';
+        clean = nfc_buf;
     }
 
     if (!cache_put(&okey, clean, clean_len + 1, raw_owner, raw_flags))
@@ -3122,6 +3137,34 @@ static const int action_table[2][8] =
     { 2,   1,   2,   2,   5,   6,   7,   8}  // STATE_HAVE_ESC
 };
 
+// Read past the rest of a quoted string which does not fit in the buffer, and
+// past the end of its last line.
+//
+static void skip_quoted_string(FILE *f, bool bEscaped)
+{
+    int c;
+    while (EOF != (c = fgetc(f)))
+    {
+        if (bEscaped)
+        {
+            bEscaped = false;
+        }
+        else if ('\\' == c)
+        {
+            bEscaped = true;
+        }
+        else if ('"' == c)
+        {
+            while (  EOF != (c = fgetc(f))
+                  && '\n' != c)
+            {
+                ; // Nothing.
+            }
+            return;
+        }
+    }
+}
+
 void *getstring_noalloc(FILE *f, bool new_strings, size_t *pnBuffer)
 {
     static UTF8 buf[2*LBUF_SIZE + 20];
@@ -3169,7 +3212,7 @@ void *getstring_noalloc(FILE *f, bool new_strings, size_t *pnBuffer)
                             *pOutput++ = ch;
                             ch = *pInput++;
                         } while (decode_table[static_cast<unsigned char>(ch)] == 0);
-                        nOutput = pOutput - p;
+                        nOutput += pOutput - p;
                     }
                 }
                 int iAction = action_table[iState][decode_table[static_cast<unsigned char>(ch)]];
@@ -3237,10 +3280,12 @@ void *getstring_noalloc(FILE *f, bool new_strings, size_t *pnBuffer)
 
             nBufferLeft -= nOutput;
 
-            // Do we have any more room?
+            // Do we have any more room?  fgets() needs two bytes to make
+            // progress.  The rest of a longer string is dropped.
             //
-            if (nBufferLeft <= 0)
+            if (nBufferLeft <= 1)
             {
+                skip_quoted_string(f, STATE_HAVE_ESC == iState);
                 *pOutput = 0;
                 if (pnBuffer)
                 {
@@ -4260,6 +4305,46 @@ bool sqlite_sync_runtime(void)
     return true;
 }
 
+// db_validate_refs — clamp object field dbrefs to the legal range after a load
+// (#809).  db_read()/sqlite_load_game() store the dbref *values* (location,
+// contents, exits, next, link, owner, parent, zone) straight from the DB.  The
+// object indices are validated (#806), but the field values are not, and a
+// corrupt/malicious DB can carry wild values that crash at use: the chain
+// pointers (contents/exits/next) are walked by DOLIST, which only guards
+// against NOTHING and self-loops, so a wild `next` -> db[wild].next is an OOB
+// read; location/parent/zone/owner index db[] in many places too.  For a valid
+// database every field is already in range, so this is a no-op there; only a
+// corrupt database is repaired (wild -> NOTHING; a wild owner defaults to GOD;
+// link additionally permits the HOME sentinel).
+//
+void db_validate_refs(void)
+{
+    const dbref top = mudstate.db_top;
+    auto objref = [top](dbref r) -> dbref
+    {
+        return (NOTHING == r || (0 <= r && r < top)) ? r : NOTHING;
+    };
+    int nFixed = 0;
+    for (dbref i = 0; i < top; i++)
+    {
+        dbref b;
+        b = db[i].location; db[i].location = objref(b); if (db[i].location != b) nFixed++;
+        b = db[i].contents; db[i].contents = objref(b); if (db[i].contents != b) nFixed++;
+        b = db[i].exits;    db[i].exits    = objref(b); if (db[i].exits    != b) nFixed++;
+        b = db[i].next;     db[i].next     = objref(b); if (db[i].next     != b) nFixed++;
+        b = db[i].parent;   db[i].parent   = objref(b); if (db[i].parent   != b) nFixed++;
+        b = db[i].zone;     db[i].zone     = objref(b); if (db[i].zone     != b) nFixed++;
+        b = db[i].link;     db[i].link     = (HOME == b) ? HOME : objref(b); if (db[i].link != b) nFixed++;
+        b = db[i].owner;    db[i].owner    = (0 <= b && b < top) ? b : GOD;  if (db[i].owner != b) nFixed++;
+    }
+    if (0 < nFixed)
+    {
+        STARTLOG(LOG_STARTUP, "DB", "REFS")
+        log_printf(T("db_validate_refs: clamped %d out-of-range object reference(s) from the loaded database."), nFixed);
+        ENDLOG
+    }
+}
+
 // Load game state from SQLite (warm start).
 // Returns:
 //   1  if SQLite had data and we loaded successfully,
@@ -4296,6 +4381,18 @@ int sqlite_load_game(void)
     if (!sqldb.LoadAllAttrNames(
         [&max_attrnum_loaded](int attrnum, const char *name, int flags)
         {
+            // Validate before anum_extend()/anum_set()/max tracking (#808).  A
+            // negative attrnum from a tampered SQLite DB would OOB-write
+            // anum_table; a huge one would make anum_extend allocate a giant
+            // table and seed attr_next enormous (runtime OOM).  User attribute
+            // numbers are always in [A_USER_START, 0x01000000]; skip anything
+            // else so a corrupt row degrades gracefully.
+            //
+            if (  attrnum < A_USER_START
+               || attrnum > A_USER_MAX)
+            {
+                return;
+            }
             anum_extend(attrnum);
             vattr_define_LEN(
                 reinterpret_cast<const UTF8 *>(name),

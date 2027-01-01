@@ -5,6 +5,27 @@ author:
  - Brazil
 ---
 
+# Changes in 2.13.0.19 (not released yet):
+
+## Loading a database:
+
+ - A flatfile with a text of more than about 16,000 characters no longer
+   hangs `dbconvert` and the server. Such a file need not be damaged:
+   2.14 and other servers allow longer texts. The text is cut to the
+   7,999 characters that 2.13 allows.
+ - A text that was cut while a flatfile was loaded is stored with its end
+   marker, and not cut inside a character.
+ - A damaged flatfile is refused, or loaded without the damaged part,
+   instead of stopping the server or writing outside its memory. This
+   covers object numbers (#806), attribute numbers (#808), and locks in
+   the old format (#807).
+ - A damaged database does not do so either. References to objects that
+   cannot exist are removed when the game starts, and the log says how
+   many (#810). Message numbers in the mail (#843) and the size of
+   attribute values are checked.
+ - An `input_database` name of nearly the maximum length no longer writes
+   outside a buffer. (#1411)
+
 # Changes in 2.13.0.18 (2027-JAN-01):
 
 This release fixes two security problems, and ends connections the way
