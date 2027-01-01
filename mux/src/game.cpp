@@ -2356,6 +2356,11 @@ static const UTF8 *standalone_mail_file = nullptr;
 static UTF8 scratch_basename[SIZEOF_PATHNAME];
 static void remove_scratch_database(void)
 {
+    // Windows does not remove a file that is open, and the error paths exit
+    // without closing it.
+    //
+    CLOSE;
+
     static const UTF8 *suffixes[] =
         { T(".sqlite"), T(".sqlite-wal"), T(".sqlite-shm"), T(".sqlite-journal") };
     for (const UTF8 *suffix : suffixes)

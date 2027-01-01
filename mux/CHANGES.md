@@ -21,6 +21,10 @@ fixed there and still broken here.
    random-number function computed the size of its range in 32 bits, and
    the widest range overflowed to zero. The range is now computed in 64
    bits.
+ - Windows: anyone who could reach the port could stop the server, without
+   logging in, by closing connections while the server was sending to
+   them. Memory was freed twice, or while the system was still using it.
+   (#796, #1832)
  - The links to an object are now released when it is destroyed. Several
    tables outside the database keep the dbref of an object. When that
    object was destroyed and its dbref was used again, the new object
@@ -126,9 +130,8 @@ fixed there and still broken here.
  - A command that takes too long halts its own object, not the one that
    caused it. That could be #1. (#896, #1052)
  - SIGXFSZ no longer stops the server. (#1130)
- - Windows: closing a connection while the system was still using its
-   buffers could damage memory (#796, #1832), and an error at the wrong
-   moment could stop the server from accepting connections (#1830).
+ - Windows: an error at the wrong moment could stop the server from
+   accepting connections. (#1830)
  - The stubslave no longer wedges the server. Lost bytes on its pipe
    could leave the whole server waiting for an answer that never came.
    (#2238) A damaged frame length is now refused instead of trusted.
