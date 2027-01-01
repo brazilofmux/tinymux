@@ -224,7 +224,9 @@ helpers => sub {
     check('the other server goes on', $still =~ /STILL2/, $still);
 
     # @email always uses port 25, which not every system lets us listen on.
-    my $post = IO::Socket::INET->new(LocalAddr => '0.0.0.0', LocalPort => 25,
+    # macOS does for all addresses only; Windows asks the firewall about those.
+    my $here = $^O =~ /^(?:msys|cygwin)$/ ? '127.0.0.1' : '0.0.0.0';
+    my $post = IO::Socket::INET->new(LocalAddr => $here, LocalPort => 25,
         Listen => 1, ReuseAddr => 1, Proto => 'tcp');
     if ($post) {
         print $s "\@email joe\@game.invalid/Good news=The body\n";
