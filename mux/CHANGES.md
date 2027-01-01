@@ -69,9 +69,11 @@ first section, reported them privately, and wrote the first fixes.
  - `terminfo()` with the name of a player works again. It always
    answered `#-1 NOT CONNECTED`. (#2236)
  - Flatfiles keep the flags and the owner of each attribute. Every
-   flatfile written by 2.13.0.11 through 2.13.0.16 lost them. The game's
+   flatfile written by 2.13.0.8 through 2.13.0.16 lost them. The game's
    own database was not affected, so write a new flatfile after the
-   upgrade if you keep them as backups.
+   upgrade if you keep them as backups. If you restored a game from such
+   a flatfile, set flags like `wizard` and `no_command` on its attributes
+   again, and check its attribute locks.
  - Captures of regular expressions work again: `%0` to `%9` in commands
    and listens with the `regexp` flag, and the registers of `regmatch()`.
    They were always empty in 2.13.
