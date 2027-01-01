@@ -153,6 +153,9 @@ authoritative in a comment.
 
 ## Release Process
 
+The steps, in order, for both versions:
+[`docs/release-checklist.md`](docs/release-checklist.md).
+
 **What a 2.14.0.x build is.** 2.14 is ALPHA and stays ALPHA. The released
 version — what live games and players actually run — is **2.13**, out
 March 2026. A 2.14.0.x tag is a checkpoint in a long alpha, not something
