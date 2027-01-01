@@ -19,6 +19,7 @@
 set -e            # Exit on error
 set -u            # Error on unset variables
 set -o pipefail   # A failure anywhere in a pipe fails the pipe
+export LC_ALL=C   # sort and comm must agree on the order
 
 # Version information
 OLD_BUILD=11

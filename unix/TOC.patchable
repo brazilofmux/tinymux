@@ -272,6 +272,7 @@ muxescape/Makefile.in
 muxescape/muxescape.cpp
 muxescape/muxescape.rl
 rv64/rv64blob.h
+game/bin/softlib.rv64
 rv64/softlib.rv64
 script/Makefile.am
 script/Makefile.in
