@@ -9,6 +9,7 @@
 #include "autoconf.h"
 #include "config.h"
 #include "externs.h"
+#include "functions.h"
 #include "ast.h"
 
 #include "dbt_compile.h"
@@ -327,7 +328,7 @@ static bool try_fold(const std::string &func_name,
             r = 0.0;
         }
 #endif
-        int64_t frac = mux_atoi64(u8(args[1]));
+        const int frac = position_clamp(mux_atoi64(u8(args[1])));
         result = reinterpret_cast<const char *>(mux_ftoa(r, true, frac));
         return true;
     }

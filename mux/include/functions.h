@@ -20,9 +20,13 @@
 // (SLOW-32), where 4294967298 silently becomes 2.
 //
 // arith_clamp() is for a value that int64_t arithmetic is about to
-// combine with another (mid()'s start + count, a negated count).  At
-// +/-2^62 two of them cannot overflow, and nothing here can tell 2^62
-// from 2^63 anyway.
+// combine with another (mid()'s start + count, a negated count).  Below
+// 2^62 two of them cannot overflow, and nothing here can tell 2^62 from
+// 2^63 anyway.
+//
+// position_clamp() is for a position or width that an int holds and whose
+// sign matters, such as the positions of ldelete(), which count from the end
+// when they are negative.
 //
 inline size_t lbuf_clamp(int64_t n)
 {
@@ -39,7 +43,7 @@ inline size_t lbuf_clamp(int64_t n)
 
 inline int64_t arith_clamp(int64_t n)
 {
-    const int64_t bound = INT64_C(1) << 62;
+    const int64_t bound = (INT64_C(1) << 62) - 1;
     if (n < -bound)
     {
         return -bound;
@@ -49,6 +53,19 @@ inline int64_t arith_clamp(int64_t n)
         return bound;
     }
     return n;
+}
+
+inline int position_clamp(int64_t n)
+{
+    if (n < -LBUF_SIZE)
+    {
+        return -LBUF_SIZE;
+    }
+    if (LBUF_SIZE < n)
+    {
+        return LBUF_SIZE;
+    }
+    return static_cast<int>(n);
 }
 
 typedef struct tagFun

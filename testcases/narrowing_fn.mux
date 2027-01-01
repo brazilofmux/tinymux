@@ -12,6 +12,8 @@
 # Every expected value here is what the interpreter on an LP64 host
 # already returned: a count past the end of the string is the end of
 # the string.
+# TC004 is the exception: those functions kept the value in an int, and
+# wrapped on every host and on both routes.
 #
 # ROUTE: r.lit uses literal arguments and r.run feeds the same values
 # through %q0, so the JIT's runtime path cannot fold them away.  On a
@@ -33,6 +35,9 @@
   &r.wrun me=[setq(0,4294967298)][extract(a b c d,%q0,1)]|[extract(a b c d,1,%q0)]|[elements(a b c,%q0)]|[elements(a b c,setr(1,4294967297))]|[repeat(ab,%q0)]|[wordpos(a b c d,%q0)];
   &r.ovf me=[extract(a--b--c,2,9223372036854775807,--)]|[setq(0,9223372036854775807)][extract(a--b--c,2,%q0,--)];
   &r.etime me=[etimefmt($2dd,4294967296)]|[setq(0,4294967296)][etimefmt($2dd $2hh $2mm $2ss,%q0)];
+  &r.plit me=[index(a+b+c,+,4294967298,1)]|[index(a+b+c,+,2,4294967298)]|[ldelete(a b c,4294967298)]|[replace(a b c,4294967298,X)]|[insert(a b c,4294967298,X)]|[strlen(space(4294967298))]|[lt(9,words(lnum(4294967298)))]|[strlen(round(1.5,4294967298))]|[wrap(a b c,4294967298)]|[table(a b,4294967298)]|[lnum(3000000000,3000000002)];
+  &r.prun me=[setq(0,4294967298)][setq(1,3000000000)][setq(2,3000000002)][index(a+b+c,+,%q0,1)]|[index(a+b+c,+,2,%q0)]|[ldelete(a b c,%q0)]|[replace(a b c,%q0,X)]|[insert(a b c,%q0,X)]|[strlen(space(%q0))]|[lt(9,words(lnum(%q0)))]|[strlen(round(1.5,%q0))]|[wrap(a b c,%q0)]|[table(a b,%q0)]|[lnum(%q1,%q2)];
+  &r.pctl me=[index(a+b+c,+,2,1)]|[ldelete(a b c,-1)]|[replace(a b c,2 -1,X)]|[insert(a b c,1,X)]|[strlen(space(3))]|[lnum(3)]|[lnum(2,-1)]|[lnum(0,9,,4)]|[round(1.256,2)];
   &r.ctl me=[mid(abcdef,2,3)]|[delete(abcdef,3,-2)]|[extract(a b c d,2,2)]|[elements(a b c,2 3)]|[repeat(ab,3)]|[wordpos(a b c d,3)]
 -
 #
@@ -81,10 +86,30 @@
       )=
   {
     @log smoke=TC003: overflow, etimefmt, and controls. Succeeded.;
-    @trig me/tr.done
+    @trig me/tr.tc004
   },
   {
     @log smoke=TC003: overflow, etimefmt, and controls. Failed (ovf=[v(r.ovf)] etime=[v(r.etime)] ctl=[v(r.ctl)]).;
+    @trig me/tr.tc004
+  }
+-
+#
+# Test Case #4 - The functions that held a position or a width in an int,
+# which wrapped on every platform and on both routes.  lnum() counts past
+# 2^31.
+#
+&tr.tc004 test_narrowing_fn=
+  @if cand(
+        strmatch(v(r.plit), |b+c|a b c|a b c|a b c|32767|1|52|#-1 OUT OF RANGE|#-1 OUT OF RANGE|3000000000 3000000001 3000000002),
+        strmatch(v(r.prun), |b+c|a b c|a b c|a b c|32767|1|52|#-1 OUT OF RANGE|#-1 OUT OF RANGE|3000000000 3000000001 3000000002),
+        strmatch(v(r.pctl), b|a b|a X X|X a b c|3|0 1 2|2 1 0 -1|0 4 8|1.26)
+      )=
+  {
+    @log smoke=TC004: positions, widths and lnum past 2^32. Succeeded.;
+    @trig me/tr.done
+  },
+  {
+    @log smoke=TC004: positions, widths and lnum past 2^32. Failed (plit=[v(r.plit)] prun=[v(r.prun)] pctl=[v(r.pctl)]).;
     @trig me/tr.done
   }
 -
