@@ -303,6 +303,7 @@ extern void raw_notify(dbref, const UTF8 *);
 extern void raw_notify_newline(dbref);
 extern void clearstrings(DESC *);
 extern void queue_write_LEN(DESC *, const UTF8 *, size_t n);
+extern void lose_output(DESC *d, size_t nchars);
 extern void queue_write(DESC *, const UTF8 *);
 extern void queue_string(DESC *, const UTF8 *);
 extern void freeqs(DESC *);

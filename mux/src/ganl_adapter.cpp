@@ -4384,6 +4384,31 @@ MUX_RESULT GanlAdapter::pump_stubslave()
 #endif // HAVE_WORKING_FORK && STUB_SLAVE
 
 
+// How much output may wait in the buffer of a connection (#794).
+//
+static size_t output_backlog_limit()
+{
+    const size_t perFlush = (g_dc.output_limit > 0)
+        ? static_cast<size_t>(g_dc.output_limit)
+        : static_cast<size_t>(2 * LBUF_SIZE);
+    return std::max<size_t>(perFlush * 16, static_cast<size_t>(1) << 20);
+}
+
+bool GanlAdapter::has_output_room(DESC* d, size_t len)
+{
+    // Without output_limit the queue has no limit either, so do not leave
+    // anything there.  send_data() drops what does not fit.
+    //
+    if (g_dc.output_limit <= 0)
+    {
+        return true;
+    }
+    const std::shared_ptr<ganl::ConnectionBase> conn = get_connection(d);
+    return !conn
+        || 0 == conn->pendingOutputBytes()
+        || conn->pendingOutputBytes() + len <= output_backlog_limit();
+}
+
 void GanlAdapter::send_data(DESC* d, const char* data, size_t len) {
     if (!d) return;
     std::shared_ptr<ganl::ConnectionBase> conn = get_connection(d);
@@ -4410,7 +4435,8 @@ void GanlAdapter::send_data(DESC* d, const char* data, size_t len) {
     // exception barrier in the dispatch chain that abort takes down the whole
     // server, not just the one connection.
     //
-    // Cap the per-connection backlog.  When it is reached, drop this whole
+    // Cap the per-connection backlog.  process_output() keeps to it, and leaves
+    // the rest in output_queue.  For everybody else, drop this whole
     // write rather than append: output_queue entries are complete lines /
     // complete WebSocket frames, so dropping at this granularity keeps the
     // stream aligned for both telnet and WS, and mirrors the existing MUX
@@ -4418,12 +4444,7 @@ void GanlAdapter::send_data(DESC* d, const char* data, size_t len) {
     // client is then reaped by the idle timeout or the next write error.  We
     // must NOT close here: send_data runs inside process_output's
     // output_queue drain loop, and close() synchronously frees d.
-    const size_t perFlush = (g_dc.output_limit > 0)
-        ? static_cast<size_t>(g_dc.output_limit)
-        : static_cast<size_t>(2 * LBUF_SIZE);
-    const size_t backlogLimit = std::max<size_t>(perFlush * 16,
-                                                 static_cast<size_t>(1) << 20);
-    if (conn->pendingOutputBytes() + len > backlogLimit) {
+    if (conn->pendingOutputBytes() + len > output_backlog_limit()) {
         d->output_lost += len;
         return;
     }

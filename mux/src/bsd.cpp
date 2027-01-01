@@ -327,7 +327,11 @@ void process_output(DESC *d, int bHandleShutdown)
 {
     UNUSED_PARAMETER(bHandleShutdown);
 
-    while (!d->output_queue.empty())
+    // A client which does not read fills the buffer of its connection.  Leave the
+    // rest in the queue, which has a limit, and drops the oldest text first.
+    //
+    while (  !d->output_queue.empty()
+          && g_GanlAdapter.has_output_room(d, d->output_queue.front().size()))
     {
         auto &entry = d->output_queue.front();
         if (!entry.empty())

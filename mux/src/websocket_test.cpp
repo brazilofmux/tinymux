@@ -33,6 +33,7 @@ void process_output(descriptor_data *, int) {}
 void ganl_close_connection(descriptor_data *, int) { g_closed++; }
 void welcome_user(descriptor_data *) {}
 void queue_write_LEN(descriptor_data *, const UTF8 *, size_t) {}
+void lose_output(descriptor_data *, size_t) {}
 
 // #1083 path in ws_queue_frame reads g_dc.output_limit and may log via
 // g_pILog.  Provide definitions so the unit test links without the full
