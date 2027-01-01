@@ -1,0 +1,4 @@
+test_bounds
+softlib_host.c
+functions.inc
+*.o

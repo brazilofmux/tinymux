@@ -354,7 +354,7 @@ network => sub {
     check('a refused @wait leaves the semaphore alone', $out =~ /Not enough money/ && $count =~ /count=0?\./, "$out $count");
 
     # A command that takes too long stops its object, and nothing else.
-    ask($s, '@create Slow', '@create Other', '&GO Slow=think [iter(lnum(1500),iter(lnum(1500),iter(lnum(1500),add(##,1),,@@),,@@),,@@)]',
+    ask($s, '@create Slow', '@create Other', '&GO Slow=think [setq(0,iter(lnum(1500),iter(lnum(1500),iter(lnum(1500),add(##,1),,@@),,@@),,@@))]',
         '@wait 60=think mine',
         '@admin function_invocation_limit=100000000', '@admin lag_limit=1');
     ask($s, '@trigger Slow/GO');

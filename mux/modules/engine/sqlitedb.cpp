@@ -148,7 +148,21 @@ void CSQLiteDB::Close()
     if (m_db)
     {
         FinalizeStatements();
-        sqlite3_close(m_db);
+
+        // SQLite does not close a database which has a statement left, and then
+        // the file stays open, and its -wal file stays with it.
+        //
+        if (SQLITE_BUSY == sqlite3_close(m_db))
+        {
+            sqlite3_stmt *stmt;
+            while (nullptr != (stmt = sqlite3_next_stmt(m_db, nullptr)))
+            {
+                fprintf(stderr, "CSQLiteDB::Close: statement not finalized: %s\n",
+                    sqlite3_sql(stmt));
+                sqlite3_finalize(stmt);
+            }
+            sqlite3_close(m_db);
+        }
         m_db = nullptr;
     }
     m_path.clear();
@@ -1191,6 +1205,7 @@ void CSQLiteDB::FinalizeStatements()
     Finalize(&m_stmtUpdateFlags);
     Finalize(&m_stmtUpdatePowers);
     Finalize(&m_stmtAttrGet);
+    Finalize(&m_stmtAttrGetModCount);
     Finalize(&m_stmtAttrPut);
     Finalize(&m_stmtAttrDel);
     Finalize(&m_stmtAttrDelObj);
