@@ -123,6 +123,9 @@ private:
     // Event handlers
     virtual void handleRead(size_t bytesTransferred) = 0;
     virtual void handleWrite(size_t bytesTransferred) = 0;
+
+    // Give the network what it takes at once, without waiting, before closing.
+    virtual void flushAtClose() {}
     void handleClose();
     void handleError(ErrorCode error);
 
@@ -225,6 +228,7 @@ public:
     // Implement virtual methods specific to readiness
     void handleRead(size_t bytesTransferred) override;
     void handleWrite(size_t bytesTransferred) override;
+    void flushAtClose() override;
 
 private:
     // Any members specific only to readiness model connections (if any)
