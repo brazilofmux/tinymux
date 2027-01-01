@@ -540,6 +540,7 @@ public:
         d->raw_input_buf = nullptr;
         d->raw_input_at = nullptr;
         d->nOption = 0;
+        d->sbOverflow = false;
         d->raw_input_state = NVT_IS_NORMAL;
         d->raw_codepoint_state = CL_PRINT_START_STATE;
         d->raw_codepoint_length = 0;

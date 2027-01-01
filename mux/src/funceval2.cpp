@@ -1175,7 +1175,7 @@ FUNCTION(fun_lrand)
         return;
     }
 
-    int n_times = mux_atol(fargs[2]);
+    int n_times = count_from_str(fargs[2]);
     if (n_times < 1)
     {
         return;

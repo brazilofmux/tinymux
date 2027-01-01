@@ -43,6 +43,30 @@ author:
  - Known problem: `@email` does not work on Windows in 2.13. It does in
    2.14.
 
+## Telnet:
+
+ - Clients can send up to 4,095 bytes in one telnet option instead of
+   63. Longer lists of character sets, terminal types and environments
+   were not used. What does not fit is ignored up to its end, and is
+   never taken for something the player typed. (#1131)
+ - The server answers a client that offers binary mode, and offers to
+   suppress go-aheads. It looked at the state of the wrong side. (#1128)
+ - An option that a client repeats is not answered again. (#1811)
+ - The second of two environment variables is no longer skipped. (#1812)
+
+## Functions:
+
+ - A very large number means all of it, and no longer wraps around to a
+   small one. `mid(abcdef,1,65538)` returned two characters, and
+   `left(abcdef,4294967298)` as well. This covers `mid()`, `left()`,
+   `right()`, `strtrunc()`, `delete()`, `extract()`, `elements()`,
+   `wordpos()`, `repeat()`, `index()`, `ldelete()`, `replace()`,
+   `insert()`, `round()`, `lrand()`, `space()`, `columns()`, `table()`,
+   `wrap()`, `ljust()`, `rjust()` and `center()`. For a width that is too
+   large, the last six return `#-1 OUT OF RANGE`. (#2329)
+ - `lnum()` can count beyond 2,147,483,647.
+ - Windows: `etimefmt()` is correct for more than 68 years.
+
 ## Shutting down:
 
  - The server no longer uses memory it has released when its host name

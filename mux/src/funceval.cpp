@@ -1638,11 +1638,11 @@ FUNCTION(fun_columns)
         return;
     }
 
-    int nWidth = mux_atol(fargs[1]);
+    int nWidth = count_from_str(fargs[1]);
     int nIndent = 0;
     if (nfargs == 4)
     {
-        nIndent = mux_atol(fargs[3]);
+        nIndent = count_from_str(fargs[3]);
         if (nIndent < 0 || 77 < nIndent)
         {
             nIndent = 1;
@@ -1800,7 +1800,7 @@ FUNCTION(fun_table)
     int nLineLength = 78;
     if (nfargs >= 3)
     {
-        nLineLength = mux_atol(fargs[2]);
+        nLineLength = count_from_str(fargs[2]);
     }
 
     // Get field width.
@@ -1808,7 +1808,7 @@ FUNCTION(fun_table)
     int nFieldWidth = 10;
     if (nfargs >= 2)
     {
-        nFieldWidth = mux_atol(fargs[1]);
+        nFieldWidth = count_from_str(fargs[1]);
     }
     else
     {
@@ -2161,7 +2161,7 @@ FUNCTION(fun_strtrunc)
     UNUSED_PARAMETER(cargs);
     UNUSED_PARAMETER(ncargs);
 
-    int nLeft = mux_atol(fargs[1]);
+    int nLeft = count_from_str(fargs[1]);
     if (nLeft < 0)
     {
         safe_range(buff, bufc);
@@ -2962,7 +2962,7 @@ FUNCTION(fun_elements)
     do
     {
         UTF8 *r = split_token(&s, sepSpace);
-        int cur = mux_atol(r) - 1;
+        int cur = count_from_str(r) - 1;
         if (  0 <= cur
            && cur < static_cast<int>(nWords))
         {

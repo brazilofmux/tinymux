@@ -138,6 +138,11 @@ enum class SocketState {
 #endif
 };
 
+// The longest telnet subnegotiation.  A list of character sets, a terminal type or
+// the environment of a client can be longer than the 64 bytes of an SBUF.
+//
+constexpr size_t TELNET_OPTION_SIZE = 4096;
+
 typedef struct descriptor_data DESC;
 struct descriptor_data
 {
@@ -165,7 +170,8 @@ struct descriptor_data
   UTF8 *raw_input_buf;
   UTF8 *raw_input_at;
   size_t        nOption;
-  unsigned char aOption[SBUF_SIZE];
+  unsigned char aOption[TELNET_OPTION_SIZE];
+  bool sbOverflow;        // The current telnet subnegotiation did not fit.
   int raw_input_state;
   int raw_codepoint_state;
   size_t raw_codepoint_length;

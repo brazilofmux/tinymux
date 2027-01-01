@@ -1223,12 +1223,14 @@ static FUNCTION(fun_etimefmt)
     CLinearTimeDelta ltd;
     ltd.SetSecondsString(fargs[1]);
 
-    long seconds = ltd.ReturnSeconds();
-    long minutes = seconds/60;
+    // ReturnSeconds() is a long, which has 32 bits on Windows.
+    //
+    int64_t seconds = ltd.Return100ns() / FACTOR_100NS_PER_SECOND;
+    int64_t minutes = seconds/60;
     seconds -= 60*minutes;
-    long hours   = minutes/60;
+    int64_t hours   = minutes/60;
     minutes -= 60*hours;
-    long days    = hours/24;
+    int64_t days    = hours/24;
     hours -= 24*days;
 
     UTF8 *q;
@@ -1305,7 +1307,7 @@ static FUNCTION(fun_etimefmt)
                 }
                 else
                 {
-                    safe_ltoa(seconds, buff, bufc);
+                    safe_i64toa(seconds, buff, bufc);
                 }
 
                 if (bDoSuffix)
@@ -1327,7 +1329,7 @@ static FUNCTION(fun_etimefmt)
                 }
                 else
                 {
-                    safe_ltoa(seconds, buff, bufc);
+                    safe_i64toa(seconds, buff, bufc);
                 }
 
                 if (bDoSuffix)
@@ -1349,7 +1351,7 @@ static FUNCTION(fun_etimefmt)
                 }
                 else
                 {
-                    safe_ltoa(minutes, buff, bufc);
+                    safe_i64toa(minutes, buff, bufc);
                 }
 
                 if (bDoSuffix)
@@ -1371,7 +1373,7 @@ static FUNCTION(fun_etimefmt)
                 }
                 else
                 {
-                    safe_ltoa(minutes, buff, bufc);
+                    safe_i64toa(minutes, buff, bufc);
                 }
 
                 if (bDoSuffix)
@@ -1393,7 +1395,7 @@ static FUNCTION(fun_etimefmt)
                 }
                 else
                 {
-                    safe_ltoa(hours, buff, bufc);
+                    safe_i64toa(hours, buff, bufc);
                 }
 
                 if (bDoSuffix)
@@ -1415,7 +1417,7 @@ static FUNCTION(fun_etimefmt)
                 }
                 else
                 {
-                    safe_ltoa(hours, buff, bufc);
+                    safe_i64toa(hours, buff, bufc);
                 }
 
                 if (bDoSuffix)
@@ -1437,7 +1439,7 @@ static FUNCTION(fun_etimefmt)
                 }
                 else
                 {
-                    safe_ltoa(days, buff, bufc);
+                    safe_i64toa(days, buff, bufc);
                 }
 
                 if (bDoSuffix)
@@ -1459,7 +1461,7 @@ static FUNCTION(fun_etimefmt)
                 }
                 else
                 {
-                    safe_ltoa(days, buff, bufc);
+                    safe_i64toa(days, buff, bufc);
                 }
 
                 if (bDoSuffix)
@@ -2466,8 +2468,8 @@ static FUNCTION(fun_mid)
     UNUSED_PARAMETER(cargs);
     UNUSED_PARAMETER(ncargs);
 
-    int iStart = mux_atol(fargs[1]);
-    int nMid   = mux_atol(fargs[2]);
+    int iStart = count_from_str(fargs[1]);
+    int nMid   = count_from_str(fargs[2]);
 
     if (nMid < 0)
     {
@@ -2493,6 +2495,13 @@ static FUNCTION(fun_mid)
         // The range doesn't select any characters.
         //
         return;
+    }
+
+    // No string is longer, and iStart plus this must fit in an LBUF_OFFSET.
+    //
+    if (LBUF_SIZE < nMid)
+    {
+        nMid = LBUF_SIZE;
     }
 
     // At this point, iStart and nMid are nonnegative numbers
@@ -2527,7 +2536,7 @@ static FUNCTION(fun_right)
     UNUSED_PARAMETER(cargs);
     UNUSED_PARAMETER(ncargs);
 
-    int nRight = mux_atol(fargs[1]);
+    int nRight = count_from_str(fargs[1]);
     if (nRight < 0)
     {
         safe_range(buff, bufc);
@@ -3257,8 +3266,8 @@ static FUNCTION(fun_extract)
         return;
     }
 
-    int iFirstWord = mux_atol(fargs[1]);
-    int nWordsToCopy = mux_atol(fargs[2]);
+    int iFirstWord = count_from_str(fargs[1]);
+    int nWordsToCopy = count_from_str(fargs[2]);
 
     if (  iFirstWord < 1
        || nWordsToCopy < 1)
@@ -3403,8 +3412,8 @@ static FUNCTION(fun_index)
 
     s = fargs[0];
     c = *fargs[1];
-    start = mux_atol(fargs[2]);
-    end = mux_atol(fargs[3]);
+    start = count_from_str(fargs[2]);
+    end = count_from_str(fargs[3]);
 
     if ((start < 1) || (end < 1) || (*s == '\0'))
     {
@@ -4538,7 +4547,7 @@ int DecodeListOfIntegers(UTF8 *pIntegerList, int ai[])
           && n < MAX_WORDS)
     {
         UTF8 *curr = split_token(&cp, sepSpace);
-        ai[n++] = mux_atol(curr);
+        ai[n++] = count_from_str(curr);
     }
     return n;
 }
@@ -4981,7 +4990,7 @@ static FUNCTION(fun_wordpos)
 
     size_t nBytes;
     UTF8 *cp = strip_color(fargs[0], &nBytes, nullptr);
-    unsigned int charpos = mux_atol(fargs[1]);
+    unsigned int charpos = count_from_str(fargs[1]);
 
     // charpos is a 1-based grapheme (character) position, matching this
     // function's documentation and the grapheme-correct wordstart()/wordend().
@@ -5392,8 +5401,8 @@ static FUNCTION(fun_delete)
     UNUSED_PARAMETER(cargs);
     UNUSED_PARAMETER(ncargs);
 
-    int iStart = mux_atol(fargs[1]);
-    int nDelete = mux_atol(fargs[2]);
+    int iStart = count_from_str(fargs[1]);
+    int nDelete = count_from_str(fargs[2]);
 
     if (nDelete < 0)
     {
@@ -5420,6 +5429,13 @@ static FUNCTION(fun_delete)
         //
         safe_str(fargs[0], buff, bufc);
         return;
+    }
+
+    // No string is longer, and iStart plus this must fit in an LBUF_OFFSET.
+    //
+    if (LBUF_SIZE < nDelete)
+    {
+        nDelete = LBUF_SIZE;
     }
 
     // At this point, iStart and nDelete are nonnegative numbers
@@ -5986,11 +6002,20 @@ static FUNCTION(fun_lnum)
         return;
     }
 
-    int bot = 0, top;
-    int step = 1;
+    // The numbers can have 64 bits.  The limit keeps the sums below from
+    // overflowing.
+    //
+    const int64_t nLimit = INT64_C(1) << 61;
+    auto number = [nLimit](const UTF8 *p)
+    {
+        const int64_t n = mux_atoi64(p);
+        return (n < -nLimit) ? -nLimit : ((nLimit < n) ? nLimit : n);
+    };
+    int64_t bot = 0, top;
+    int64_t step = 1;
     if (nfargs == 1)
     {
-        top = mux_atol(fargs[0]) - 1;
+        top = number(fargs[0]) - 1;
         if (top < 0)
         {
             return;
@@ -5998,11 +6023,11 @@ static FUNCTION(fun_lnum)
     }
     else
     {
-        bot = mux_atol(fargs[0]);
-        top = mux_atol(fargs[1]);
+        bot = number(fargs[0]);
+        top = number(fargs[1]);
         if (nfargs == 4)
         {
-            step = mux_atol(fargs[3]);
+            step = number(fargs[3]);
             if (step < 1)
             {
                 step = 1;
@@ -6010,19 +6035,19 @@ static FUNCTION(fun_lnum)
         }
     }
 
-    int i;
+    int64_t i;
     if (bot == top)
     {
-        safe_ltoa(bot, buff, bufc);
+        safe_i64toa(bot, buff, bufc);
     }
     else if (bot < top)
     {
-        safe_ltoa(bot, buff, bufc);
+        safe_i64toa(bot, buff, bufc);
         for (i = bot+step; i <= top; i += step)
         {
             print_sep(sep, buff, bufc);
             UTF8 *p = *bufc;
-            safe_ltoa(i, buff, bufc);
+            safe_i64toa(i, buff, bufc);
             if (p == *bufc)
             {
                 return;
@@ -6031,12 +6056,12 @@ static FUNCTION(fun_lnum)
     }
     else if (top < bot)
     {
-        safe_ltoa(bot, buff, bufc);
+        safe_i64toa(bot, buff, bufc);
         for (i = bot-step; i >= top; i -= step)
         {
             print_sep(sep, buff, bufc);
             UTF8 *p = *bufc;
-            safe_ltoa(i, buff, bufc);
+            safe_i64toa(i, buff, bufc);
             if (p == *bufc)
             {
                 return;
@@ -6640,7 +6665,7 @@ static FUNCTION(fun_repeat)
     UNUSED_PARAMETER(cargs);
     UNUSED_PARAMETER(ncargs);
 
-    int times = mux_atol(fargs[1]);
+    int times = count_from_str(fargs[1]);
     if (times < 1 || *fargs[0] == '\0')
     {
         // Legal but no work to do.
@@ -8032,7 +8057,7 @@ static FUNCTION(fun_space)
     }
     else
     {
-        num = mux_atol(fargs[0]);
+        num = count_from_str(fargs[0]);
         if (num == 0)
         {
             // If 'space(0)', 'space(00)', ..., then allow num == 0,
@@ -9163,17 +9188,19 @@ static void centerjustcombo
     {
         return;
     }
-    LBUF_OFFSET nWidth = static_cast<LBUF_OFFSET>(mux_atol(strip_color(fargs[1])));
-    if (0 == nWidth)
+    const int iWidth = count_from_str(strip_color(fargs[1]));
+    if (0 == iWidth)
     {
         return;
     }
 
-    if (LBUF_SIZE <= nWidth)
+    if (  iWidth < 0
+       || LBUF_SIZE <= iWidth)
     {
         safe_range(buff, bufc);
         return;
     }
+    const LBUF_OFFSET nWidth = static_cast<LBUF_OFFSET>(iWidth);
 
     mux_string *sStr = nullptr;
     try
@@ -10135,7 +10162,7 @@ static FUNCTION(fun_wrap)
     if (  2 <= nfargs
        && '\0' != fargs[1][0])
     {
-        nWidth = mux_atol(fargs[1]);
+        nWidth = count_from_str(fargs[1]);
         if (  nWidth < 1
            || nWidth >= LBUF_SIZE)
         {
@@ -10202,7 +10229,7 @@ static FUNCTION(fun_wrap)
     if (  6 <= nfargs
        && '\0' != fargs[5][0])
     {
-        nHanging = mux_atol(fargs[5]);
+        nHanging = count_from_str(fargs[5]);
     }
 
     // ARG 7: Output separator. Default: line break.
@@ -10228,7 +10255,7 @@ static FUNCTION(fun_wrap)
     if (  8 <= nfargs
        && '\0' != fargs[7][0])
     {
-        nFirstWidth = mux_atol(fargs[7]);
+        nFirstWidth = count_from_str(fargs[7]);
         if (  nFirstWidth < 1
            || nFirstWidth >= LBUF_SIZE)
         {
