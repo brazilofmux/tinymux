@@ -28,7 +28,8 @@ did.
    so somebody who flooded a game and hung up was not gone.
  - Players see the last text before the server closes their connection,
    such as `quit.txt` and the message of `@boot`. It was written after
-   the connection was closed, and lost.
+   the connection was closed, and lost. On Windows, it can still be lost
+   when earlier output is on its way to the client.
  - Players are told when a restart has finished.
  - `@boot/port` works for a connection at the login screen.
  - `LOGOUT` keeps the commands that the client sent after it, and what is
