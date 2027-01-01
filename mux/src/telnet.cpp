@@ -1289,7 +1289,10 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
                                         if (  chSep == ch3
                                            || reqPtr == &d->aOption[m])
                                         {
-                                            const size_t nTerm = reqPtr - pTermStart - 1;
+                                            // The last name has no separator
+                                            // after it (#1132).
+                                            //
+                                            const size_t nTerm = reqPtr - pTermStart - ((chSep == ch3) ? 1 : 0);
 
                                             // Process [pTermStart, pTermStart+nTermEnd)
                                             // We let the client determine priority by its order of the list.

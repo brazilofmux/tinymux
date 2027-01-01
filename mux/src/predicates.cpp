@@ -289,7 +289,7 @@ void add_quota(dbref who, int payment)
 {
     dbref aowner;
     int aflags;
-    UTF8 buf[I32BUF_SIZE];
+    UTF8 buf[I64BUF_SIZE];
 
     UTF8 *quota = atr_get("add_quota.288", who, A_RQUOTA, &aowner, &aflags);
     mux_ltoa(mux_atol(quota) + payment, buf);

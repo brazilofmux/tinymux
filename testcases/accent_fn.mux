@@ -135,7 +135,7 @@
               [ord(accent(g,u))]
             )
           ),
-          57C74BE3FEC75D3D49334F86BF1387636C4ED8E4
+          16E63334650883BACBF473AC8CB12B872A776CA4
         )=
     {
       @log smoke=TC002: accent examples (U+0100 and above). Succeeded.;

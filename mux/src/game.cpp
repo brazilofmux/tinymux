@@ -3048,7 +3048,17 @@ int DCL_CDECL main(int argc, char *argv[])
 
     mudconf.config_file = StringClone(conffile);
     mudconf.log_dir = StringClone(pErrorBasename);
-    cf_read();
+    if (cf_read() < 0)
+    {
+        // Without the configuration file, the compiled-in defaults would name
+        // some other database than the one that was asked for (#1601).
+        //
+        mux_fprintf(stderr, T("Cannot read the configuration file %s.\n"), mudconf.config_file);
+        STARTLOG(LOG_ALWAYS, "INI", "LOAD");
+        Log.tinyprintf(T("Cannot read the configuration file %s."), mudconf.config_file);
+        ENDLOG;
+        return 2;
+    }
 
     mr = mux_CreateInstance(CID_QueryServer, nullptr, UseSlaveProcess, IID_IQueryControl, (void **)&mudstate.pIQueryControl);
     if (MUX_SUCCEEDED(mr))

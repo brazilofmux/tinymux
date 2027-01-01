@@ -444,8 +444,14 @@ static void DCL_CDECL sighandler(int sig)
                 }
                 else
 #endif // STUB_SLAVE
+                // Another child, such as the DNS slave, may end during a dump.
+                // The id is not known yet if the dump ends before fork()
+                // returns (#1136).
+                //
                 if (  mudconf.fork_dump
-                   && mudstate.dumping)
+                   && mudstate.dumping
+                   && (  mudstate.dumper <= 0
+                      || mudstate.dumper == child))
                 {
                     mudstate.dumped = child;
                     if (mudstate.dumper == mudstate.dumped)
@@ -730,9 +736,9 @@ void set_signals(void)
 #ifdef SIGXCPU
     signal(SIGXCPU, CAST_SIGNAL_FUNC sighandler);
 #endif // SIGXCPU
-#ifdef SIGFSZ
+#ifdef SIGXFSZ
     signal(SIGXFSZ, CAST_SIGNAL_FUNC sighandler);
-#endif // SIGFSZ
+#endif // SIGXFSZ
 #ifdef SIGEMT
     signal(SIGEMT, CAST_SIGNAL_FUNC sighandler);
 #endif // SIGEMT

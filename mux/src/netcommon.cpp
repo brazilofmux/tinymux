@@ -2608,7 +2608,7 @@ static bool check_connect(DESC *d, UTF8 *msg)
         //
         if (mudconf.max_players < 0)
         {
-            nplayers = mudconf.max_players;
+            nplayers = mudconf.max_players - 1;
         }
         else
         {
@@ -2622,7 +2622,7 @@ static bool check_connect(DESC *d, UTF8 *msg)
                 }
             }
         }
-        if (nplayers > mudconf.max_players)
+        if (nplayers >= mudconf.max_players)
         {
             // Too many players on, reject the attempt.
             //

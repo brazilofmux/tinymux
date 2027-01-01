@@ -121,7 +121,7 @@ public:
 
     string_view substr(size_t pos, size_t count = npos) const {
         if (pos >= len_) return string_view();
-        size_t rcount = mux_min(count, len_ - pos);
+        const size_t rcount = (count < len_ - pos) ? count : len_ - pos;
         return string_view(ptr_ + pos, rcount);
     }
 };
@@ -1501,6 +1501,14 @@ static bool ConvertAllFieldsToLinearTime(CLinearTimeAbsolute &lta, ALLFIELDS *pa
 
     int iExtraDays = 0;
     if (paf->iYear == kFieldNotPresent)
+    {
+        return false;
+    }
+
+    // See isValidDate().  A larger year would wrap into a plausible one.
+    //
+    if (  paf->iYear < -27256
+       || 30826 < paf->iYear)
     {
         return false;
     }

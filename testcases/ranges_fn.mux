@@ -1,0 +1,202 @@
+#
+# ranges_fn.mux - Results at the limits: large numbers, years out of range, and
+#                  text outside ASCII.
+#
+@create test_ranges_fn
+-
+@set test_ranges_fn=INHERIT QUIET
+-
+#
+# Beginning of Test Cases
+#
+&tr.tc000 test_ranges_fn=
+  @log smoke=Beginning ranges test cases.
+-
+#
+# Test Case #1 - Years out of range.
+#
+&tr.tc001 test_ranges_fn=
+  @if comp(
+        setr(0,
+            [convtime(Sat Jan 01 00:00:00 67536)]
+            /[convtime(Sat Jan 01 00:00:00 4294969296)]
+            /[isnum(convtime(Sat Jan 01 00:00:00 2000))]
+            /[isnum(convtime(2000-01-01))]
+        ),
+        #-1 INVALID DATE/#-1 INVALID DATE/1/1
+      )=
+  {
+    @log smoke=TC001: years out of range. Failed (%q0).
+  },
+  {
+    @log smoke=TC001: years out of range. Succeeded.
+  }
+-
+#
+# Test Case #2 - Timefmt and fractions of a second.
+#
+&tr.tc002 test_ranges_fn=
+  @if comp(
+        setr(0,
+            [timefmt($Y,#-1 INVALID DATE)]
+            /[extract(convsecs(1.004,utc,2),4,1)]
+            /[extract(convsecs(1.5,utc,2),4,1)]
+        ),
+        #-1 INVALID DATE/00:00:01/00:00:01.5
+      )=
+  {
+    @log smoke=TC002: timefmt and fractions of a second. Failed (%q0).
+  },
+  {
+    @log smoke=TC002: timefmt and fractions of a second. Succeeded.
+  }
+-
+#
+# Test Case #3 - Shift counts.
+#
+&tr.tc003 test_ranges_fn=
+  @if comp(
+        setr(0,
+            [shl(1,63)]
+            /[shl(1,64)]
+            /[shr(-8,1)]
+            /[shr(1,4294967296)]
+        ),
+        -9223372036854775808/#-1 SECOND ARGUMENT MUST BE LESS THAN 64/-4/#-1 SECOND ARGUMENT MUST BE LESS THAN 64
+      )=
+  {
+    @log smoke=TC003: shift counts. Failed (%q0).
+  },
+  {
+    @log smoke=TC003: shift counts. Succeeded.
+  }
+-
+#
+# Test Case #4 - Numbers wider than 32 bits.
+#
+&tr.tc004 test_ranges_fn=
+  @if comp(
+        setr(0,
+            [xor(4294967296,0)]
+            /[rand(4294967296,4294967297)]
+            /[die(1,4294967297)]
+            /[gte(rand(5000000000),0)]
+        ),
+        1/#-1 OUT OF RANGE/#-1 OUT OF RANGE/1
+      )=
+  {
+    @log smoke=TC004: numbers wider than 32 bits. Failed (%q0).
+  },
+  {
+    @log smoke=TC004: numbers wider than 32 bits. Succeeded.
+  }
+-
+#
+# Test Case #5 - The ends of the integer range.
+#
+&tr.tc005 test_ranges_fn=
+  @if comp(
+        setr(0,
+            [gt(max(9223372036854775807,0),0)]
+            /[gt(abs(-9223372036854775807),0)]
+            /[abs(-9223372036854775808)]
+            /[iabs(-9223372036854775808)]
+        ),
+        1/1/#-1 OUT OF RANGE/#-1 OUT OF RANGE
+      )=
+  {
+    @log smoke=TC005: the ends of the integer range. Failed (%q0).
+  },
+  {
+    @log smoke=TC005: the ends of the integer range. Succeeded.
+  }
+-
+#
+# Test Case #6 - Arithmetic that changes nothing.
+#
+&tr.tc006 test_ranges_fn=
+  @if comp(
+        setr(0,
+            [mul(1.224744871391589,1)]
+            /[add(1.224744871391589,0)]
+            /[add(0.1,0.2)]
+        ),
+        1.224744871391589/1.224744871391589/0.3
+      )=
+  {
+    @log smoke=TC006: arithmetic that changes nothing. Failed (%q0).
+  },
+  {
+    @log smoke=TC006: arithmetic that changes nothing. Succeeded.
+  }
+-
+#
+# Test Case #7 - Hastype() and accent().
+#
+&tr.tc007 test_ranges_fn=
+  @if comp(
+        setr(0,
+            [hastype(me,zebra)]
+            /[hastype(me,thing)]
+            /[ord(accent(E,-))]
+            /[ord(accent(e,-))]
+        ),
+        #-1 NO SUCH TYPE/1/274/275
+      )=
+  {
+    @log smoke=TC007: hastype() and accent(). Failed (%q0).
+  },
+  {
+    @log smoke=TC007: hastype() and accent(). Succeeded.
+  }
+-
+#
+# Test Case #8 - Wildcards outside ASCII.
+#
+&tr.tc008 test_ranges_fn=
+  @if comp(
+        setr(0,
+            [strmatch(CAF[chr(201)],caf[chr(233)])]
+            /[strmatch(caf[chr(233)],????)]
+            /[strmatch(caf[chr(233)],?????)]
+            /[strmatch(aXbXc,*x?)]
+        ),
+        1/1/0/1
+      )=
+  {
+    @log smoke=TC008: wildcards outside ASCII. Failed (%q0).
+  },
+  {
+    @log smoke=TC008: wildcards outside ASCII. Succeeded.
+  }
+-
+#
+# Test Case #9 - Wordpos() outside ASCII.
+#
+&tr.tc009 test_ranges_fn=
+  @if comp(
+        setr(0,
+            [wordpos([chr(233)][chr(233)] bb cc,4)]
+            /[wordpos([chr(233)][chr(233)] bb cc,2)]
+            /[wordpos(aa bb,4)]
+        ),
+        2/1/2
+      )=
+  {
+    @log smoke=TC009: wordpos() outside ASCII. Failed (%q0).;
+    @trig me/tr.done
+  },
+  {
+    @log smoke=TC009: wordpos() outside ASCII. Succeeded.;
+    @trig me/tr.done
+  }
+-
+&tr.done test_ranges_fn=
+  @log smoke=End ranges test cases.;
+  @notify smoke
+-
+drop test_ranges_fn
+-
+#
+# End of Test Cases
+#

@@ -141,6 +141,59 @@ sub survivor {
 }
 
 my %groups = (
+commands => sub {
+    my $s = login('#1', 'potrzebie');
+    ask($s, '@pcreate Joe=joepassword', '@pcreate Ann=annpassword', '@create Box', 'drop Box', '@set me=!quiet');
+
+    # @dolist/now takes an action list, as @dolist does.
+    my $out = ask($s, '@dolist/now a;b c={think X##;think Y##}');
+    check('@dolist/now runs each command of the body', $out =~ /^Xa;b\r?\nYa;b\r?\nXc\r?\nYc/m, $out);
+    $out = ask($s, '@dolist/now 1 2 3={think N##;@break [eq(##,2)];think M##}', 'think after=1.');
+    check('@break ends @dolist/now', $out =~ /N1\s+M1\s+N2/ && $out !~ /M2|N3/ && $out =~ /after=1\./, $out);
+
+    $out = ask($s, '@flag/remove nosuchflag');
+    check('@flag/remove says that there is no such flag', $out =~ /flag not found/, $out);
+
+    # Cloning as another owner must not change that owner.
+    ask($s, '@dig/teleport Hall', '@set here=link_ok', '@create Coin');
+    $out = ask($s, '@open Way=#0', '@chown Way=*Joe', '@clone/preserve Way=Way2', 'think owner=[name(owner(Way2))].');
+    check('@clone/preserve keeps the owner of an exit', $out =~ /owner=Joe\./, $out);
+
+    # Nobody pays for a page that is not delivered.
+    ask($s, '@admin page_cost=5', '@lock/page *Ann=#0', '@pennies *Joe=100');
+    my $joe = login('Joe', 'joepassword');
+    my ($had) = ask($joe, 'think money=[money(me)].') =~ /money=(\d+)\./;
+    $out = ask($joe, 'page Ann=hello', 'think money=[money(me)].');
+    my ($has) = $out =~ /money=(\d+)\./;
+    check('a page that is not delivered is free', defined $has && $has == $had && $out =~ /not connected/, $out);
+
+    # Who did it?
+    my $ann = login('Ann', 'annpassword');
+    ask($s, '@ccreate Pub', 'addcom p=Pub');
+    ask($ann, 'addcom p=Pub');
+    ask($s, '@cboot Pub=*Ann');
+    $out = ask($ann);
+    check('@cboot names the one who did it', $out =~ /Wizard boots you off/, $out);
+
+    $out = ask($s, '@cset/log Pub=20');
+    check('@cset/log says that the channel object is missing', $out =~ /no channel object/, $out);
+
+    # The limit does not wrap.
+    $out = ask($s, '@poor 4294967296', 'think money=[money(*Joe)].');
+    check('a very large @poor takes nothing', $out =~ /money=[1-9]\d*\./, $out);
+
+    # A wizard may look at the queue of one object.
+    ask($s, '@create Busy', '@chown Busy=*Joe', '@set Busy=!halt', '@wait 100=think of wizard', '@force Busy=@wait 100=think of busy');
+    select(undef, undef, undef, 0.5);
+    $out = ask($s, '@ps Busy');
+    check('@ps shows the queue of one object', $out =~ /of busy/ && $out !~ /of wizard/, $out);
+
+    # Without its configuration, it must not open some other database.
+    my $rc = system("cd '$dir' && DYLD_LIBRARY_PATH=bin LD_LIBRARY_PATH=bin ./bin/netmux -c nosuch.conf -p t2.pid -e d >/dev/null 2>&1 & p=\$!; "
+        . "for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 \$p 2>/dev/null || { wait \$p; exit \$?; }; sleep 0.3; done; kill -9 \$p; exit 99");
+    check('a missing configuration file is fatal', 2 == $rc >> 8, 'exit code ' . ($rc >> 8));
+},
+
 crash => sub {
     my $s = login('#1', 'potrzebie');
     my $min = '-9223372036854775808,-1';
@@ -329,8 +382,12 @@ restart => sub {
 
     # It must not go down if it cannot come back.
     mkdir "$dir/restart.db.tmp";
-    print $s "\@restart\n";
-    $out = until_text($s, qr/cancelled|Restart finished/, 15);
+    for (1 .. 40) {
+        print $s "\@restart\n";
+        $out = until_text($s, qr/cancelled|Restart finished|just started/, 15);
+        last if $out !~ /just started/;
+        select(undef, undef, undef, 1);
+    }
     rmdir "$dir/restart.db.tmp";
     check('restart is cancelled when restart.db cannot be written', $out =~ /cancelled/, $out);
     $out = ask($s, 'think still=1');

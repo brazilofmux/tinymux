@@ -731,11 +731,15 @@ FUNCTION(fun_shl)
     if (  is_integer(fargs[0], nullptr)
        && is_integer(fargs[1], nullptr))
     {
-        long  b = mux_atol(fargs[1]);
-        if (0 <= b)
+        int64_t b = mux_atoi64(fargs[1]);
+        if (64 <= b)
+        {
+            safe_str(T("#-1 SECOND ARGUMENT MUST BE LESS THAN 64"), buff, bufc);
+        }
+        else if (0 <= b)
         {
             int64_t a = mux_atoi64(fargs[0]);
-            safe_i64toa(a << b, buff, bufc);
+            safe_i64toa(static_cast<int64_t>(static_cast<uint64_t>(a) << b), buff, bufc);
         }
         else
         {
@@ -761,8 +765,12 @@ FUNCTION(fun_shr)
     if (  is_integer(fargs[0], nullptr)
        && is_integer(fargs[1], nullptr))
     {
-        long  b = mux_atol(fargs[1]);
-        if (0 <= b)
+        int64_t b = mux_atoi64(fargs[1]);
+        if (64 <= b)
+        {
+            safe_str(T("#-1 SECOND ARGUMENT MUST BE LESS THAN 64"), buff, bufc);
+        }
+        else if (0 <= b)
         {
             int64_t a = mux_atoi64(fargs[0]);
             safe_i64toa(a >> b, buff, bufc);
@@ -993,6 +1001,17 @@ FUNCTION(fun_abs)
     UNUSED_PARAMETER(cargs);
     UNUSED_PARAMETER(ncargs);
 
+    // The absolute value of INT64_MIN does not fit (#1255).
+    //
+    int nDigits = 0;
+    if (  is_integer(fargs[0], &nDigits)
+       && 0 < nDigits
+       && mux_atoi64(fargs[0]) == INT64_MIN)
+    {
+        safe_range(buff, bufc);
+        return;
+    }
+
     double num = mux_atof(fargs[0]);
     if (0.0 == num)
     {
@@ -1021,6 +1040,11 @@ FUNCTION(fun_iabs)
     UNUSED_PARAMETER(ncargs);
 
     int64_t num = mux_atoi64(fargs[0]);
+    if (INT64_MIN == num)
+    {
+        safe_range(buff, bufc);
+        return;
+    }
 
     if (num == 0)
     {
@@ -2321,7 +2345,7 @@ FUNCTION(fun_xor)
     bool val = false;
     for (int i = 0; i < nfargs; i++)
     {
-        int tval = mux_atol(fargs[i]);
+        bool tval = isTRUE(mux_atoi64(fargs[i]));
         val = (val && !tval) || (!val && tval);
     }
     safe_bool(val, buff, bufc);

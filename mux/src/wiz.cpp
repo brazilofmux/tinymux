@@ -663,7 +663,19 @@ void do_poor(dbref executor, dbref caller, dbref enactor, int eval, int key, UTF
         return;
     }
 
-    int amt = mux_atol(arg1);
+    // Pennies() is an int.  Limit the amount to that range instead of letting
+    // it wrap: '@poor 4294967296' took all money from every player (#1402).
+    //
+    int64_t wanted = mux_atoi64(arg1);
+    if (INT_MAX < wanted)
+    {
+        wanted = INT_MAX;
+    }
+    else if (wanted < INT_MIN)
+    {
+        wanted = INT_MIN;
+    }
+    int amt = static_cast<int>(wanted);
     int curamt;
     dbref a;
     DO_WHOLE_DB(a)

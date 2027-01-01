@@ -1124,8 +1124,8 @@ FUNCTION(fun_die)
     UNUSED_PARAMETER(cargs);
     UNUSED_PARAMETER(ncargs);
 
-    int n   = mux_atol(fargs[0]);
-    int die = mux_atol(fargs[1]);
+    const int64_t n   = mux_atoi64(fargs[0]);
+    const int64_t die = mux_atoi64(fargs[1]);
 
     if (  n == 0
        || die <= 0)
@@ -1135,7 +1135,8 @@ FUNCTION(fun_die)
     }
 
     if (  n < 1
-       || LBUF_SIZE <= n)
+       || LBUF_SIZE <= n
+       || INT32_MAX < die)
     {
         safe_range(buff, bufc);
         return;
@@ -1148,7 +1149,7 @@ FUNCTION(fun_die)
         ItemToList_Init(&pContext, buff, bufc);
         for (int count = 0; count < n; count++)
         {
-            if (!ItemToList_AddInteger(&pContext, RandomINT32(1, die)))
+            if (!ItemToList_AddInteger(&pContext, RandomINT32(1, static_cast<int32_t>(die))))
             {
                 break;
             }
@@ -1157,13 +1158,13 @@ FUNCTION(fun_die)
         return;
     }
 
-    int total = 0;
+    int64_t total = 0;
     for (int count = 0; count < n; count++)
     {
-        total += RandomINT32(1, die);
+        total += RandomINT32(1, static_cast<int32_t>(die));
     }
 
-    safe_ltoa(total, buff, bufc);
+    safe_i64toa(total, buff, bufc);
 }
 
 FUNCTION(fun_lrand)
@@ -1868,7 +1869,7 @@ FUNCTION(fun_hastype)
     default:
 
         safe_str(T("#-1 NO SUCH TYPE"), buff, bufc);
-        break;
+        return;
     }
     safe_bool(bResult, buff, bufc);
 }

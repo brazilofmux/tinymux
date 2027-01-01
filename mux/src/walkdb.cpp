@@ -29,16 +29,36 @@ static void bind_and_queue(dbref executor, dbref caller, dbref enactor,
     free_lbuf(command);
 }
 
+// Run the body as the queue would: one command at a time, until the end or
+// until @break or @assert.
+//
+// ## and #@ are replaced after the body is split, so a ';' in a list element
+// does not start another command.  parse_to() writes into its argument and the
+// body is used again for the next element, so split a copy.
+//
 static void bind_and_process(dbref executor, dbref caller, dbref enactor,
                              int eval, UTF8 *action, UTF8 *argstr,
                              const UTF8 *cargs[], int ncargs, int number)
 {
-    UTF8 *command = replace_tokens(action,
-        mudconf.safer_iter ? nullptr : argstr,
-        mudconf.safer_iter ? nullptr : mux_ltoa_t(number),
-        nullptr);
-    process_command(executor, caller, enactor, eval, false, command, cargs, ncargs);
-    free_lbuf(command);
+    UTF8 *tbuf = alloc_lbuf("bind_and_process");
+    mux_strncpy(tbuf, action, LBUF_SIZE-1);
+    UTF8 *rest = tbuf;
+    while (  rest
+          && !break_called)
+    {
+        UTF8 *cp = parse_to(&rest, ';', EV_STRIP_AROUND);
+        if (  cp
+           && *cp)
+        {
+            UTF8 *command = replace_tokens(cp,
+                mudconf.safer_iter ? nullptr : argstr,
+                mudconf.safer_iter ? nullptr : mux_ltoa_t(number),
+                nullptr);
+            process_command(executor, caller, enactor, eval, false, command, cargs, ncargs);
+            free_lbuf(command);
+        }
+    }
+    free_lbuf(tbuf);
 }
 
 // New @dolist.  i.e.:
@@ -71,6 +91,28 @@ void do_dolist(dbref executor, dbref caller, dbref enactor, int eval, int key,
         }
         delimiter = *tempstr;
     }
+
+    // With /now, the body runs while this loop is still using the list and the
+    // body itself.  Work with copies that no command can change.
+    //
+    UTF8 *listcopy = alloc_lbuf("do_dolist.list");
+    mux_strncpy(listcopy, curr, LBUF_SIZE-1);
+    curr = listcopy;
+    UTF8 *cmdcopy = nullptr;
+    if (nullptr != command)
+    {
+        cmdcopy = alloc_lbuf("do_dolist.command");
+        mux_strncpy(cmdcopy, command, LBUF_SIZE-1);
+        command = cmdcopy;
+    }
+
+    // With /now, @break and @assert end this loop, not the commands after it.
+    //
+    const bool bSaveBreak = break_called;
+    if (key & DOLIST_NOW)
+    {
+        break_called = false;
+    }
     while (curr && *curr)
     {
         while (*curr == delimiter)
@@ -85,6 +127,10 @@ void do_dolist(dbref executor, dbref caller, dbref enactor, int eval, int key,
             {
                 bind_and_process(executor, caller, enactor, eval, command,
                     objstring, cargs, ncargs, number);
+                if (break_called)
+                {
+                    break;
+                }
             }
             else
             {
@@ -92,6 +138,16 @@ void do_dolist(dbref executor, dbref caller, dbref enactor, int eval, int key,
                     objstring, cargs, ncargs, number);
             }
         }
+    }
+
+    if (key & DOLIST_NOW)
+    {
+        break_called = bSaveBreak;
+    }
+    free_lbuf(listcopy);
+    if (nullptr != cmdcopy)
+    {
+        free_lbuf(cmdcopy);
     }
 
     if (key & DOLIST_NOTIFY)
@@ -438,7 +494,7 @@ static void er_mark_disabled(dbref player)
     notify(player,
      T("Use the \xE2\x80\x98@disable cleaning\xE2\x80\x99 command to disable automatic cleaning."));
     notify(player,
-     T("Remember to \xE2\x80\x98@unmark_all\xE2\x80\x99 before re-enabling automatic cleaning."));
+     T("Remember to \xE2\x80\x98@mark_all/clear\xE2\x80\x99 before re-enabling automatic cleaning."));
 }
 
 

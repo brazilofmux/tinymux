@@ -314,7 +314,7 @@ FUNCTION(fun_hasquota)
         int aflags;
         dbref aowner;
         UTF8 *quota = atr_get("fun_hasquota.313", who, A_RQUOTA, &aowner, &aflags);
-        int rq = mux_atol(quota);
+        int64_t rq = mux_atoi64(quota);
         free_lbuf(quota);
         bResult = (rq >= mux_atol(fargs[1]));
     }

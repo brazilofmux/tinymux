@@ -624,7 +624,13 @@ void ConvertToSecondsString(UTF8 *buffer, int64_t n64, int nFracDigits)
         {
             p--;
         }
-        p++;
+        // q[-1] is the '.'.  If no requested digit survived, drop it too
+        // (#2330): 1.004 at two digits is "1", not "1.".
+        //
+        if (p != q - 1)
+        {
+            p++;
+        }
         *p = '\0';
     }
 }
@@ -1038,7 +1044,33 @@ bool do_convtime(const UTF8 *str, FIELDEDTIME *ft)
 
     // Year
     //
-    ft->iYear = static_cast<short>(mux_atol(p));
+    // Reject years outside the range timeutil accepts (see isValidDate)
+    // *before* narrowing to short.  Otherwise an out-of-range year wraps
+    // silently into a plausible one -- e.g. 9999999999 -> -7169 -- and is
+    // accepted as the wrong date.  This mirrors the same guard in
+    // ParseDate() (#708); do_convtime() is the conversion branch it missed.
+    //
+    // Cap the digit count before parsing: mux_atol() accumulates without
+    // overflow detection, so a long-enough year string wraps the long and
+    // can land back inside the valid range (e.g. 2^32+2000 -> 2000 where
+    // long is 32-bit).  Valid years have at most 5 digits.
+    {
+        size_t nYearDigits = 0;
+        while (mux_isdigit(p[nYearDigits]))
+        {
+            nYearDigits++;
+        }
+        if (5 < nYearDigits)
+        {
+            return false;
+        }
+    }
+    long iYearLong = mux_atol(p);
+    if (iYearLong < -27256 || 30826 < iYearLong)
+    {
+        return false;
+    }
+    ft->iYear = static_cast<short>(iYearLong);
     while (mux_isdigit(*p))
     {
         p++;
