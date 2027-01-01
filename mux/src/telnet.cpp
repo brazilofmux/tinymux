@@ -266,6 +266,53 @@ void defacto_charset_check(DESC *d)
     }
 }
 
+// #1814: rewind an incomplete UTF-8 code point without forming a pointer
+// before raw_input_buf.  Resets raw_codepoint_* on return.
+//
+static UTF8 *rewind_partial_utf8(DESC *d, UTF8 *p)
+{
+    if (  nullptr == d->raw_input_buf
+       || nullptr == p
+       || 0 == d->raw_codepoint_length)
+    {
+        d->raw_codepoint_length = 0;
+        d->raw_codepoint_state = CL_PRINT_START_STATE;
+        return p;
+    }
+    const size_t nPartial = d->raw_codepoint_length;
+    const size_t nHave = static_cast<size_t>(p - d->raw_input_buf);
+    if (nPartial <= nHave)
+    {
+        p -= nPartial;
+    }
+    else
+    {
+        p = d->raw_input_buf;
+    }
+    d->raw_codepoint_length = 0;
+    d->raw_codepoint_state = CL_PRINT_START_STATE;
+    return p;
+}
+
+// #1814: apply a negotiated encoding change.  Leaving UTF-8 discards any
+// partial code point from the current line buffer.
+//
+static void apply_desc_encoding(DESC *d, UTF8 *&p, int enc)
+{
+    if (  CHARSET_UTF8 == d->encoding
+       && CHARSET_UTF8 != enc)
+    {
+        p = rewind_partial_utf8(d, p);
+    }
+    d->encoding = enc;
+    d->negotiated_encoding = enc;
+    if (CHARSET_UTF8 == enc)
+    {
+        d->raw_codepoint_length = 0;
+        d->raw_codepoint_state = CL_PRINT_START_STATE;
+    }
+}
+
 /*! \brief Change the other side's negotiation state.
  *
  * \param d         Player connection context.
@@ -274,6 +321,12 @@ void defacto_charset_check(DESC *d)
  */
 static void set_him_state(DESC *d, unsigned char chOption, int iHimState)
 {
+    // A repeated answer changes nothing (#1811, RFC 1143).
+    //
+    if (d->nvt_him_state[chOption] == iHimState)
+    {
+        return;
+    }
     d->nvt_him_state[chOption] = iHimState;
 
     if (OPTION_YES == iHimState)
@@ -315,6 +368,12 @@ static void set_him_state(DESC *d, unsigned char chOption, int iHimState)
  */
 static void set_us_state(DESC *d, unsigned char chOption, int iUsState)
 {
+    // A repeated answer changes nothing (#1811, RFC 1143).
+    //
+    if (d->nvt_us_state[chOption] == iUsState)
+    {
+        return;
+    }
     d->nvt_us_state[chOption] = iUsState;
 
     if (OPTION_YES == iUsState)
@@ -450,7 +509,9 @@ void disable_him(DESC *d, unsigned char chOption)
  */
 void enable_us(DESC *d, unsigned char chOption)
 {
-    switch (him_state(d, chOption))
+    // Our state, not the other side's (#1128).
+    //
+    switch (us_state(d, chOption))
     {
     case OPTION_NO:
         set_us_state(d, chOption, OPTION_WANTYES_EMPTY);
@@ -478,7 +539,9 @@ void enable_us(DESC *d, unsigned char chOption)
  */
 void disable_us(DESC *d, unsigned char chOption)
 {
-    switch (him_state(d, chOption))
+    // Our state, not the other side's (#1128).
+    //
+    switch (us_state(d, chOption))
     {
     case OPTION_YES:
         set_us_state(d, chOption, OPTION_WANTNO_EMPTY);
@@ -537,6 +600,10 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
     if (!d->raw_input_buf)
     {
         d->raw_input_buf = alloc_lbuf("process_input.raw");
+        if (!d->raw_input_buf)
+        {
+            return;
+        }
         d->raw_input_at = d->raw_input_buf;
     }
 
@@ -547,7 +614,7 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
     auto pend = d->raw_input_buf + (LBUF_SIZE - 1);
 
     auto q    = d->aOption + d->nOption;
-    const auto qend = d->aOption + SBUF_SIZE - 1;
+    const auto qend = d->aOption + TELNET_OPTION_SIZE - 1;
 
     auto n = nBytes;
     while (n--)
@@ -634,13 +701,7 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
                         nLostBytes += d->raw_codepoint_length + 1;
                     }
 
-                    p -= d->raw_codepoint_length;
-                    if (p < d->raw_input_buf)
-                    {
-                        p = d->raw_input_buf;
-                    }
-                    d->raw_codepoint_length = 0;
-                    d->raw_codepoint_state = CL_PRINT_START_STATE;
+                    p = rewind_partial_utf8(d, p);
                 }
             }
             else if (CHARSET_LATIN1 == d->encoding)
@@ -749,13 +810,7 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
             if (  CHARSET_UTF8 == d->encoding
                && 0 < d->raw_codepoint_length)
             {
-                p -= d->raw_codepoint_length;
-                if (p < d->raw_input_buf)
-                {
-                    p = d->raw_input_buf;
-                }
-                d->raw_codepoint_length = 0;
-                d->raw_codepoint_state = CL_PRINT_START_STATE;
+                p = rewind_partial_utf8(d, p);
             }
 
             if (NVT_DEL == ch)
@@ -787,13 +842,7 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
             if (  CHARSET_UTF8 == d->encoding
                && 0 < d->raw_codepoint_length)
             {
-                p -= d->raw_codepoint_length;
-                if (p < d->raw_input_buf)
-                {
-                    p = d->raw_input_buf;
-                }
-                d->raw_codepoint_length = 0;
-                d->raw_codepoint_state = CL_PRINT_START_STATE;
+                p = rewind_partial_utf8(d, p);
             }
 
             *p = '\0';
@@ -844,6 +893,7 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
             // Action 10 - Transition to the Have_IAC_SB state.
             //
             q = d->aOption;
+            d->sbOverflow = false;
             d->raw_input_state = NVT_IS_HAVE_IAC_SB;
             break;
 
@@ -982,13 +1032,22 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
             {
                 *q++ = ch;
             }
+            else
+            {
+                // It does not fit, so none of it is used (#1131).  Stay in this
+                // state until IAC SE: the rest is not something the player
+                // typed.
+                //
+                d->sbOverflow = true;
+            }
             break;
 
         case 18:
             // Action 18 - Accept Completed Sub-option and transition to Normal state.
             //
-            if (  d->aOption < q
-               && q < qend)
+            if (  !d->sbOverflow
+               && d->aOption < q
+               && q <= qend)
             {
                 const size_t m = q - d->aOption;
                 switch (d->aOption[0])
@@ -1030,6 +1089,10 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
                                 d->ttype = nullptr;
                             }
                             d->ttype = static_cast<UTF8 *>(MEMALLOC(nTermType+1));
+                            if (nullptr == d->ttype)
+                            {
+                                break;
+                            }
                             memcpy(d->ttype, pTermType, nTermType);
                             d->ttype[nTermType] = '\0';
 
@@ -1070,12 +1133,17 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
                                             if (  TELNETSB_USERVAR == ch2
                                                || TELNETSB_VAR == ch2)
                                             {
+                                                // This byte begins the next
+                                                // variable (#1812).
+                                                //
                                                 pVarvalEnd = envPtr - 1;
+                                                envPtr--;
                                                 break;
                                             }
                                         }
 
-                                        if (envPtr == &d->aOption[m])
+                                        if (  envPtr == &d->aOption[m]
+                                           && nullptr == pVarvalEnd)
                                         {
                                             pVarvalEnd = envPtr;
                                         }
@@ -1140,15 +1208,7 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
                                         if (  mux_stricmp(pEncoding, T("utf-8")) == 0
                                            && CHARSET_UTF8 != d->encoding)
                                         {
-                                            // Since we are changing to the
-                                            // UTF-8 character set, the
-                                            // printable state machine needs
-                                            // to be initialized.
-                                            //
-                                            d->encoding = CHARSET_UTF8;
-                                            d->negotiated_encoding = CHARSET_UTF8;
-                                            d->raw_codepoint_state = CL_PRINT_START_STATE;
-
+                                            apply_desc_encoding(d, p, CHARSET_UTF8);
                                             enable_us(d, TELNET_BINARY);
                                             enable_him(d, TELNET_BINARY);
                                         }
@@ -1192,14 +1252,7 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
                             {
                                 if (CHARSET_UTF8 != d->encoding)
                                 {
-                                    // Since we are changing to the UTF-8
-                                    // character set, the printable state machine
-                                    // needs to be initialized.
-                                    //
-                                    d->encoding = CHARSET_UTF8;
-                                    d->negotiated_encoding = CHARSET_UTF8;
-                                    d->raw_codepoint_state = CL_PRINT_START_STATE;
-
+                                    apply_desc_encoding(d, p, CHARSET_UTF8);
                                     enable_us(d, TELNET_BINARY);
                                     enable_him(d, TELNET_BINARY);
                                 }
@@ -1207,36 +1260,28 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
                             else if (  nISO8859_1 == m - 2
                                     && memcmp(reinterpret_cast<char *>(pCharset), szISO8859_1, nISO8859_1) == 0)
                             {
-                                d->encoding = CHARSET_LATIN1;
-                                d->negotiated_encoding = CHARSET_LATIN1;
-
+                                apply_desc_encoding(d, p, CHARSET_LATIN1);
                                 enable_us(d, TELNET_BINARY);
                                 enable_him(d, TELNET_BINARY);
                             }
                             else if (  nISO8859_2 == m - 2
                                     && memcmp(reinterpret_cast<char *>(pCharset), szISO8859_2, nISO8859_2) == 0)
                             {
-                                d->encoding = CHARSET_LATIN2;
-                                d->negotiated_encoding = CHARSET_LATIN2;
-
+                                apply_desc_encoding(d, p, CHARSET_LATIN2);
                                 enable_us(d, TELNET_BINARY);
                                 enable_him(d, TELNET_BINARY);
                             }
                             else if (  nCp437 == m - 2
                                     && memcmp(reinterpret_cast<char *>(pCharset), szCp437, nCp437) == 0)
                             {
-                                d->encoding = CHARSET_CP437;
-                                d->negotiated_encoding = CHARSET_CP437;
-
+                                apply_desc_encoding(d, p, CHARSET_CP437);
                                 enable_us(d, TELNET_BINARY);
                                 enable_him(d, TELNET_BINARY);
                             }
                             else if (  nUSASCII == m - 2
                                     && memcmp(reinterpret_cast<char *>(pCharset), szUSASCII, nUSASCII) == 0)
                             {
-                                d->encoding = CHARSET_ASCII;
-                                d->negotiated_encoding = CHARSET_ASCII;
-
+                                apply_desc_encoding(d, p, CHARSET_ASCII);
                                 disable_us(d, TELNET_BINARY);
                                 disable_him(d, TELNET_BINARY);
                             }
@@ -1250,9 +1295,7 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
                             // should probably record this to strip out any
                             // accents.
                             //
-                            d->encoding = CHARSET_ASCII;
-                            d->negotiated_encoding = CHARSET_ASCII;
-
+                            apply_desc_encoding(d, p, CHARSET_ASCII);
                             disable_us(d, TELNET_BINARY);
                             disable_him(d, TELNET_BINARY);
                         }
@@ -1304,14 +1347,7 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
                                                 fRequestAcknowledged = true;
                                                 if (CHARSET_UTF8 != d->encoding)
                                                 {
-                                                    // Since we are changing to the UTF-8
-                                                    // character set, the printable state machine
-                                                    // needs to be initialized.
-                                                    //
-                                                    d->encoding = CHARSET_UTF8;
-                                                    d->negotiated_encoding = CHARSET_UTF8;
-                                                    d->raw_codepoint_state = CL_PRINT_START_STATE;
-
+                                                    apply_desc_encoding(d, p, CHARSET_UTF8);
                                                     enable_us(d, TELNET_BINARY);
                                                     enable_him(d, TELNET_BINARY);
                                                 }
@@ -1322,9 +1358,7 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
                                             {
                                                 send_sb(d, TELNET_CHARSET, TELNETSB_ACCEPT, pTermStart, nTerm);
                                                 fRequestAcknowledged = true;
-                                                d->encoding = CHARSET_LATIN1;
-                                                d->negotiated_encoding = CHARSET_LATIN1;
-
+                                                apply_desc_encoding(d, p, CHARSET_LATIN1);
                                                 enable_us(d, TELNET_BINARY);
                                                 enable_him(d, TELNET_BINARY);
                                                 break;
@@ -1334,9 +1368,7 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
                                             {
                                                 send_sb(d, TELNET_CHARSET, TELNETSB_ACCEPT, pTermStart, nTerm);
                                                 fRequestAcknowledged = true;
-                                                d->encoding = CHARSET_LATIN2;
-                                                d->negotiated_encoding = CHARSET_LATIN2;
-
+                                                apply_desc_encoding(d, p, CHARSET_LATIN2);
                                                 enable_us(d, TELNET_BINARY);
                                                 enable_him(d, TELNET_BINARY);
                                                 break;
@@ -1346,9 +1378,7 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
                                             {
                                                 send_sb(d, TELNET_CHARSET, TELNETSB_ACCEPT, pTermStart, nTerm);
                                                 fRequestAcknowledged = true;
-                                                d->encoding = CHARSET_CP437;
-                                                d->negotiated_encoding = CHARSET_CP437;
-
+                                                apply_desc_encoding(d, p, CHARSET_CP437);
                                                 enable_us(d, TELNET_BINARY);
                                                 enable_him(d, TELNET_BINARY);
                                                 break;
@@ -1358,9 +1388,7 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
                                             {
                                                 fRequestAcknowledged = true;
                                                 send_sb(d, TELNET_CHARSET, TELNETSB_ACCEPT, pTermStart, nTerm);
-                                                d->encoding = CHARSET_ASCII;
-                                                d->negotiated_encoding = CHARSET_ASCII;
-
+                                                apply_desc_encoding(d, p, CHARSET_ASCII);
                                                 disable_us(d, TELNET_BINARY);
                                                 disable_him(d, TELNET_BINARY);
                                                 break;
@@ -1380,6 +1408,7 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
                 }
             }
             q = d->aOption;
+            d->sbOverflow = false;
             d->raw_input_state = NVT_IS_NORMAL;
             break;
         }
@@ -1399,7 +1428,7 @@ void process_input_helper(DESC *d, char *pBytes, int nBytes)
     }
 
     if (  d->aOption <= q
-       && q < qend)
+       && q <= qend)
     {
         d->nOption = q - d->aOption;
     }

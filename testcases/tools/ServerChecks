@@ -166,6 +166,14 @@ commands => sub {
     $out = ask($s, '@flag/remove nosuchflag');
     check('@flag/remove says that there is no such flag', $out =~ /flag not found/, $out);
 
+    # A very large number means all of it, and does not become a small one.
+    for my $big (65536, 65538, 2147483648, 4294967298, '9223372036854775807') {
+        $out = ask($s, "think big=[mid(abcdef,1,$big)]:[delete(abcdef,1,$big)]:[left(abcdef,$big)]:[right(abcdef,$big)]:[extract(a b c,2,$big)]:[elements(a b c,$big)]:[repeat(ab,$big)]:[ljust(x,$big)].");
+        check("a count of $big", $out =~ /big=bcdef:a:abcdef:abcdef:b c::#-1 STRING TOO LONG:#-1 OUT OF RANGE\./, $out);
+    }
+    $out = ask($s, 'think small=[mid(abcdef,2,3)]:[mid(abcdef,-1,3)]:[mid(abcdef,3,-2)]:[delete(abcdef,3,-2)]:[left(abcdef,-1)]:[extract(a b c,0,2)].');
+    check('small and negative counts', $out =~ /small=cde:ab:cd:abef:#-1 OUT OF RANGE:\./, $out);
+
     # Cloning as another owner must not change that owner.
     ask($s, '@dig/teleport Hall', '@set here=link_ok', '@create Coin');
     $out = ask($s, '@open Way=#0', '@chown Way=*Joe', '@clone/preserve Way=Way2', 'think owner=[name(owner(Way2))].');
@@ -360,6 +368,56 @@ helpers => sub {
         $got = $slave->('perl -e \'print "9" x 5000, "\n127.0.0.1\n"\'');
         check('an address that is too long', $got eq '127.0.0.1', $got);
     }
+},
+
+telnet => sub {
+    my ($IAC, $SE, $SB, $WILL, $DO) = map { chr } 255, 240, 250, 251, 253;
+    my ($BINARY, $TTYPE, $EOR, $ENV, $CHARSET) = map { chr } 0, 24, 25, 39, 42;
+    my $s = up();
+    until_text($s, qr/connect/i, 3);
+    print $s "$IAC$WILL$BINARY";
+    my $out = until_text($s, qr/$IAC$WILL$BINARY/, 3);
+    check('the server answers WILL BINARY', $out =~ /$IAC$WILL$BINARY/);
+    print $s "$IAC$WILL$TTYPE";
+    $out = until_text($s, qr/$IAC$SB$TTYPE\x01$IAC$SE/, 3);
+    check('the server asks for the terminal type', $out =~ /$IAC$SB$TTYPE\x01/);
+    print $s "$IAC$WILL$TTYPE";
+    $out = until_text($s, qr/$IAC$SB$TTYPE/, 1.5);
+    check('a repeated WILL is not answered', $out !~ /$IAC$SB$TTYPE/);
+
+    print $s "connect #1 potrzebie\n";
+    my $terminal = sub {
+        my $said = ask($s, 'think T=[strlen(terminfo(me))]:[left(terminfo(me),4)].');
+        return $said =~ /T=(.*?)\./ ? $1 : $said;
+    };
+    print $s "$IAC$SB$TTYPE\0", 'long' x 50, "$IAC$SE";
+    my $got = $terminal->();
+    my ($length) = $got =~ /^(\d+):long/;
+    check('a long terminal type', 200 <= ($length || 0), $got);
+
+    # In two parts, and longer than the server keeps.  What is in it must not
+    # be taken for something the player typed.
+    print $s "$IAC$SB$TTYPE\0two-";
+    select(undef, undef, undef, 0.3);
+    print $s 'part' x 30, "$IAC$SE";
+    $got = $terminal->();
+    check('a terminal type in two parts', $got =~ /^\d+:two-/, $got);
+    print $s "$IAC$SB$TTYPE\0", 'x' x 4092;
+    select(undef, undef, undef, 0.3);
+    print $s "xxxx\nthink INJECTED[add(1,1)]\n$IAC$SE";
+    $out = ask($s, 'think after=1.');
+    check('a terminal type that is too long', $out =~ /after=1\./ && $out !~ /INJECTED2/, $out);
+    $got = $terminal->();
+    check('it is not used', $got =~ /^\d+:two-/, $got);
+
+    # Each variable is used, also the second of two.
+    my $e = up();
+    until_text($e, qr/connect/i, 3);
+    print $e "$IAC$WILL$ENV$IAC$SB$ENV\0\0LANG\1C\0USER\1joeuser$IAC$SE";
+    print $e "connect #1 potrzebie\n";
+    ask($e, 'think x');
+    $out = ask($e, 'think site=[get(me/LASTSITE)].');
+    check('the second variable of a client', $out =~ /site=joeuser\@/, $out);
 },
 
 crash => sub {

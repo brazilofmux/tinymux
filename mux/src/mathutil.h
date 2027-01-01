@@ -68,6 +68,21 @@ UTF8 *mux_ftoa(double r, bool bRounded, int frac);
 long mux_atol(const UTF8 *pString);
 int64_t mux_atoi64(const UTF8 *pString);
 
+// A count or a position.  People write a very large number to mean "all of it",
+// and it must not wrap around to a small one (#2329).  Two of these can be added
+// in an int.
+//
+inline int count_from_str(const UTF8 *p)
+{
+    const int64_t nLimit = (1 << 30) - 1;
+    const int64_t n = mux_atoi64(p);
+    if (n < -nLimit)
+    {
+        return static_cast<int>(-nLimit);
+    }
+    return static_cast<int>((nLimit < n) ? nLimit : n);
+}
+
 void safe_ltoa(long val, UTF8 *buff, UTF8 **bufc);
 void safe_i64toa(int64_t val, UTF8 *buff, UTF8 **bufc);
 

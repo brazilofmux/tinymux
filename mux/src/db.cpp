@@ -3991,6 +3991,7 @@ void load_restart_db(void)
         d->raw_input_buf = nullptr;
         d->raw_input_at = nullptr;
         d->nOption = 0;
+        d->sbOverflow = false;
         d->quota = mudconf.cmd_quota_max;
         d->program_data = nullptr;
         d->negotiated_encoding = d->encoding;
