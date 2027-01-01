@@ -1343,22 +1343,19 @@ int boot_by_port(SOCKET port, bool bGod, const UTF8 *message)
     {
         DESC* d = *it;
         ++it;
-        if (d->flags & DS_CONNECTED)
+        if (  d->socket == port
+           && (  bGod
+              || !(d->flags & DS_CONNECTED)
+              || !God(d->player)))
         {
-            if (  d->socket == port
-               && (  bGod
-                  || !(d->flags & DS_CONNECTED)
-                  || !God(d->player)))
+            if (  message
+               && *message)
             {
-                if (  message
-                   && *message)
-                {
-                    queue_string(d, message);
-                    queue_write_LEN(d, T("\r\n"), 2);
-                }
-                ganl_close_connection(d, R_BOOT);
-                count++;
+                queue_string(d, message);
+                queue_write_LEN(d, T("\r\n"), 2);
             }
+            ganl_close_connection(d, R_BOOT);
+            count++;
         }
     }
     return count;
