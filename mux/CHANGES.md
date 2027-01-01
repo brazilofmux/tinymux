@@ -7,7 +7,7 @@ author:
 
 Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
 
-# Changes in 2.14.0.13 (not released yet):
+# Changes in 2.14.0.13 (2027-JAN-01):
 
 This build ends connections the way 2.12 did, and fixes a memory error at the
 login screen.  Softcode can recurse as deeply as in 2.13 again.
