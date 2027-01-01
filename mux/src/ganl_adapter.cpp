@@ -4397,15 +4397,18 @@ static size_t output_backlog_limit()
 
 bool GanlAdapter::has_output_room(DESC* d, size_t len)
 {
+    // After @restart, there is text before there is a connection to send it to.
+    //
+    const std::shared_ptr<ganl::ConnectionBase> conn = get_connection(d);
+    if (!conn)
+    {
+        return false;
+    }
+
     // Without output_limit the queue has no limit either, so do not leave
     // anything there.  send_data() drops what does not fit.
     //
-    if (g_dc.output_limit <= 0)
-    {
-        return true;
-    }
-    const std::shared_ptr<ganl::ConnectionBase> conn = get_connection(d);
-    return !conn
+    return g_dc.output_limit <= 0
         || 0 == conn->pendingOutputBytes()
         || conn->pendingOutputBytes() + len <= output_backlog_limit();
 }

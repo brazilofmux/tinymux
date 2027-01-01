@@ -448,6 +448,25 @@ network => sub {
     check('the site is allowed again', $out =~ /connect/i, $out);
     close($raw);
 
+    # With two connections, the newest one counts.
+    my $old = login('Joe', 'joepassword');
+    ask($old, '@doing older');
+    my $new = login('Joe', 'joepassword');
+    $out = ask($s, 'think doing=[doing(*Joe)].');
+    check('doing() reads the newest connection', $out =~ /doing=\./, $out);
+    close($old);
+    close($new);
+    select(undef, undef, undef, 1);
+
+    # A connection at the login screen has a port as well.
+    $raw = up();
+    until_text($raw, qr/connect/i, 3);
+    my ($mine) = ask($s, 'think mine=[first(ports(me))].') =~ /mine=(\d+)/;
+    ask($s, map { "\@boot/port $_" } grep { $_ != $mine } 3 .. 40);
+    $began = time;
+    $out = until_text($raw, qr/never there/, 6);
+    check('@boot/port at the login screen', time - $began < 5 && $out =~ /shows you the door/, $out);
+
     ask($s, '@set *Joe=wizard');
     $raw = login('Joe', 'joepassword');
     print $raw "OUTPUTSUFFIX after\n\@boot/port [first(ports(me))]\nthink x\n";
@@ -529,8 +548,11 @@ restart => sub {
     my $s = login('#1', 'potrzebie');
     ask($s, '@pcreate Joe=joepassword', '@ccreate Public', '@ccreate Other', 'addcom pub=Public',
         'comtitle pub=Boss', 'addcom oth=oTHER', 'pub first', '@mail/quick Joe/Subject=mailbody', '@mail/quick me/Mine=ownbody');
+    my $there = login('Joe', 'joepassword');
     for my $n (1, 2) {
         check("restart $n", restart($s));
+        my $told = until_text($there, qr/Restart finished/, 5);
+        check("players are told of the end of restart $n", $told =~ /Restart finished/, $told);
         my $out = ask($s, "pub after$n");
         check("channel alias and title after restart $n", $out =~ /\[Public\] Boss.*after$n/, $out);
         $out = ask($s, 'oth there');
@@ -538,6 +560,8 @@ restart => sub {
         $out = ask($s, '@mail 1');
         check("mail after restart $n", $out =~ /ownbody/, $out);
     }
+
+    close($there);
 
     # The address is needed by the site rules, and is not in restart.db.
     ask($s, '@admin suspect_site=127.0.0.0/8');

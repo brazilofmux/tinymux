@@ -670,22 +670,19 @@ int boot_by_port(SOCKET port, bool bGod, const UTF8 *message)
     {
         DESC* d = *it;
         ++it;
-        if (d->flags & DS_CONNECTED)
+        if (  d->socket == port
+           && (  bGod
+              || !(d->flags & DS_CONNECTED)
+              || !God(d->player)))
         {
-            if (  d->socket == port
-               && (  bGod
-                  || !(d->flags & DS_CONNECTED)
-                  || !God(d->player)))
+            if (  message
+               && *message)
             {
-                if (  message
-                   && *message)
-                {
-                    queue_string(d, message);
-                    queue_write_LEN(d, T("\r\n"), 2);
-                }
-                ganl_close_connection(d, R_BOOT);
-                count++;
+                queue_string(d, message);
+                queue_write_LEN(d, T("\r\n"), 2);
             }
+            ganl_close_connection(d, R_BOOT);
+            count++;
         }
     }
     return count;
@@ -871,10 +868,15 @@ DESC *find_desc_by_socket(SOCKET s)
 //
 DESC *find_desc_by_player(dbref target)
 {
-    const auto range = g_dbref_to_descriptors_map.equal_range(target);
-    if (range.first != range.second)
+    // The list has the newest connection first.  As in 2.12, that is the one.
+    //
+    for (DESC *d : g_descriptors_list)
     {
-        return range.first->second;
+        if (  (d->flags & DS_CONNECTED)
+           && d->player == target)
+        {
+            return d;
+        }
     }
     return nullptr;
 }
