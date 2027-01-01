@@ -458,13 +458,10 @@ namespace
         site_mon_send(d->socket, d->addr, d, T("N/C Connection Closed"));
     }
 
-    void ResetDescriptorForLogout(DESC* d)
+    // Drop what is queued, and take the player off the descriptor.
+    //
+    void EndDescriptorSession(DESC* d)
     {
-        if (!d)
-        {
-            return;
-        }
-
         process_output(d, false);
         clearstrings(d);
         freeqs(d);
@@ -516,11 +513,22 @@ namespace
             }
         }
 
+        d->player = NOTHING;
+    }
+
+    void ResetDescriptorForLogout(DESC* d)
+    {
+        if (!d)
+        {
+            return;
+        }
+
+        EndDescriptorSession(d);
+
         d->connected_at.GetUTC();
         d->retries_left = g_dc.retry_limit;
         d->command_count = 0;
         d->timeout = g_dc.idle_timeout;
-        d->player = NOTHING;
         d->username[0] = '\0';
         d->doing[0] = '\0';
         d->quota = g_dc.cmd_quota_max;
@@ -1136,6 +1144,37 @@ public:
                              static_cast<int>(data.size()));
     }
 
+    // The last output is still on its way, but the session ends now: nothing
+    // more runs, and the player is not connected any more.  Only the DESC stays,
+    // because a caller may still be using it; onConnectionClose() frees it.
+    //
+    void onConnectionClosing(ganl::SessionId sessionId, ganl::DisconnectReason reason) override {
+        DESC* d = adapter_.get_desc(static_cast<ganl::ConnectionHandle>(sessionId));
+        if (  !d
+           || (d->flags & DS_CLOSING)) {
+            return;
+        }
+        d->flags |= DS_CLOSING;
+
+        CLinearTimeAbsolute ltaNow;
+        ltaNow.GetUTC();
+        const int clamped_reason = ClampMuxReason(MapGanlReasonToMux(reason));
+        if (d->player != NOTHING) {
+            HandleConnectedDescriptorPreAnnounce(d, clamped_reason, ltaNow);
+            announce_disconnect(d->player, d, disc_messages[clamped_reason]);
+        }
+        else {
+            HandleUnconnectedDescriptorClose(d);
+        }
+        EndDescriptorSession(d);
+
+        const auto it = g_descriptors_map.find(d);
+        if (it != g_descriptors_map.end()) {
+            g_descriptors_list.erase(it->second);
+            g_descriptors_map.erase(it);
+        }
+    }
+
     void onConnectionClose(ganl::SessionId sessionId, ganl::DisconnectReason reason) override {
         ganl::ConnectionHandle handle = static_cast<ganl::ConnectionHandle>(sessionId);
         adapter_.connections_closed_++;
@@ -1169,7 +1208,10 @@ public:
             return;
         }
 
-        if (d->player != NOTHING) {
+        if (d->flags & DS_CLOSING) {
+            // onConnectionClosing() has done this.
+        }
+        else if (d->player != NOTHING) {
             HandleConnectedDescriptorPreAnnounce(d, clamped_reason, ltaNow);
             announce_disconnect(d->player, d, disc_messages[clamped_reason]);
         }
@@ -3075,31 +3117,21 @@ void GanlAdapter::process_tinyMUX_tasks() {
         }
     }
 
-    // Close the connections whose client is gone and has nothing left to run
-    // or to send.
+    // A connection which is closing has had its time to send the rest.
     //
-    std::vector<std::shared_ptr<ganl::ConnectionBase>> finished;
+    const auto now = std::chrono::steady_clock::now();
+    std::vector<std::shared_ptr<ganl::ConnectionBase>> expired;
     for (const auto& entry : handle_to_conn_)
     {
-        const auto& conn = entry.second;
-        if (  conn
-           && conn->peerClosed()
-           && conn->getState() != ganl::ConnectionState::Closing
-           && conn->getState() != ganl::ConnectionState::Closed
-           && 0 == conn->pendingOutputBytes())
+        if (  entry.second
+           && entry.second->drainExpired(now))
         {
-            const DESC* d = get_desc(entry.first);
-            if (  nullptr == d
-               || (  d->input_queue.empty()
-                  && d->output_queue.empty()))
-            {
-                finished.push_back(conn);
-            }
+            expired.push_back(entry.second);
         }
     }
-    for (const auto& conn : finished)
+    for (const auto& conn : expired)
     {
-        conn->close(ganl::DisconnectReason::UserQuit);
+        conn->abortDrain();
     }
 
     // Periodic socket-accounting breadcrumb for fd/socket leak diagnosis.

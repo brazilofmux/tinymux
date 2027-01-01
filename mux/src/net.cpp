@@ -425,6 +425,10 @@ void save_command(DESC *d, const UTF8 *cmd, size_t len)
     {
         return;
     }
+    if (d->flags & DS_CLOSING)
+    {
+        return;
+    }
     if (len > static_cast<size_t>(LBUF_SIZE - 1))
     {
         len = static_cast<size_t>(LBUF_SIZE - 1);
@@ -2689,35 +2693,38 @@ void do_command(DESC *d, UTF8 *command)
             queue_string(d, d->output_prefix);
             queue_write_LEN(d, T("\r\n"), 2);
         }
-        drv_PrepareForCommand(d->player);
+        // The command may end this connection, and then d is not safe to use.
+        //
+        const dbref player = d->player;
+        drv_PrepareForCommand(player);
 
         CLinearTimeAbsolute ltaBegin;
         ltaBegin.GetUTC();
         alarm_clock.set(CLinearTimeDelta(g_dc.max_cmdsecs));
 
-        UTF8 *log_cmdbuf = drv_ProcessCommand(d->player, d->player, d->player,
+        UTF8 *log_cmdbuf = drv_ProcessCommand(player, player, player,
             0, true, command, nullptr, 0);
 
         CLinearTimeAbsolute ltaEnd;
         ltaEnd.GetUTC();
         if (alarm_clock.alarmed)
         {
-            notify(d->player, M_("GAME: Expensive activity abbreviated."));
+            notify(player, M_("GAME: Expensive activity abbreviated."));
 
             // Same exemption as the queue-side guard in cque.cpp: use
             // Wizard() (via drv_Wizard — owner inheritance), not the raw
             // WIZARD bit.  The command was already abbreviated mid-run, so
             // the HALT only quarantines future work. Don't dark a wizard
             // whose next typed command is often the fix.
-            if (!drv_Wizard(d->player))
+            if (!drv_Wizard(player))
             {
-                drv_HaltQueue(d->player, NOTHING);
-                drv_s_Flags(d->player, FLAG_WORD1, drv_Flags(d->player, FLAG_WORD1) | HALT);
+                drv_HaltQueue(player, NOTHING);
+                drv_s_Flags(player, FLAG_WORD1, drv_Flags(player, FLAG_WORD1) | HALT);
             }
             else
             {
                 STARTLOG(LOG_PROBLEMS, "CMD", "CPU");
-                g_pILog->log_name_and_loc(d->player);
+                g_pILog->log_name_and_loc(player);
                 g_pILog->log_text(T(" expensive activity abbreviated; wizard player exempted from HALT"));
                 ENDLOG;
             }
@@ -2728,7 +2735,7 @@ void do_command(DESC *d, UTF8 *command)
         if (ltd > CLinearTimeDelta(g_dc.rpt_cmdsecs))
         {
             STARTLOG(LOG_PROBLEMS, "CMD", "CPU");
-            g_pILog->log_name_and_loc(d->player);
+            g_pILog->log_name_and_loc(player);
             UTF8 *logbuf = alloc_lbuf("do_command.LOG.cpu");
             mux_sprintf(logbuf, LBUF_SIZE, T(" queued command taking %s secs: "),
                 ltd.ReturnSecondsString(4));
@@ -2739,7 +2746,8 @@ void do_command(DESC *d, UTF8 *command)
         }
 
         drv_FinishCommand();
-        if (d->output_suffix)
+        if (  g_descriptors_map.find(d) != g_descriptors_map.end()
+           && d->output_suffix)
         {
             queue_string(d, d->output_suffix);
             queue_write_LEN(d, T("\r\n"), 2);

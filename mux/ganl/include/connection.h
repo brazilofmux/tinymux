@@ -3,6 +3,7 @@
 
 #include <network_types.h>
 #include <io_buffer.h>
+#include <chrono>
 #include <memory>
 #include <string>
 #include <cstring>
@@ -97,10 +98,22 @@ public:
     ConnectionState getState() const { return state_; }
 
     /**
-     * Has the client closed its side?  What it sent before that may still be
-     * waiting to be processed, so the owner closes the connection once it is.
+     * close() lets the network take the last output first, but not for longer
+     * than this.  A client which does not read would stay for ever.
      */
-    bool peerClosed() const { return peerClosed_; }
+    static constexpr std::chrono::seconds kDrainLimit{2};
+
+    /**
+     * Is the connection closing, and has it had its time to send the rest?
+     */
+    bool drainExpired(std::chrono::steady_clock::time_point now) const {
+        return closeAfterWriteDrain_ && drainDeadline_ <= now;
+    }
+
+    /**
+     * Close now, without the output that is left.
+     */
+    void abortDrain();
 
     /**
      * True once ~ConnectionBase has begun destructor-driven teardown (it sets
@@ -220,11 +233,8 @@ protected:
         return state_ == ConnectionState::Closing || state_ == ConnectionState::Closed;
     }
     bool isTlsEnabled() const { return useTls_; }
-    void setPeerClosed() { peerClosed_ = true; }
 
 private:
-    bool peerClosed_{ false };
-
     // Buffer management
     IoBuffer encryptedInput_;    // Raw data from network
     IoBuffer decryptedInput_;    // After TLS decryption
@@ -239,6 +249,10 @@ private:
     bool socketClosed_{ false };        // Track if socket has been closed
     bool inTeardown_{ false };          // Set in ~ConnectionBase before cleanupResources (#802)
     bool closeAfterWriteDrain_{ false }; // Wait for pending output (for example TLS close_notify)
+    std::chrono::steady_clock::time_point drainDeadline_{};
+
+    // The network close has to wait for output; end the session now.
+    void deferClose();
 
     // Configuration flags
     bool useTls_{ false };
