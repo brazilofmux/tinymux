@@ -379,7 +379,11 @@ void do_plusemail(dbref executor, dbref cause, dbref enactor, int eval, int key,
     //
     UTF8 *pRecipient = ConvertCRLFtoSpace(addy);
     std::string recipientStr(reinterpret_cast<const char*>(pRecipient));
-    UTF8 *pSubject = ConvertCRLFtoSpace(subject);
+
+    // start_email_send() uses the same buffer for the name of the mail server.
+    //
+    const std::string strSubject(reinterpret_cast<const char *>(ConvertCRLFtoSpace(subject)));
+    const UTF8 *pSubject = reinterpret_cast<const UTF8 *>(strSubject.c_str());
 
     g_GanlAdapter.start_email_send(executor,
         reinterpret_cast<const UTF8*>(recipientStr.c_str()),

@@ -201,6 +201,11 @@ public:
         std::string readBuffer;
         bool writeInterest{false};
 
+        // A mail server which says nothing must not block @email for ever
+        // (#1802).
+        //
+        CLinearTimeAbsolute deadline;
+
         // SMTP conversation data (captured at launch)
         dbref executor{NOTHING};
         std::string recipientAddr;

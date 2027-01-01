@@ -1451,8 +1451,46 @@ bool GanlAdapter::initialize() {
         }
     }
 
+    // #1803: if any listener was requested but none became active, fail
+    // closed so supervisors do not see a "running" process with no accept
+    // path.  Partial success (some ports up) remains OK.
+    //
+    const int nRequestedPlain = static_cast<int>(mudconf.ports.size());
+    const int nRequestedSsl = static_cast<int>(mudconf.sslPorts.size());
+    const int nRequested = nRequestedPlain + nRequestedSsl;
     if (port_listeners_.empty() && ssl_port_listeners_.empty()) {
-        Log.WriteString(T("Warning: No GANL listeners successfully started.\n"));
+        if (0 < nRequested) {
+            if (0 < nRequestedSsl && !secureTransport_ && 0 == nRequestedPlain) {
+                Log.WriteString(T(
+                    "FATAL: TLS-only ports configured but secure transport "
+                    "failed to initialize; no listeners started.\n"));
+            } else {
+                Log.WriteString(T(
+                    "FATAL: No GANL listeners successfully started "
+                    "(all configured ports failed to bind/listen).\n"));
+            }
+            // Tear down the partially-built engine so a second init attempt
+            // (if any) and process exit are coherent.
+            //
+            if (sessionManager_) {
+                sessionManager_->shutdown();
+                sessionManager_.reset();
+            }
+            protocolHandler_.reset();
+            if (secureTransport_) {
+                secureTransport_->shutdown();
+                secureTransport_.reset();
+            }
+            if (networkEngine_) {
+                networkEngine_->shutdown();
+                networkEngine_.reset();
+            }
+            listener_contexts_.clear();
+            return false;
+        }
+        // No ports configured (e.g. some offline tools) — not a failure.
+        //
+        Log.WriteString(T("GANL: no listen ports configured.\n"));
     }
 
     initialized_ = true;
@@ -2150,6 +2188,16 @@ void GanlAdapter::process_tinyMUX_tasks() {
         }
     }
 
+    // The mail server took too long (#1802).
+    //
+    if (email_channel_) {
+        CLinearTimeAbsolute ltaMail;
+        ltaMail.GetUTC();
+        if (ltaMail >= email_channel_->deadline) {
+            email_notify_and_cleanup(T("@email: Timed out waiting for mailserver."));
+        }
+    }
+
     // Run scheduled tasks (timers, idle checks, @daily, DB checkpoints).
     //
     // Exception barrier (#2006).  This is the larger of the two unguarded
@@ -2320,6 +2368,14 @@ void GanlAdapter::queue_dns_lookup(const UTF8* numericAddress) {
         return;
     }
 
+    // If the slave does not read, drop the lookup.  The connection then shows
+    // its numeric address (#801).
+    //
+    constexpr size_t kDnsSlavePendingCap = 4096;
+    if (dns_slave_->pendingWrites.size() >= kDnsSlavePendingCap) {
+        return;
+    }
+
     dns_slave_->pendingWrites.emplace_back(reinterpret_cast<const char*>(numericAddress));
     dns_slave_->pendingWrites.back().push_back('\n');
     bool needShutdown = !flush_dns_slave_writes_locked();
@@ -2368,49 +2424,71 @@ bool GanlAdapter::process_dns_slave_read_locked() {
         return false;
     }
 
+    // #1826: EPOLLET requires draining until EAGAIN.  A single short
+    // read() consumes the edge while leaving more DNS replies in the
+    // socket; without another edge they can sit until some unrelated
+    // re-arm.  Match ConnectionBase / SMTP: loop until empty or EOF.
+    //
+    constexpr size_t kDnsSlaveReadCap = 64 * 1024;
     char buffer[MBUF_SIZE];
-    ssize_t nbytes = read(dns_slave_->fd, buffer, sizeof(buffer));
-    if (nbytes > 0) {
-        dns_slave_->readBuffer.append(buffer, static_cast<size_t>(nbytes));
 
-        size_t newlinePos = std::string::npos;
-        while ((newlinePos = dns_slave_->readBuffer.find('\n')) != std::string::npos) {
-            std::string line = dns_slave_->readBuffer.substr(0, newlinePos);
-            dns_slave_->readBuffer.erase(0, newlinePos + 1);
+    for (;;) {
+        ssize_t nbytes = read(dns_slave_->fd, buffer, sizeof(buffer));
+        if (nbytes > 0) {
+            dns_slave_->readBuffer.append(buffer, static_cast<size_t>(nbytes));
 
-            if (!line.empty() && line.back() == '\r') {
-                line.pop_back();
+            size_t newlinePos = std::string::npos;
+            while ((newlinePos = dns_slave_->readBuffer.find('\n'))
+                   != std::string::npos) {
+                std::string line = dns_slave_->readBuffer.substr(0, newlinePos);
+                dns_slave_->readBuffer.erase(0, newlinePos + 1);
+
+                if (!line.empty() && line.back() == '\r') {
+                    line.pop_back();
+                }
+
+                if (line.empty()) {
+                    continue;
+                }
+
+                size_t spacePos = line.find(' ');
+                if (spacePos == std::string::npos) {
+                    continue;
+                }
+
+                std::string numeric = line.substr(0, spacePos);
+                std::string hostname = line.substr(spacePos + 1);
+                if (!hostname.empty()) {
+                    apply_reverse_dns_result(numeric, hostname);
+                }
             }
 
-            if (line.empty()) {
-                continue;
+            // Bound reassembly after each append (#801 / #1802 class).
+            //
+            if (dns_slave_->readBuffer.size() > kDnsSlaveReadCap) {
+                Log.WriteString(T(
+                    "GANL: DNS slave response exceeded buffer cap; dropping slave.\n"));
+                return false;
             }
-
-            size_t spacePos = line.find(' ');
-            if (spacePos == std::string::npos) {
-                continue;
-            }
-
-            std::string numeric = line.substr(0, spacePos);
-            std::string hostname = line.substr(spacePos + 1);
-            if (!hostname.empty()) {
-                apply_reverse_dns_result(numeric, hostname);
-            }
+            continue;
         }
-        return true;
-    }
 
-    if (nbytes == 0) {
-        Log.WriteString(T("GANL: DNS slave closed its connection.\n"));
+        if (nbytes == 0) {
+            Log.WriteString(T("GANL: DNS slave closed its connection.\n"));
+            return false;
+        }
+
+        if (errno == EINTR) {
+            continue;
+        }
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            return true;
+        }
+
+        Log.tinyprintf(T("GANL: DNS slave read error: %s\n"),
+            strerror(errno));
         return false;
     }
-
-    if (errno == EAGAIN || errno == EWOULDBLOCK) {
-        return true;
-    }
-
-    Log.tinyprintf(T("GANL: DNS slave read error: %s\n"), strerror(errno));
-    return false;
 #endif
 }
 
@@ -2476,6 +2554,34 @@ void GanlAdapter::apply_reverse_dns_result(const std::string& numericAddress, co
     numericBuffer[sizeof(numericBuffer) - 1] = '\0';
     std::strncpy(reinterpret_cast<char*>(hostBuffer), hostname.c_str(), sizeof(hostBuffer) - 1);
     hostBuffer[sizeof(hostBuffer) - 1] = '\0';
+
+    // Defensively sanitize the hostname before it reaches d->addr, the
+    // A_LASTSITE / A_LASTIP attributes, the WHO / site display, and the %s log
+    // lines (#801).  The POSIX slave already filters this at the source, but
+    // the Windows worker path (dns_worker_func -> getnameinfo) and any
+    // alternate resolver reach here without that pass, so enforce the
+    // LDH-plus-dot/underscore host charset here too.  Compact in place (the
+    // writer never overtakes the reader), and if nothing survives leave the
+    // numeric address rather than publishing an empty hostname.
+    {
+        char* w = reinterpret_cast<char*>(hostBuffer);
+        const char* r = reinterpret_cast<const char*>(hostBuffer);
+        size_t kept = 0;
+        for (; '\0' != *r && kept < 255; ++r) {
+            unsigned char c = static_cast<unsigned char>(*r);
+            if (  (c >= 'a' && c <= 'z')
+               || (c >= 'A' && c <= 'Z')
+               || (c >= '0' && c <= '9')
+               || '.' == c || '-' == c || '_' == c) {
+                *w++ = static_cast<char>(c);
+                ++kept;
+            }
+        }
+        *w = '\0';
+        if (0 == kept) {
+            return;
+        }
+    }
 
     for (auto it = mudstate.descriptors_list.begin(); it != mudstate.descriptors_list.end(); ++it) {
         DESC* d = *it;
@@ -2645,6 +2751,16 @@ bool GanlAdapter::start_email_send(dbref executor, const UTF8* recipient,
     channel->ehloHost      = reinterpret_cast<const char*>(
         ConvertCRLFtoSpace(mudconf.mail_ehlo));
 
+    // Time for the whole conversation (#1802).
+    //
+    {
+        CLinearTimeAbsolute now;
+        now.GetUTC();
+        CLinearTimeDelta budget;
+        budget.SetSeconds(120);
+        channel->deadline = now + budget;
+    }
+
     // adoptConnection sets non-blocking and registers with the I/O engine.
     ganl::ErrorCode error = 0;
     ganl::ConnectionHandle handle = networkEngine_->adoptConnection(
@@ -2737,8 +2853,10 @@ void GanlAdapter::handle_email_channel_event(const ganl::IoEvent& event) {
                 // for protocol errors.  A false return with no state
                 // transition means a read error.
                 if (email_channel_ &&
-                    email_channel_->state != EmailChannel::State::Done &&
-                    email_channel_->state != EmailChannel::State::Error) {
+                    email_channel_->state == EmailChannel::State::Error) {
+                    errorMsg = T("@email: Mailserver protocol or buffer error.");
+                } else if (email_channel_ &&
+                    email_channel_->state != EmailChannel::State::Done) {
                     errorMsg = T("@email: Connection to mailserver lost.");
                 }
                 needCleanup = true;
@@ -2772,13 +2890,21 @@ bool GanlAdapter::process_email_read_locked() {
         return false;
     }
 
+    // A server which never ends its line must not fill the memory (#1802).
+    //
+    constexpr size_t kEmailReadCap = 64 * 1024;
+
     // Loop reads until EAGAIN (edge-triggered epoll).
     for (;;) {
         char buffer[MBUF_SIZE];
-        int nbytes = mux_read(email_channel_->fd, buffer, sizeof(buffer));
+        int nbytes = SOCKET_READ(email_channel_->fd, buffer, sizeof(buffer), 0);
         if (nbytes > 0) {
             email_channel_->readBuffer.append(buffer,
                 static_cast<size_t>(nbytes));
+            if (email_channel_->readBuffer.size() > kEmailReadCap) {
+                email_channel_->state = EmailChannel::State::Error;
+                return false;
+            }
         } else if (nbytes == 0) {
             // Connection closed by remote.
             if (email_channel_->state == EmailChannel::State::SentQuit ||
@@ -2858,7 +2984,7 @@ bool GanlAdapter::flush_email_writes_locked() {
 
         const char* data = email_channel_->currentWrite.data();
         size_t remaining = email_channel_->currentWrite.size();
-        int written = mux_write(email_channel_->fd, data, remaining);
+        int written = SOCKET_WRITE(email_channel_->fd, data, remaining, 0);
         if (written > 0) {
             email_channel_->currentWrite.erase(
                 0, static_cast<size_t>(written));
