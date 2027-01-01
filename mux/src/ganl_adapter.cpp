@@ -325,7 +325,6 @@ namespace
         }
         else
         {
-            fcache_dump(d, FC_QUIT);
             STARTLOG(LOG_NET | LOG_LOGIN, "NET", "DISC")
             UTF8* buff = alloc_mbuf("ganl_close.LOG.disconn");
             mux_sprintf(buff, MBUF_SIZE, T("[%u/%s] Logout by "), d->socket, d->addr);
@@ -379,9 +378,11 @@ namespace
             return;
         }
 
+        // The client is the same.  Keep what is known about it, such as the size
+        // of its window, and what it has sent after the LOGOUT.
+        //
         process_output(d, false);
         clearstrings(d);
-        freeqs(d);
 
         if (d->flags & DS_CONNECTED)
         {
@@ -413,8 +414,6 @@ namespace
             }
             d->program_data = nullptr;
         }
-
-        scheduler.CancelTask(Task_ProcessCommand, d, 0);
 
         if (d->player != NOTHING)
         {
@@ -2198,32 +2197,6 @@ void GanlAdapter::process_tinyMUX_tasks() {
         }
     }
 
-    // Close the connections whose client is gone and has nothing left to run
-    // or to send.
-    //
-    std::vector<std::shared_ptr<ganl::ConnectionBase>> finished;
-    for (const auto& entry : handle_to_conn_)
-    {
-        if (  entry.second
-           && entry.second->peerClosed()
-           && entry.second->getState() != ganl::ConnectionState::Closing
-           && entry.second->getState() != ganl::ConnectionState::Closed)
-        {
-            DESC* d = get_desc(entry.first);
-            if (  (  nullptr == d
-                  || (  d->input_queue.empty()
-                     && d->output_queue.empty()))
-               && !entry.second->hasPendingOutput())
-            {
-                finished.push_back(entry.second);
-            }
-        }
-    }
-    for (const auto& conn : finished)
-    {
-        conn->close(ganl::DisconnectReason::UserQuit);
-    }
-
     // Periodic socket-accounting breadcrumb for fd/socket leak diagnosis.
     log_socket_stats(false);
 
@@ -3403,10 +3376,48 @@ MUX_RESULT GanlAdapter::pump_stubslave()
 #endif // HAVE_WORKING_FORK && STUB_SLAVE
 
 
+// How much output may wait in the buffer of a connection (#794).
+//
+static size_t output_backlog_limit()
+{
+    const size_t perFlush = (mudconf.output_limit > 0)
+        ? static_cast<size_t>(mudconf.output_limit)
+        : static_cast<size_t>(2 * LBUF_SIZE);
+    return std::max<size_t>(perFlush * 16, static_cast<size_t>(1) << 20);
+}
+
+bool GanlAdapter::has_output_room(DESC* d, size_t len)
+{
+    // After @restart, there is text before there is a connection to send it to.
+    //
+    const std::shared_ptr<ganl::ConnectionBase> conn = get_connection(d);
+    if (!conn)
+    {
+        return false;
+    }
+
+    // Without output_limit the queue has no limit either, so do not leave
+    // anything there.  send_data() drops what does not fit.
+    //
+    return mudconf.output_limit <= 0
+        || 0 == conn->pendingOutputBytes()
+        || conn->pendingOutputBytes() + len <= output_backlog_limit();
+}
+
 void GanlAdapter::send_data(DESC* d, const char* data, size_t len) {
     if (!d) return;
     std::shared_ptr<ganl::ConnectionBase> conn = get_connection(d);
     if (conn) {
+        // process_output() keeps to this limit.  For everybody else, and when
+        // there is no output_limit, drop the whole line.
+        //
+        if (  0 != conn->pendingOutputBytes()
+           && conn->pendingOutputBytes() + len > output_backlog_limit())
+        {
+            d->output_lost += len;
+            return;
+        }
+
         // Last-resort barrier (#2006).  A throw from the send path (the
         // std::string temporary below, or a bad_alloc from the queue it is
         // appended to) must never propagate to the main loop: there is no
@@ -3436,6 +3447,16 @@ void GanlAdapter::close_connection(DESC* d, ganl::DisconnectReason reason) {
     if (!d) return;
     std::shared_ptr<ganl::ConnectionBase> conn = get_connection(d);
     if (conn) {
+        // Once it is closing, the connection takes no more text.
+        //
+        if (d->player != NOTHING)
+        {
+            fcache_dump(d, FC_QUIT);
+        }
+        if (mudstate.descriptors_map.find(d) != mudstate.descriptors_map.end())
+        {
+            process_output(d, false);
+        }
         conn->close(reason);
         // Note: Connection::close() might trigger SessionManager::onConnectionClose
         // which can lead to remove_mapping and free_desc being called.
@@ -3623,6 +3644,16 @@ void ganl_send_data_str(DESC* d, const UTF8* data) {
 void ganl_close_connection(DESC* d, int reason) {
     if (!d) {
         return;
+    }
+
+    // As in 2.12, LOGOUT is the same as QUIT for somebody who has not logged in,
+    // and for a site which may not connect again.
+    //
+    if (  R_LOGOUT == reason
+       && (  NOTHING == d->player
+          || mudstate.access_list.isForbid(&d->address)))
+    {
+        reason = R_QUIT;
     }
 
     if (reason == R_LOGOUT) {

@@ -316,6 +316,34 @@ static void add_to_output_queue(DESC *d, const UTF8 *b, size_t n)
     d->output_queue.emplace_back(reinterpret_cast<const char *>(b), n);
 }
 
+// Count output that was dropped.  Somebody who does not read can lose a lot of
+// it, so write to the log only when the total reaches another power of two.
+//
+static void lose_output(DESC *d, size_t nchars)
+{
+    const size_t before = d->output_lost;
+    d->output_lost += nchars;
+    if ((before ^ d->output_lost) <= before)
+    {
+        // The highest bit is the same.
+        //
+        return;
+    }
+
+    STARTLOG(LOG_NET, "NET", "WRITE");
+    UTF8 *buf = alloc_lbuf("lose_output.LOG");
+    mux_sprintf(buf, LBUF_SIZE, T("[%llu/%s] Output buffer overflow, %llu chars discarded so far by "),
+        static_cast<unsigned long long>(d->socket), d->addr,
+        static_cast<unsigned long long>(d->output_lost));
+    log_text(buf);
+    free_lbuf(buf);
+    if (d->flags & DS_CONNECTED)
+    {
+        log_name(d->player);
+    }
+    ENDLOG;
+}
+
 /*! \brief Add text to the output queue of the indicated network descriptor.
  *
  * This is the network output interface available to the rest of the server.
@@ -364,20 +392,8 @@ void queue_write_LEN(DESC *d, const UTF8 *b, size_t n)
         //
         const size_t nchars = d->output_queue.front().size();
 
-        STARTLOG(LOG_NET, "NET", "WRITE");
-        UTF8 *buf = alloc_lbuf("queue_write.LOG");
-        mux_sprintf(buf, LBUF_SIZE, T("[%u/%s] Output buffer overflow, %zu chars discarded by "),
-            d->socket, d->addr, nchars);
-        log_text(buf);
-        free_lbuf(buf);
-        if (d->flags & DS_CONNECTED)
-        {
-            log_name(d->player);
-        }
-        ENDLOG;
-
         d->output_size -= nchars;
-        d->output_lost += nchars;
+        lose_output(d, nchars);
         d->output_queue.pop_front();
     }
 
@@ -1327,22 +1343,19 @@ int boot_by_port(SOCKET port, bool bGod, const UTF8 *message)
     {
         DESC* d = *it;
         ++it;
-        if (d->flags & DS_CONNECTED)
+        if (  d->socket == port
+           && (  bGod
+              || !(d->flags & DS_CONNECTED)
+              || !God(d->player)))
         {
-            if (  d->socket == port
-               && (  bGod
-                  || !(d->flags & DS_CONNECTED)
-                  || !God(d->player)))
+            if (  message
+               && *message)
             {
-                if (  message
-                   && *message)
-                {
-                    queue_string(d, message);
-                    queue_write_LEN(d, T("\r\n"), 2);
-                }
-                ganl_close_connection(d, R_BOOT);
-                count++;
+                queue_string(d, message);
+                queue_write_LEN(d, T("\r\n"), 2);
             }
+            ganl_close_connection(d, R_BOOT);
+            count++;
         }
     }
     return count;
@@ -2688,7 +2701,19 @@ static bool check_connect(DESC *d, UTF8 *msg)
         welcome_user(d);
         STARTLOG(LOG_LOGIN | LOG_SECURITY, "CON", "BAD");
         buff = alloc_mbuf("check_conn.LOG.bad");
-        msg[150] = '\0';
+        size_t nmsg = strlen(reinterpret_cast<const char *>(msg));
+        if (150 < nmsg)
+        {
+            // Do not cut a character in two.
+            //
+            nmsg = 150;
+            while (  0 < nmsg
+                  && 0x80 == (msg[nmsg] & 0xC0))
+            {
+                nmsg--;
+            }
+            msg[nmsg] = '\0';
+        }
         mux_sprintf(buff, MBUF_SIZE, T("[%u/%s] Failed connect: \xE2\x80\x98%s\xE2\x80\x99"), d->socket, d->addr, msg);
         log_text(buff);
         free_mbuf(buff);

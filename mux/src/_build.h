@@ -6,7 +6,7 @@
 #ifndef _BUILD_H
 #define _BUILD_H
 
-#define MUX_VERSION       "2.13.0.17"        // Version number
+#define MUX_VERSION       "2.13.0.18"        // Version number
 #define MUX_RELEASE_DATE  "2027-JAN-01"      // Source release date
 
 // Define if this release is qualified as ALPHA or BETA.

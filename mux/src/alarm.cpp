@@ -21,7 +21,12 @@ mux_alarm alarm_clock;
 void mux_alarm::alarm_proc()
 {
     std::unique_lock<std::mutex> lock(mutex_);
-    for (;;)
+
+    // Look at shutdown_ before the first wait, too.  When the server exits very
+    // soon, the destructor may have run before this thread got here, and
+    // clearing wake_ would discard its signal.
+    //
+    while (!shutdown_)
     {
         // Wait until signaled or timeout expires.
         //
@@ -42,13 +47,7 @@ void mux_alarm::alarm_proc()
                 //
                 alarmed.store(true);
                 alarm_period_ = std::chrono::milliseconds(0);
-                continue;
             }
-        }
-
-        if (shutdown_)
-        {
-            break;
         }
     }
 }

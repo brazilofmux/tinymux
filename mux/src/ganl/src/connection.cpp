@@ -560,6 +560,10 @@ void ConnectionBase::handleClose() {
     if (!resourcesCleanedUp_) {
         // This is a case where handleClose is called without resources being cleaned up already
         GANL_CONN_DEBUG(handle_, "Cleaning up resources in handleClose.");
+        if (DisconnectReason::Unknown == disconnectReason_) {
+            // Nobody here asked for it, so the network did.
+            disconnectReason_ = DisconnectReason::NetworkError;
+        }
         cleanupResources(disconnectReason_);
     } else {
         GANL_CONN_DEBUG(handle_, "Resources were already cleaned up. Skipping cleanup in handleClose.");
@@ -636,6 +640,13 @@ void ConnectionBase::close(DisconnectReason reason) {
              // Proceed to network close anyway
         }
         // If result is Success or Closed, TLS shutdown is done or already happened.
+    }
+
+    // The last text, such as why somebody was booted, goes out now if the network
+    // takes it at once.  Do not wait for a client which does not read.
+    //
+    if (!socketClosed_) {
+        flushAtClose();
     }
 
     // 3. Request network layer to close the connection if not already closed
@@ -1066,10 +1077,10 @@ void ReadinessConnection::handleRead(size_t bytesTransferred)
         success = false;
     }
     else if (potentialEOF) {
-        // Text may have arrived together with the end.  Process it below; the
-        // owner closes the connection when the commands in it have run.
+        // The client is gone, and so is what it sent but has not run yet.
         //
-        setPeerClosed();
+        needsClose = true;
+        closeReason = DisconnectReason::NetworkError;
         success = true;
     }
     else {
@@ -1126,6 +1137,23 @@ void ReadinessConnection::handleRead(size_t bytesTransferred)
             GANL_CONN_DEBUG(handle_, "Data found in encryptedOutput_ after read processing. Posting write.");
             postWrite();
         }
+    }
+}
+
+void ReadinessConnection::flushAtClose()
+{
+    IoBuffer& output = getEncryptedOutputBuffer();
+    while (output.readableBytes() > 0) {
+#ifdef _WIN32
+        const SOCKET fd = static_cast<SOCKET>(handle_);
+#else
+        const int fd = static_cast<int>(handle_);
+#endif
+        const SocketReturnType n = GANL_WRITE(fd, output.readPtr(), output.readableBytes());
+        if (n <= 0) {
+            break;
+        }
+        output.consumeRead(n);
     }
 }
 

@@ -9,9 +9,9 @@ set -e  # Exit on error
 set -o pipefail
 
 # Version information
-OLD_BUILD=16
+OLD_BUILD=17
 OLD_VERSION="2.13.0.$OLD_BUILD"
-NEW_BUILD=17
+NEW_BUILD=18
 NEW_VERSION="2.13.0.$NEW_BUILD"
 
 # Directory structure

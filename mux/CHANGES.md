@@ -5,6 +5,48 @@ author:
  - Brazil
 ---
 
+# Changes in 2.13.0.18 (2027-JAN-01):
+
+This release fixes two security problems, and ends connections the way
+2.12 did. Every game that runs 2.13 should upgrade, also from 2.13.0.17.
+
+## Security fixes:
+
+ - A player who did not read the output of the server could fill its
+   memory. `output_limit` did not count what was already on its way to
+   the client. That part is now limited as well, to 16 times
+   `output_limit` or 1 MB, whichever is larger. After that, the oldest
+   text is dropped first.
+ - Anyone who could reach the port could make the server write a zero
+   outside a buffer, without logging in, by typing an unknown command at
+   the login screen. This could change the time at which somebody else
+   had connected, so that `WHO` and `conn()` showed a huge number.
+   (#2227)
+
+## Connections:
+
+ - When a connection ends, the commands that it sent and that have not
+   run yet are dropped, as in 2.13.0.16 and before. 2.13.0.17 ran them,
+   so somebody who flooded a game and hung up was not gone.
+ - Players see the last text before the server closes their connection,
+   such as `quit.txt` and the message of `@boot`. It was written after
+   the connection was closed, and lost. On Windows, it can still be lost
+   when earlier output is on its way to the client.
+ - Players are told when a restart has finished.
+ - `@boot/port` works for a connection at the login screen.
+ - `LOGOUT` keeps the commands that the client sent after it, and what is
+   known about the client, such as the size of its window. At the login
+   screen, or from a forbidden site, `LOGOUT` closes the connection.
+ - The reason for a disconnect is Netfailure when the client or the
+   network ended the connection.
+
+## Other fixes:
+
+ - The server no longer hangs when it exits just after it starts, as with
+   `netmux -v` or when the configuration file is missing.
+ - A command removed by `@delcommand` is released the way it was
+   allocated.
+
 # Changes in 2.13.0.17 (2027-JAN-01):
 
 This is a security release, and it also stops several ways of losing

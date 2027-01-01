@@ -1250,8 +1250,7 @@ void do_delcommand
             }
             forget_command(old);
             MEMFREE(old->cmdname);
-            old->cmdname = nullptr;
-            MEMFREE(old);
+            delete old;
             old = nullptr;
             cache_prefix_cmds();
             notify(player, T("Done."));
@@ -1294,8 +1293,7 @@ void do_delcommand
                             }
                             forget_command(old);
                             MEMFREE(old->cmdname);
-                            old->cmdname = nullptr;
-                            MEMFREE(old);
+                            delete old;
                             old = nullptr;
                         }
                         else
