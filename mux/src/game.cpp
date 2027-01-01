@@ -3130,18 +3130,10 @@ int DCL_CDECL main(int argc, char *argv[])
         // Remove the SQLite database to start fresh.
         //
         char sqlitefile[SIZEOF_PATHNAME];
-        mux_strncpy((UTF8 *)sqlitefile, mudconf.indb, sizeof(sqlitefile) - 1);
-        sqlitefile[sizeof(sqlitefile) - 1] = '\0';
-        size_t n = strlen(sqlitefile);
-        if (n > 3 && strcmp(sqlitefile + n - 3, ".db") == 0)
+        if (derive_sqlite_path(sqlitefile, sizeof(sqlitefile), mudconf.indb))
         {
-            strcpy(sqlitefile + n - 3, ".sqlite");
+            RemoveFile((UTF8 *)sqlitefile);
         }
-        else
-        {
-            strcat(sqlitefile, ".sqlite");
-        }
-        RemoveFile((UTF8 *)sqlitefile);
     }
     int ccPageFile = init_dbfile(mudconf.indb);
     if (HF_OPEN_STATUS_ERROR == ccPageFile)
@@ -3221,6 +3213,13 @@ int DCL_CDECL main(int argc, char *argv[])
             return 2;
         }
     }
+
+    // Repair any out-of-range object field dbrefs from the loaded database
+    // (#809).  No-op for a valid DB; prevents OOB at use (e.g. DOLIST chain
+    // walks) for a corrupt/malicious one.  Covers both the warm (SQLite) and
+    // cold (flatfile) load paths, which both leave db[] populated here.
+    //
+    db_validate_refs();
 
     // Warm-start path skips load_game(); explicitly load aux SQLite/flatfile
     // subsystems here.
@@ -3374,6 +3373,13 @@ int DCL_CDECL main(int argc, char *argv[])
     finish_cmdtab();
     db_free();
 #endif
+
+#if defined(UNIX_SIGNALS)
+    // The DNS slave may end only now.  The handler writes to the log, which needs
+    // objects that exit() is about to destroy.
+    //
+    signal(SIGCHLD, SIG_DFL);
+#endif // UNIX_SIGNALS
 
     return 0;
 }
