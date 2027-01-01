@@ -8057,7 +8057,7 @@ static FUNCTION(fun_space)
     }
     else
     {
-        num = mux_atol(fargs[0]);
+        num = count_from_str(fargs[0]);
         if (num == 0)
         {
             // If 'space(0)', 'space(00)', ..., then allow num == 0,

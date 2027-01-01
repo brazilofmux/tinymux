@@ -61,9 +61,9 @@ author:
    `left(abcdef,4294967298)` as well. This covers `mid()`, `left()`,
    `right()`, `strtrunc()`, `delete()`, `extract()`, `elements()`,
    `wordpos()`, `repeat()`, `index()`, `ldelete()`, `replace()`,
-   `insert()`, `round()`, `lrand()`, `columns()`, `wrap()`, `ljust()`,
-   `rjust()` and `center()`. For a width that is too large, the last
-   five return `#-1 OUT OF RANGE`. (#2329)
+   `insert()`, `round()`, `lrand()`, `space()`, `columns()`, `table()`,
+   `wrap()`, `ljust()`, `rjust()` and `center()`. For a width that is too
+   large, the last six return `#-1 OUT OF RANGE`. (#2329)
  - `lnum()` can count beyond 2,147,483,647.
  - Windows: `etimefmt()` is correct for more than 68 years.
 

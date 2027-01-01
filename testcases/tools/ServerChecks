@@ -172,8 +172,8 @@ commands => sub {
         check("a count of $big", $out =~ /big=bcdef:a:abcdef:abcdef:b c::#-1 STRING TOO LONG:#-1 OUT OF RANGE\./, $out);
     }
     for my $big (4294967298, '9223372036854775807') {
-        $out = ask($s, "think big=[index(a|b|c,|,$big,1)]:[index(a|b|c,|,2,$big)]:[ldelete(a b c,$big)]:[replace(a b c,$big,X)]:[insert(a b c,$big,X)]:[wrap(a b c,$big)]:[lt(2,strlen(lrand(1,1,$big)))].");
-        check("a position of $big", $out =~ /big=:b\|c:a b c:a b c:a b c:#-1 OUT OF RANGE:1\./, $out);
+        $out = ask($s, "think big=[index(a|b|c,|,$big,1)]:[index(a|b|c,|,2,$big)]:[ldelete(a b c,$big)]:[replace(a b c,$big,X)]:[insert(a b c,$big,X)]:[wrap(a b c,$big)]:[lt(2,strlen(lrand(1,1,$big)))]:[lt(2,strlen(space($big)))]:[table(a b,$big)].");
+        check("a position of $big", $out =~ /big=:b\|c:a b c:a b c:a b c:#-1 OUT OF RANGE:1:1:#-1 OUT OF RANGE\./, $out);
     }
     $out = ask($s, 'think list=[lnum(3000000000,3000000002)]:[lnum(3)]:[lnum(2,0)]:[lnum(0,9,,4294967298)]:[lt(9,words(lnum(4294967298)))].');
     check('lnum() of large numbers', $out =~ /list=3000000000 3000000001 3000000002:0 1 2:2 1 0:0:1\./, $out);
