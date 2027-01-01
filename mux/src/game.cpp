@@ -3374,6 +3374,13 @@ int DCL_CDECL main(int argc, char *argv[])
     db_free();
 #endif
 
+#if defined(UNIX_SIGNALS)
+    // The DNS slave may end only now.  The handler writes to the log, which needs
+    // objects that exit() is about to destroy.
+    //
+    signal(SIGCHLD, SIG_DFL);
+#endif // UNIX_SIGNALS
+
     return 0;
 }
 

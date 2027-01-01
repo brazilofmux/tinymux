@@ -26,6 +26,12 @@ author:
  - An `input_database` name of nearly the maximum length no longer writes
    outside a buffer. (#1411)
 
+## Shutting down:
+
+ - The server no longer uses memory it has released when its host name
+   helper ends at the last moment of a shutdown. Nothing was lost, but
+   the server could end with an error.
+
 # Changes in 2.13.0.18 (2027-JAN-01):
 
 This release fixes two security problems, and ends connections the way
