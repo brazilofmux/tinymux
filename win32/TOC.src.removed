@@ -184,3 +184,5 @@ game/startmux.wsf
 src/timer.cpp
 src/tools/announce.c
 src/modules/sqlproxy.vcproj
+src/autoconf.h
+src/modules/autoconf.h

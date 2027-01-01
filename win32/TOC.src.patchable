@@ -27,6 +27,7 @@ convert/t5x.ll
 convert/t5xl.ll
 convert/t5xl.ypp
 convert/t5x.ypp
+convert/t6h4.cpp
 convert/t6hgame.cpp
 convert/t6hgame.h
 convert/t6h.ll
