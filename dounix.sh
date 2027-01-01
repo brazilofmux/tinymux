@@ -67,6 +67,28 @@ if ! diff -Naudr $DISTRO_DIR $NEW_DIR > mux-$OLD_VERSION-$NEW_VERSION.unix.patch
     fi
 fi
 
+# patch gives each file the time at which it was patched, and then make believes
+# that configure and the Makefile.in files are out of date.  patch ignores the
+# text in front of the first file, so the advice goes there.
+#
+cat > $NEW_DIR.note << 'EOF'
+This patch is for the source of the previous version.  Apply it like this, in
+the mux2.13 directory:
+
+    zcat <this file> | patch -p1
+    touch stamp
+    find . \( -name aclocal.m4 -o -name configure -o -name Makefile.in \
+        -o -name autoconf.h.in \) -exec touch -r stamp {} +
+    rm stamp
+
+Without the last three commands, the build may ask for automake.  Then run
+configure and make as usual.
+
+EOF
+cat $NEW_DIR.note mux-$OLD_VERSION-$NEW_VERSION.unix.patch > $NEW_DIR.patch
+mv $NEW_DIR.patch mux-$OLD_VERSION-$NEW_VERSION.unix.patch
+rm $NEW_DIR.note
+
 if [ -e mux-$OLD_VERSION-$NEW_VERSION.unix.patch.gz ]; then
     rm mux-$OLD_VERSION-$NEW_VERSION.unix.patch.gz
 fi
@@ -89,6 +111,13 @@ clean_files $NEW_DIR
 
 echo "Creating distribution directory..."
 cp -r $NEW_DIR $DISTRO_DIR
+
+# One time for all files.  Otherwise, whatever was copied last looks newer, and
+# make tries to run autoheader or automake, which most sites do not have.
+#
+touch $NEW_DIR/stamp
+find $DISTRO_DIR -exec touch -r $NEW_DIR/stamp {} +
+rm $NEW_DIR/stamp
 
 echo "Creating compressed tarballs..."
 if [ -e mux-$NEW_VERSION.unix.tar.gz ]; then
