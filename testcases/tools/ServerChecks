@@ -380,7 +380,9 @@ network => sub {
     my $deaf = deaf();
     syswrite($deaf, "connect #1 potrzebie\n\@dolist/now lnum(600)={think N##:[repeat(x,7900)]}\n");
     select(undef, undef, undef, 6);
-    my ($bytes, $tail, $limit) = (0, '', time + 20);
+    # Through the small window it would take most of a minute on Linux.
+    setsockopt($deaf, SOL_SOCKET, SO_RCVBUF, pack('l', 1 << 20));
+    my ($bytes, $tail, $limit) = (0, '', time + 40);
     my $ready = IO::Select->new($deaf);
     while ($tail !~ /N599:x{7900}/ && time < $limit && $ready->can_read(4)) {
         my $n = sysread($deaf, my $buf, 65536) or last;
