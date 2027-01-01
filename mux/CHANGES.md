@@ -16,7 +16,8 @@ login screen.  Softcode can recurse as deeply as in 2.13 again.
 
  - **An unknown command at the login screen no longer writes outside a
    buffer.**  Anyone who could reach the port could make the server write a
-   zero there, without logging in.
+   zero there, without logging in.  In 2.13, this changed the time at which
+   somebody else had connected (#2227).
  - **`@boot`, `@toad` and timeouts also work on a client that does not read.**
    Such a client stayed connected for as long as it liked, and its queued
    commands went on running.  Now the player is gone at once, and the last
