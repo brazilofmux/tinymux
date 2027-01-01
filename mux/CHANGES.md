@@ -5,10 +5,10 @@ author:
  - Brazil
 ---
 
-# Changes in 2.13.0.18 (not released yet):
+# Changes in 2.13.0.18 (2027-JAN-01):
 
-This build fixes two security problems, and ends connections the way 2.12
-did.
+This release fixes two security problems, and ends connections the way
+2.12 did. Every game that runs 2.13 should upgrade, also from 2.13.0.17.
 
 ## Security fixes:
 
