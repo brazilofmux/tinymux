@@ -86,9 +86,13 @@ validate_toc_lists() {
     ship_list=$(cat "win32/TOC.$dist_type.patchable" "win32/TOC.$dist_type.unpatched" \
                 | sed 's/\r$//' | grep -v '^[[:space:]]*$' | sort -u)
 
-    conflict=$(comm -12 <(echo "$ship_list") \
+    # Ignore case, as Windows does.  'game/startmux.wsf' on the removed list
+    # took game/Startmux.wsf out of the 2.14.0.11 source package.
+    #
+    conflict=$(comm -12 <(echo "$ship_list" | tr '[:upper:]' '[:lower:]' | sort -u) \
                         <(sed 's/\r$//' "win32/TOC.$dist_type.removed" \
-                          | grep -v '^[[:space:]]*$' | sort -u))
+                          | grep -v '^[[:space:]]*$' \
+                          | tr '[:upper:]' '[:lower:]' | sort -u))
     if [ -n "$conflict" ]; then
         echo "ERROR: win32/TOC.$dist_type.* lists both ship and delete these files:"
         echo "$conflict" | sed 's/^/    /'
@@ -168,6 +172,9 @@ build_patch() {
     "$GRAFT" pack --label "$NEW_VERSION" \
         --user-file "win32/TOC.$dist_type.unpatched" \
         -o "patches_$dist_type/$package" "${NEW_DIR}_$dist_type" "${old_trees[@]}"
+    # graft can write a package that it does not read: two names that differ
+    # only in case are one file on Windows.  Stop here then.
+    "$GRAFT" list "patches_$dist_type/$package" > /dev/null
     cp "$(command -v "$GRAFT")" "patches_$dist_type/graft.exe"
     cp "$GRAFT_LICENSES/LICENSE" "patches_$dist_type/graft-LICENSE.txt"
     cp "$GRAFT_LICENSES/THIRD-PARTY.md" "patches_$dist_type/graft-THIRD-PARTY.md"
