@@ -34,11 +34,14 @@ author:
    name from outside is cleaned before it is shown. (#801, #1220, #1826,
    #1827)
  - The server stops with an error if it cannot open any of its ports,
-   and no longer keeps running where nobody can connect. (#1803)
+   and no longer keeps running where nobody can connect. (#1803) On
+   Windows, two servers could share one port.
  - `@email` sends the subject. It sent the name of the mail server
    instead.
  - A mail server that never ends its line no longer fills the memory, and
    one that does not answer is given up after two minutes. (#1802)
+ - Known problem: `@email` does not work on Windows in 2.13. It does in
+   2.14.
 
 ## Shutting down:
 
