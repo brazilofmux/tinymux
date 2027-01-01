@@ -332,11 +332,15 @@ size_t strlen(const char *s) {
 /* Forward declarations for helpers defined below. */
 static int sitoa(char *buf, int val);
 static char *sput_int(char *op, const char *end, int val);
+static char *sput_i64(char *op, const char *end, long long val);
 static int satoi(const char *s);
 static int sisspace(char c);
 static int sis_integer(const char *s);
 static long long satoll(const char *s);
 static long long satoi64(const char *s);
+static long long satoi64_plain(const char *s);
+static int sclamp_position(long long n);
+static long long sclamp_arith(long long n);
 static size_t sclamp_lbuf(long long n);
 static long long sclamp_arith(long long n);
 
@@ -977,7 +981,7 @@ char *co_ldelete_wrap(char *out, const char **fargs, int nfargs) {
 
 /* Helper: parse a space-separated list of integers from a string.
  * Matches DecodeListOfIntegers in the interpreter: split on spaces,
- * mux_atol() each token.  mux_atol stops at the first non-digit, so a
+ * mux_atoi64() each token.  It stops at the first non-digit, so a
  * token's trailing garbage is ignored ("3-1" is ONE position, 3, not
  * [3,-1]), and a non-numeric token contributes 0 rather than being
  * skipped (#782). */
@@ -986,18 +990,8 @@ static int decode_positions_plain(const char *str, int *ai, int max_n) {
     const char *p = str;
     while (*p == ' ') p++;
     while (*p && n < max_n) {
-        /* One token: mux_atol semantics. */
-        const char *q = p;
-        while (sisspace(*q)) q++;
-        int sign = 1;
-        if (*q == '+') { q++; }
-        else if (*q == '-') { sign = -1; q++; }
-        int val = 0;
-        while (*q >= '0' && *q <= '9') {
-            val = val * 10 + (*q - '0');
-            q++;
-        }
-        ai[n++] = val * sign;
+        /* One token: mux_atoi64 semantics. */
+        ai[n++] = sclamp_position(satoi64_plain(p));
         /* Skip the rest of the token, then the separator run. */
         while (*p && *p != ' ') p++;
         while (*p == ' ') p++;
@@ -1500,7 +1494,7 @@ char *co_vislen_wrap(char *out, const char **fargs, int nfargs) {
 char *rv64_space(char *out, const char **fargs, int nfargs) {
     int n = 1;
     if (nfargs >= 1 && fargs[0][0] != '\0') {
-        n = satoi(fargs[0]);
+        n = sclamp_position(satoi64(fargs[0]));
         if (n == 0 && !sis_integer(fargs[0])) n = 1;
         if (n < 0) n = 0;
     }
@@ -1798,18 +1792,18 @@ char *rv64_graball(char *out, const char **fargs, int nfargs) {
  * the direction comes only from start/end.  Multi-char oseps never
  * reach here (hir_lower falls back to ECALL for them). */
 char *rv64_lnum(char *out, const char **fargs, int nfargs) {
-    int start = 0, end_val = 0, step = 1;
+    long long start = 0, end_val = 0, step = 1;
     unsigned char osep = ' ';
     out[0] = '\0';
     if (nfargs < 1) return out;
     if (nfargs == 1) {
-        end_val = satoi(fargs[0]) - 1;
+        end_val = sclamp_arith(satoi64(fargs[0])) - 1;
         if (end_val < 0) return out;
     } else {
-        start = satoi(fargs[0]);
-        end_val = satoi(fargs[1]);
+        start = sclamp_arith(satoi64(fargs[0]));
+        end_val = sclamp_arith(satoi64(fargs[1]));
         if (nfargs >= 4) {
-            step = satoi(fargs[3]);
+            step = sclamp_arith(satoi64(fargs[3]));
             if (step < 1) step = 1;
         }
     }
@@ -1818,13 +1812,13 @@ char *rv64_lnum(char *out, const char **fargs, int nfargs) {
     char *op = out;
     char *end = out + LBUF_SIZE - 1;
     int first = 1;
-    int i = start;
+    long long i = start;
     for (;;) {
         if (step > 0 && i > end_val) break;
         if (step < 0 && i < end_val) break;
         if (!first && op < end) *op++ = (char)osep;
         first = 0;
-        op = sput_int(op, end, i);
+        op = sput_i64(op, end, i);
         if (op >= end) break;
         i += step;
     }
@@ -2237,9 +2231,9 @@ static long long satoi64(const char *s) {
     return scolored(s) ? satoi64_colored(s) : satoi64_plain(s);
 }
 
-/* The host's lbuf_clamp() and arith_clamp() (functions.h), for the same
- * two jobs: a value about to become a size_t, and a value about to meet
- * another in long long arithmetic. */
+/* The host's lbuf_clamp(), arith_clamp() and position_clamp() (functions.h),
+ * for the same jobs: a value about to become a size_t, a value about to meet
+ * another in long long arithmetic, and a signed position or width. */
 static size_t sclamp_lbuf(long long n) {
     if (n <= 0) return 0;
     if (n > LBUF_SIZE) return LBUF_SIZE;
@@ -2247,10 +2241,16 @@ static size_t sclamp_lbuf(long long n) {
 }
 
 static long long sclamp_arith(long long n) {
-    const long long bound = 1LL << 62;
+    const long long bound = (1LL << 62) - 1;
     if (n < -bound) return -bound;
     if (n > bound) return bound;
     return n;
+}
+
+static int sclamp_position(long long n) {
+    if (n < -LBUF_SIZE) return -LBUF_SIZE;
+    if (n > LBUF_SIZE) return LBUF_SIZE;
+    return (int)n;
 }
 
 /* Tier 2 doubles scratch — fixed guest address mirroring the host's
@@ -2519,6 +2519,20 @@ static char *sput_int(char *op, const char *end, int val) {
     char num[20];
     sitoa(num, val);
     for (const char *s = num; *s != '\0' && op < end; ) *op++ = *s++;
+    return op;
+}
+
+static char *sput_i64(char *op, const char *end, long long val) {
+    char num[24];
+    char *s = num + sizeof(num);
+    unsigned long long v = val < 0 ? 0 - (unsigned long long)val
+                                   : (unsigned long long)val;
+    do {
+        *--s = (char)('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    if (val < 0) *--s = '-';
+    while (s < num + sizeof(num) && op < end) *op++ = *s++;
     return op;
 }
 
@@ -3084,7 +3098,7 @@ char *rv64_memself(char *out, const char **fargs, int nfargs) {
 char *rv64_round(char *out, const char **fargs, int nfargs) {
     if (nfargs < 2) { out[0] = '0'; out[1] = '\0'; return out; }
     double val = rv64_strtod(fargs[0]);
-    int frac = (int)rv64_atol(fargs[1]);
+    int frac = sclamp_position(satoi64(fargs[1]));
     int n = rv64_ftoa_round(out, val, frac);
     out[n] = '\0';
     return out;

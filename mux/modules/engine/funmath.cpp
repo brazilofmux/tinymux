@@ -1841,7 +1841,7 @@ FUNCTION(fun_round)
             r = 0.0;
         }
 #endif // HAVE_IEEE_FP_FORMAT
-        int64_t frac = mux_atoi64(fargs[1]);
+        const int frac = position_clamp(mux_atoi64(fargs[1]));
         safe_str(mux_ftoa(r, true, frac), buff, bufc);
 #ifdef HAVE_IEEE_FP_FORMAT
     }

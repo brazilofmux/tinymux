@@ -3909,8 +3909,8 @@ static FUNCTION(fun_index)
 
     s = fargs[0];
     c = *fargs[1];
-    start = mux_atoi64(fargs[2]);
-    end = mux_atoi64(fargs[3]);
+    start = position_clamp(mux_atoi64(fargs[2]));
+    end = position_clamp(mux_atoi64(fargs[3]));
 
     if ((start < 1) || (end < 1) || (*s == '\0'))
     {
@@ -5217,7 +5217,7 @@ int DecodeListOfIntegers(const UTF8 *pIntegerList, int ai[], int nMax)
     while (  *cp
           && n < nMax)
     {
-        ai[n++] = mux_atoi64(cp);
+        ai[n++] = position_clamp(mux_atoi64(cp));
         while (  *cp
               && ' ' != *cp)
         {
@@ -6762,11 +6762,11 @@ static FUNCTION(fun_lnum)
         return;
     }
 
-    int bot = 0, top;
-    int step = 1;
+    int64_t bot = 0, top;
+    int64_t step = 1;
     if (nfargs == 1)
     {
-        top = mux_atoi64(fargs[0]) - 1;
+        top = arith_clamp(mux_atoi64(fargs[0])) - 1;
         if (top < 0)
         {
             return;
@@ -6774,11 +6774,11 @@ static FUNCTION(fun_lnum)
     }
     else
     {
-        bot = mux_atoi64(fargs[0]);
-        top = mux_atoi64(fargs[1]);
+        bot = arith_clamp(mux_atoi64(fargs[0]));
+        top = arith_clamp(mux_atoi64(fargs[1]));
         if (nfargs == 4)
         {
-            step = mux_atoi64(fargs[3]);
+            step = arith_clamp(mux_atoi64(fargs[3]));
             if (step < 1)
             {
                 step = 1;
@@ -6786,19 +6786,19 @@ static FUNCTION(fun_lnum)
         }
     }
 
-    int i;
+    int64_t i;
     if (bot == top)
     {
-        safe_ltoa(bot, buff, bufc);
+        safe_i64toa(bot, buff, bufc);
     }
     else if (bot < top)
     {
-        safe_ltoa(bot, buff, bufc);
+        safe_i64toa(bot, buff, bufc);
         for (i = bot+step; i <= top; i += step)
         {
             print_sep(sep, buff, bufc);
             UTF8 *p = *bufc;
-            safe_ltoa(i, buff, bufc);
+            safe_i64toa(i, buff, bufc);
             if (p == *bufc)
             {
                 return;
@@ -6807,12 +6807,12 @@ static FUNCTION(fun_lnum)
     }
     else if (top < bot)
     {
-        safe_ltoa(bot, buff, bufc);
+        safe_i64toa(bot, buff, bufc);
         for (i = bot-step; i >= top; i -= step)
         {
             print_sep(sep, buff, bufc);
             UTF8 *p = *bufc;
-            safe_ltoa(i, buff, bufc);
+            safe_i64toa(i, buff, bufc);
             if (p == *bufc)
             {
                 return;
@@ -9233,7 +9233,7 @@ static FUNCTION(fun_space)
     }
     else
     {
-        num = mux_atoi64(fargs[0]);
+        num = position_clamp(mux_atoi64(fargs[0]));
         if (num == 0)
         {
             // If 'space(0)', 'space(00)', ..., then allow num == 0,
@@ -11840,7 +11840,7 @@ static FUNCTION(fun_wrap)
     if (  2 <= nfargs
        && '\0' != fargs[1][0])
     {
-        nWidth = mux_atoi64(fargs[1]);
+        nWidth = position_clamp(mux_atoi64(fargs[1]));
         if (  nWidth < 1
            || nWidth >= LBUF_SIZE)
         {
@@ -11907,7 +11907,7 @@ static FUNCTION(fun_wrap)
     if (  6 <= nfargs
        && '\0' != fargs[5][0])
     {
-        nHanging = mux_atoi64(fargs[5]);
+        nHanging = position_clamp(mux_atoi64(fargs[5]));
     }
 
     // ARG 7: Output separator. Default: line break.
@@ -11934,7 +11934,7 @@ static FUNCTION(fun_wrap)
     if (  8 <= nfargs
        && '\0' != fargs[7][0])
     {
-        nFirstWidth = mux_atoi64(fargs[7]);
+        nFirstWidth = position_clamp(mux_atoi64(fargs[7]));
         if (  nFirstWidth < 1
            || nFirstWidth >= LBUF_SIZE)
         {

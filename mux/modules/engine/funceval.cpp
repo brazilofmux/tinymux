@@ -1950,7 +1950,7 @@ FUNCTION(fun_columns)
     int nIndent = 0;
     if (nfargs == 4)
     {
-        nIndent = mux_atoi64(fargs[3]);
+        nIndent = position_clamp(mux_atoi64(fargs[3]));
         if (nIndent < 0 || 77 < nIndent)
         {
             nIndent = 1;
@@ -2100,7 +2100,7 @@ FUNCTION(fun_table)
     int nLineLength = 78;
     if (nfargs >= 3)
     {
-        nLineLength = mux_atoi64(fargs[2]);
+        nLineLength = position_clamp(mux_atoi64(fargs[2]));
     }
 
     // Get field width.
@@ -2108,7 +2108,7 @@ FUNCTION(fun_table)
     int nFieldWidth = 10;
     if (nfargs >= 2)
     {
-        nFieldWidth = mux_atoi64(fargs[1]);
+        nFieldWidth = position_clamp(mux_atoi64(fargs[1]));
     }
     else
     {

@@ -28,6 +28,14 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
    the host in `mail_ehlo` instead, and the subject was replaced by the name of
    the mail server.
 
+## Functions
+
+ - A very large number means all of it, and no longer wraps around to a small
+   one, also in `index()`, `ldelete()`, `replace()`, `insert()`, `space()`,
+   `round()`, `wrap()`, and the widths of `table()` and `columns()`.
+   `index(a|b|c,|,4294967298,1)` returned `b` (#2329).
+ - `lnum()` can count beyond 2,147,483,647.
+
 # Changes in 2.14.0.13 (2027-JAN-01):
 
 This build ends connections the way 2.12 did, and fixes a memory error at the
