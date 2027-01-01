@@ -60,9 +60,11 @@ author:
    small one. `mid(abcdef,1,65538)` returned two characters, and
    `left(abcdef,4294967298)` as well. This covers `mid()`, `left()`,
    `right()`, `strtrunc()`, `delete()`, `extract()`, `elements()`,
-   `wordpos()`, `repeat()`, `columns()`, `ljust()`, `rjust()` and
-   `center()`. For a width that is too large, the last four return
-   `#-1 OUT OF RANGE`. (#2329)
+   `wordpos()`, `repeat()`, `index()`, `ldelete()`, `replace()`,
+   `insert()`, `round()`, `lrand()`, `columns()`, `wrap()`, `ljust()`,
+   `rjust()` and `center()`. For a width that is too large, the last
+   five return `#-1 OUT OF RANGE`. (#2329)
+ - `lnum()` can count beyond 2,147,483,647.
  - Windows: `etimefmt()` is correct for more than 68 years.
 
 ## Shutting down:
