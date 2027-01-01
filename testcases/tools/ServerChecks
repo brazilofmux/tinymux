@@ -521,7 +521,7 @@ network => sub {
 convert => sub {
     # Checking a flatfile must not change the game.
     my $s = login('#1', 'potrzebie');
-    ask($s, '@create Keepsake', '@pcreate Joe=joepassword');
+    ask($s, '@create Keepsake', '&HIDDEN Keepsake=treasure', '@pcreate Joe=joepassword');
     print $s "\@shutdown\n";
     until_text($s, qr/never there/, 10);
     waitpid($pid, 0);
@@ -557,6 +557,58 @@ convert => sub {
     ($rc, $out) = $convert->("-d $base -u -i other.flat -o again.flat");
     check('-u ignores -i', 0 == $rc && $out =~ /Ignoring -i/ && $read->('again.flat') eq $game, $out);
     check('the scratch database is gone', 0 == (() = glob("$dir/*scratch* $dir/*/*scratch*")));
+
+    # Flatfiles which are damaged, or have a text longer than this server allows.
+    # The loader must come back, and it must not crash.
+    my $attempt = sub {
+        my ($name, $text) = @_;
+        unlink(glob("$dir/$name.*"));
+        open(my $out, '>', "$dir/$name.flat") or die $!;
+        print $out $text;
+        close($out);
+        my $said = `cd '$dir' && LD_LIBRARY_PATH=./bin DYLD_LIBRARY_PATH=./bin perl -e 'alarm 20; exec \@ARGV' ./bin/dbconvert -d $name -i $name.flat -l 2>&1`;
+        return ($? & 127, $? >> 8, $said);
+    };
+    my ($box) = $game =~ /^!(\d+)\n"Keepsake"/m;
+    my $signal;
+    for (['a negative object number', "!$box\n", "!-5\n", 1],
+         ['a huge object number', "!$box\n", "!999999999\n", 1],
+         ['a negative attribute number', "+A256\n", "+A-10000000\n", 0],
+         ['a huge attribute number', "+A256\n", "+A999999999\n", 0]) {
+        my ($name, $from, $to, $expect) = @$_;
+        (my $bad = $game) =~ s/^\Q$from\E/$to/m;
+        ($signal, $rc, $out) = $attempt->('damaged', $bad);
+        check($name, $bad ne $game && 0 == $signal && $expect == $rc, "signal $signal, exit $rc: $out");
+    }
+    for (['one line', 'x' x 200000], ['many lines', join('', ('y' x 99 . "\n") x 2000)],
+         ['escapes', '\\"' x 100000], ['accents', 'x' . "\xC3\xA9" x 100000]) {
+        my ($name, $long) = @$_;
+        (my $bad = $game) =~ s/^>256\n"treasure"/>256\n"$long"/m;
+        ($signal, $rc, $out) = $attempt->('long', $bad);
+        my $kept = '';
+        if (0 == $signal && 0 == $rc) {
+            $convert->('-d long -u -o kept.flat');
+            $kept = $read->('kept.flat');
+        }
+        my $valid = $kept;
+        check("a text that is too long: $name", $bad ne $game && $kept =~ /^>256\n".{5000}/ms
+            && $kept =~ /^"Joe"$/m && utf8::decode($valid), "signal $signal, exit $rc: $out");
+    }
+
+    # Locks are in the header of an object only in the old format, version 2.
+    my $v2 = sub {
+        my ($lock) = @_;
+        (my $old = $game) =~ s/^\+X\d+$/+X992002/m;
+        $old =~ s/^(!(\d+)\n(?:.*\n){7})/$1 . ($2 == $box ? $lock : '') . "\n"/gem;
+        return $old;
+    };
+    ($signal, $rc, $out) = $attempt->('lock', $v2->('(0&(!1))'));
+    check('a lock in the old format', 0 == $signal && 0 == $rc, "signal $signal, exit $rc: $out");
+    for (['nested too deeply', '(' x 300000], ['garbage', '(0%1)'], ['not closed', '(0&1']) {
+        my ($name, $lock) = @$_;
+        ($signal, $rc, $out) = $attempt->('lock', $v2->($lock));
+        check("a damaged lock: $name", 0 == $signal && 1 == $rc, "signal $signal, exit $rc: $out");
+    }
 },
 
 restart => sub {
