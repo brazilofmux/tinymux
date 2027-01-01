@@ -19,7 +19,9 @@ did.
    text is dropped first.
  - Anyone who could reach the port could make the server write a zero
    outside a buffer, without logging in, by typing an unknown command at
-   the login screen.
+   the login screen. This could change the time at which somebody else
+   had connected, so that `WHO` and `conn()` showed a huge number.
+   (#2227)
 
 ## Connections:
 
