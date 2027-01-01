@@ -11,7 +11,14 @@ namespace ganl {
 
 struct ListenerOptions {
     int backlog{-1};           // Use engine default (-1 maps to SOMAXCONN)
+#if defined(_WIN32)
+    // On Windows, SO_REUSEADDR lets another process listen on the same port at
+    // the same time.  Without it, a server can still restart at once.
+    //
+    bool reuseAddress{false};
+#else
     bool reuseAddress{true};
+#endif
     bool reusePort{false};
     bool dualStack{true};
 };
