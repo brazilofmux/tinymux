@@ -350,7 +350,7 @@ void cf_init(void)
     mudconf.markdata[7] = 0x80;
     mudconf.lua_instruction_limit = 100000;
     mudconf.lua_memory_limit = 1048576;
-    mudconf.func_nest_lim = 500;
+    mudconf.func_nest_lim = 750;
     mudconf.func_invk_lim = 25000;
     mudconf.wild_invk_lim = 100000;
     mudconf.ntfy_nest_lim = 20;

@@ -2847,7 +2847,7 @@ FUNCTION_INVOCATION_LIMIT
 FUNCTION_RECURSION_LIMIT
 
   CONFIG PARAMETER: function_recursion_limit <num>
-  DEFAULT: 50
+  DEFAULT: 750
 
   This directive sets the maximum number of nested function calls that
   may be made before the function call is aborted and the string
