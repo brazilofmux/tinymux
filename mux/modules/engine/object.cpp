@@ -7,6 +7,7 @@
 #include "autoconf.h"
 #include "config.h"
 #include "externs.h"
+#include "walk.h"
 
 #include "sqlite_backend.h"
 #include "engine_api.h"
@@ -912,6 +913,23 @@ dbref create_obj(dbref player, int objtype, const UTF8 *name, int cost)
     return obj;
 }
 
+// release_dbref_links: Forget every reference to this object that is kept
+// outside of the object itself.
+//
+// @dbck repairs the references which objects hold to each other, but nothing
+// repairs these, and the dbref will be given to another object.  Anything new
+// that remembers a dbref belongs on this list.  Channels are handled in
+// ReleaseAllResources() or, for the comsys module, data_free().
+//
+static void release_dbref_links(dbref obj)
+{
+    ufun_clr(obj);
+    addcommand_clr(obj);
+    cron_clear_object(obj);
+    walk_clr(obj);
+    ClearConfigurationDbrefs(obj);
+}
+
 /*
  * ---------------------------------------------------------------------------
  * * destroy_obj: Destroy an object.  Assumes it has already been removed from
@@ -925,6 +943,7 @@ static void destroy_bad_obj(dbref obj)
         halt_que(NOTHING, obj);
         nfy_que(obj, 0, NFY_DRAIN, 0);
         fwdlist_clr(obj);
+        release_dbref_links(obj);
         ReleaseAllResources(obj);
     }
     atr_free(obj);
@@ -979,6 +998,7 @@ void destroy_obj(dbref obj)
         // Remove forwardlists.
         //
         fwdlist_clr(obj);
+        release_dbref_links(obj);
     }
 
     // Compensate the owner for the object.

@@ -85,11 +85,17 @@
 # requested range.  lmin/lmax over the whole list checks all of them
 # without depending on any particular draw.
 #
+# The last two span more than 31 bits.  A width computed in 32 bits
+# overflows: the first then draws from below its lower bound about half of
+# the time, and the second, whose width became zero, divides by it.
+#
 &tr.tc003 test_misc_builtin_fn=
   @if cand(
         eq(words(lrand(3,7,5)), 5),
         gte(lmin(lrand(3,7,5)), 3),
-        lte(lmax(lrand(3,7,5)), 7)
+        lte(lmax(lrand(3,7,5)), 7),
+        gte(lmin(lrand(-2,2147483647,50)), -2),
+        eq(words(lrand(-2147483648,2147483647,5)), 5)
       )=
   {
     @log smoke=TC003: lrand count and bounds. Succeeded.

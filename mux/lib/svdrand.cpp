@@ -118,14 +118,14 @@ int32_t RandomINT32(int32_t lLow, int32_t lHigh)
 
     // Combine two 32-bit outputs for unbiased 64-bit rejection sampling.
     //
-    uint64_t range = static_cast<uint64_t>(lHigh - lLow) + 1u;
+    uint64_t range = static_cast<uint64_t>(static_cast<int64_t>(lHigh) - lLow) + 1u;
     uint64_t limit = -range % range;
     for (;;)
     {
         uint64_t r = (static_cast<uint64_t>(pcg32_random()) << 32) | pcg32_random();
         if (r >= limit)
         {
-            return lLow + static_cast<int32_t>(r % range);
+            return static_cast<int32_t>(lLow + static_cast<int64_t>(r % range));
         }
     }
 }
@@ -189,14 +189,14 @@ int32_t RandomINT32(int32_t lLow, int32_t lHigh)
     // upper bits of a 64-bit value.  The rejection rate is
     // less than 50% in the worst case.
     //
-    uint64_t range = static_cast<uint64_t>(lHigh - lLow) + 1u;
+    uint64_t range = static_cast<uint64_t>(static_cast<int64_t>(lHigh) - lLow) + 1u;
     uint64_t limit = -range % range;  // = (2^64 - range) % range
     for (;;)
     {
         uint64_t r = pcg64_random();
         if (r >= limit)
         {
-            return lLow + static_cast<int32_t>(r % range);
+            return static_cast<int32_t>(lLow + static_cast<int64_t>(r % range));
         }
     }
 }

@@ -1131,6 +1131,29 @@ void do_addcommand
     notify(player, tprintf(M_("Command %s added."), pName));
 }
 
+// addcommand_clr: Disconnect the added commands from an object that is being
+// destroyed.  Its dbref will be given to another object, whose attribute would
+// otherwise become the command.  The entry stays, so that @listcommands shows
+// it and @delcommand removes it.
+//
+void addcommand_clr(dbref thing)
+{
+    for (auto &[key, val] : mudstate.command_htab)
+    {
+        CMDENT *cmdp = static_cast<CMDENT *>(val);
+        if (cmdp->callseq & CS_ADDED)
+        {
+            for (auto &entry : *cmdp->addent)
+            {
+                if (entry.thing == thing)
+                {
+                    entry.thing = NOTHING;
+                }
+            }
+        }
+    }
+}
+
 void do_listcommands(dbref player, dbref caller, dbref enactor, int eval,
                      int key, UTF8 *name, const UTF8 *cargs[], int ncargs)
 {
