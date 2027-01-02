@@ -216,6 +216,15 @@ public:
     bool Checkpoint();
     bool Optimize();
 
+    // What is in memory, but not in the database, because a write failed.
+    //
+    static constexpr int UNSAVED_OBJECTS = 0x01;
+    static constexpr int UNSAVED_COMSYS  = 0x02;
+    static constexpr int UNSAVED_MAIL    = 0x04;
+    static constexpr int UNSAVED_DELETES = 0x08;    // attributes of destroyed objects
+    int  Unsaved() const { return m_unsaved; }
+    void ClearUnsaved(int areas) { m_unsaved &= ~areas; }
+
     // Statistics
     //
     struct Stats
@@ -234,6 +243,9 @@ public:
 
 private:
     sqlite3 *m_db;
+
+    int m_unsaved = 0;
+    bool Wrote(bool bOk, int areas);
 
     // Object metadata statements.
     //

@@ -1678,6 +1678,7 @@ static void dump_database(void)
     }
 
     pcache_sync();
+    sqlite_save_unsaved();
 
     dump_database_internal(DUMP_I_NORMAL);
     SYNC;
@@ -1772,6 +1773,7 @@ void fork_and_dump(int key)
     }
 
     pcache_sync();
+    sqlite_save_unsaved();
     SYNC;
 
 #if defined(HAVE_WORKING_FORK)

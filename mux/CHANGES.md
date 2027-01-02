@@ -39,6 +39,13 @@ author:
  - An attribute that was new while the disk was full was lost at the next
    start, also when it was set again after the disk had space. Now it
    cannot be made until its name can be saved.
+ - Changes to objects, channels and mail that were made while the disk was
+   full were lost at the next start: owners, powers, flags, parents,
+   links, destroyed objects, new channels, new messages. Now the server
+   tries to save them every 10 seconds, and before a `@dump`, a
+   `@shutdown` and a `@restart`.
+ - Wizards are told when the database cannot be written, and when it can
+   be written again.
 
 ## Loading a database:
 
