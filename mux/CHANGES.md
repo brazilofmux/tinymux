@@ -17,6 +17,14 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
  - A text that was cut while a flatfile was loaded is stored with its end
    marker, and not cut inside a character.
 
+## Full disk
+
+ - An attribute that was new while the disk was full was lost at the next start,
+   also when it was set again after the disk had space.  Now it cannot be made
+   until its name can be saved.
+ - After a failed write to the database, the server tries again every 10
+   seconds.  It waited for the next change.
+
 ## Network
 
  - On Windows, two servers could share one port.  The second one now stops with
