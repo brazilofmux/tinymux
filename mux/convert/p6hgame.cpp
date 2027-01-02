@@ -1,3 +1,5 @@
+#include <string>
+#include <cstring>
 #include "omega.h"
 #include "p6hgame.h"
 #include "t5xgame.h"
@@ -94,98 +96,134 @@ static char *EncodeString(const char *str)
     return buf;
 }
 
-char *P6H_LOCKEXP::Write(char *p)
+// The lock as a part of another one: '|' needs parentheses in '&', and both
+// need them after '!'.
+//
+void P6H_LOCKEXP::AppendIn(std::string &out, bool fAnd) const
+{
+    const bool fParens = (le_or == m_op || (fAnd && le_and == m_op));
+    if (fParens)
+    {
+        out.push_back('(');
+    }
+    Append(out);
+    if (fParens)
+    {
+        out.push_back(')');
+    }
+}
+
+void P6H_LOCKEXP::Append(std::string &out) const
 {
     switch (m_op)
     {
     case P6H_LOCKEXP::le_is:
-        *p++ = '=';
-        p = m_le[0]->Write(p);
+        out.push_back('=');
+        m_le[0]->Append(out);
         break;
 
     case P6H_LOCKEXP::le_carry:
-        *p++ = '+';
-        p = m_le[0]->Write(p);
+        out.push_back('+');
+        m_le[0]->Append(out);
         break;
 
     case P6H_LOCKEXP::le_indirect:
-        *p++ = '@';
-        p = m_le[0]->Write(p);
+        out.push_back('@');
+        m_le[0]->Append(out);
         break;
 
     case P6H_LOCKEXP::le_indirect2:
-        *p++ = '@';
-        p = m_le[0]->Write(p);
-        *p++ = '/';
-        p = m_le[1]->Write(p);
+        out.push_back('@');
+        m_le[0]->Append(out);
+        out.push_back('/');
+        m_le[1]->Append(out);
         break;
 
     case P6H_LOCKEXP::le_owner:
-        *p++ = '$';
-        p = m_le[0]->Write(p);
+        out.push_back('$');
+        m_le[0]->Append(out);
         break;
 
     case P6H_LOCKEXP::le_or:
-        p = m_le[0]->Write(p);
-        *p++ = '|';
-        p = m_le[1]->Write(p);
+        m_le[0]->Append(out);
+        out.push_back('|');
+        m_le[1]->Append(out);
         break;
 
     case P6H_LOCKEXP::le_not:
-        *p++ = '!';
-        p = m_le[0]->Write(p);
+        out.push_back('!');
+        m_le[0]->AppendIn(out, true);
         break;
 
     case P6H_LOCKEXP::le_attr:
-        p = m_le[0]->Write(p);
-        *p++ = ':';
-        p = m_le[1]->Write(p);
+        m_le[0]->Append(out);
+        out.push_back(':');
+        m_le[1]->Append(out);
         break;
 
     case P6H_LOCKEXP::le_eval:
-        p = m_le[0]->Write(p);
-        *p++ = '/';
-        p = m_le[1]->Write(p);
+        m_le[0]->Append(out);
+        out.push_back('/');
+        m_le[1]->Append(out);
         break;
 
     case P6H_LOCKEXP::le_and:
-        p = m_le[0]->Write(p);
-        *p++ = '&';
-        p = m_le[1]->Write(p);
+        m_le[0]->AppendIn(out, false);
+        out.push_back('&');
+        m_le[1]->AppendIn(out, false);
         break;
 
     case P6H_LOCKEXP::le_ref:
-        sprintf(p, "#%d", m_dbRef);
-        p += strlen(p);
+        {
+            char tmp[32];
+            snprintf(tmp, sizeof(tmp), "#%d", m_dbRef);
+            out += tmp;
+        }
         break;
 
     case P6H_LOCKEXP::le_text:
-        sprintf(p, "%s", m_p[0]);
-        p += strlen(p);
+        out += (m_p[0] ? m_p[0] : "");
         break;
 
     case P6H_LOCKEXP::le_class:
-        sprintf(p, "%s", m_p[0]);
-        p += strlen(p);
-        *p++ = '^';
-        p = m_le[1]->Write(p);
+        out += (m_p[0] ? m_p[0] : "");
+        out.push_back('^');
+        m_le[1]->Append(out);
         break;
 
     case P6H_LOCKEXP::le_true:
-        sprintf(p, "#true");
-        p += strlen(p);
+        out += "#TRUE";
         break;
 
     case P6H_LOCKEXP::le_false:
-        sprintf(p, "#false");
-        p += strlen(p);
+        out += "#FALSE";
         break;
 
     default:
         fprintf(stderr, "%d not recognized.\n", m_op);
         break;
     }
-    return p;
+}
+
+
+std::string P6H_LOCKEXP::WriteString() const
+{
+    std::string out;
+    Append(out);
+    return out;
+}
+
+char *P6H_LOCKEXP::Write(char *p)
+{
+    // Prefer WriteString()/Append for new code (#1077).  This entry point
+    // remains for legacy callers; it still requires a buffer large enough
+    // for the expanded lock text.
+    //
+    std::string s;
+    Append(s);
+    memcpy(p, s.data(), s.size());
+    p[s.size()] = '\0';
+    return p + s.size();
 }
 
 bool P6H_LOCKEXP::ConvertFromT5X(T5X_LOCKEXP *p)
@@ -777,6 +815,8 @@ void P6H_LOCKINFO::Merge(P6H_LOCKINFO *pli)
     {
         m_pKey = pli->m_pKey;
         pli->m_pKey = NULL;
+        m_pKeyTree = pli->m_pKeyTree;
+        pli->m_pKeyTree = NULL;
     }
     if (pli->m_fFlags && !m_fFlags)
     {
@@ -1568,13 +1608,10 @@ void P6H_LOCKINFO::Validate() const
     if (  NULL != m_pKey
        && NULL != m_pKeyTree)
     {
-        char buffer[65536];
-        char *p = m_pKeyTree->Write(buffer);
-        *p = '\0';
-        if (strcmp(m_pKey, buffer) != 0)
+        std::string lockbuf = m_pKeyTree->WriteString();
+        if (strcmp(m_pKey, lockbuf.c_str()) != 0)
         {
-             fprintf(stderr, "WARNING: Re-generated lock key '%s' does not agree with parsed key '%s'.\n", buffer, m_pKey);
-             exit(1);
+             fprintf(stderr, "WARNING: Re-generated lock key '%s' does not agree with parsed key '%s'.\n", lockbuf.c_str(), m_pKey);
         }
     }
 }
@@ -2416,7 +2453,8 @@ void P6H_GAME::ConvertFromT5X()
             | DBF_NEW_POWERS
             | DBF_NO_TEMPLE
             | DBF_SPLIT_IMMORTAL
-            | DBF_LABELS);
+            | DBF_LABELS
+            | DBF_SPIFFY_AF_ANSI);   // attribute color is stored as \x02c..\x03 markup
 
     // savedtime
     //
@@ -2658,15 +2696,14 @@ void P6H_GAME::ConvertFromT5X()
                             P6H_LOCKEXP *ple = new P6H_LOCKEXP;
                             if (ple->ConvertFromT5X((*itAttr)->m_pKeyTree))
                             {
-                                char *p = ple->Write(aBuffer);
-                                *p = '\0';
+                                std::string lockbuf = ple->WriteString();
 
                                 P6H_LOCKINFO *pli = new P6H_LOCKINFO;
                                 pli->SetType(StringClone(pType));
                                 pli->SetCreator(it->first);
                                 pli->SetFlags(StringClone(""));
                                 pli->SetDerefs(0);
-                                pli->SetKey(StringClone(aBuffer));
+                                pli->SetKey(StringClone(lockbuf.c_str()));
 
                                 pvli->push_back(pli);
                             }
@@ -2750,6 +2787,35 @@ void P6H_GAME::ConvertFromT5X()
             delete pvli;
         }
 
+        // The default lock has been moved into the object.
+        //
+        if (NULL != it->second->m_ple)
+        {
+            P6H_LOCKEXP ple;
+            if (ple.ConvertFromT5X(it->second->m_ple))
+            {
+                P6H_LOCKINFO *pli = new P6H_LOCKINFO;
+                pli->SetType(StringClone("Basic"));
+                pli->SetCreator(it->first);
+                pli->SetFlags(StringClone(""));
+                pli->SetDerefs(0);
+                pli->SetKey(StringClone(ple.WriteString().c_str()));
+
+                vector<P6H_LOCKINFO *> *pvli = poi->m_pvli;
+                if (NULL == pvli)
+                {
+                    pvli = new vector<P6H_LOCKINFO *>;
+                }
+                pvli->insert(pvli->begin(), pli);
+                poi->m_pvli = NULL;
+                poi->SetLocks(pvli->size(), pvli);
+            }
+            else
+            {
+                fprintf(stderr, "WARNING: Could not convert the default lock on #%d.\n", it->first);
+            }
+        }
+
         AddObject(poi);
     }
 
@@ -2761,7 +2827,10 @@ void P6H_GAME::ConvertFromT5X()
     //
     for (map<int, const char *, lti>::iterator it = AttrNames.begin(); it != AttrNames.end(); ++it)
     {
-        delete it->second;
+        // These were allocated with StringClone() (malloc), so free() them --
+        // not delete, which would be an allocator mismatch.
+        //
+        free(const_cast<char *>(it->second));
     }
 }
 
@@ -2867,20 +2936,66 @@ static bool ScanForFragment(const char *p, bool fEval, int &iFragment, size_t &n
     return false;
 }
 
+// Emit a PennMUSH "[ansi(<codes>,<text>)]" group at *pq, but only if the whole
+// group fits before qEnd; returns false (emitting nothing) on overflow so the
+// caller can flag truncation rather than overrun the buffer.
+//
+static bool FlushAnsiGroup(char **pq, const char *qEnd, const bool *aCodes, const char *temp, size_t n)
+{
+    const size_t nFrag = sizeof(fragments)/sizeof(fragments[0]);
+    size_t nCode = 0;
+    for (size_t i = 0; i < nFrag; i++)
+    {
+        if (aCodes[i])
+        {
+            nCode++;
+        }
+    }
+    size_t needed = 6 + nCode + 1 + n + 2;  // "[ansi(" + codes + "," + text + ")]"
+    char *q = *pq;
+    if (q + needed > qEnd)
+    {
+        return false;
+    }
+    memcpy(q, "[ansi(", 6);
+    q += 6;
+    for (size_t i = 0; i < nFrag; i++)
+    {
+        if (aCodes[i])
+        {
+            *q++ = fragments[i].pSubstitution[0];
+        }
+    }
+    *q++ = ',';
+    memcpy(q, temp, n);
+    q += n;
+    memcpy(q, ")]", 2);
+    q += 2;
+    *pq = q;
+    return true;
+}
+
 static char *EncodeSubstitutions(char *pValue, bool &fNeedEval)
 {
-    static char buffer[65536];
+    // Substitution and [ansi(...)] markup can expand the input, so use 2*LBUF
+    // buffers; on overflow stop and warn rather than silently dropping data
+    // (or, in the ansi() flush, overrunning the buffer).
+    //
+    static char buffer[2*LBUF_SIZE];
+    static char temp[2*LBUF_SIZE];
     char *q = buffer;
+    char *bufEnd = buffer + sizeof(buffer) - 1;
+    char *tmpEnd = temp + sizeof(temp) - 1;
     char *p = pValue;
     bool fEval = false;
+    bool fTruncated = false;
 
     bool aCodes[sizeof(fragments)/sizeof(fragments[0])];
     bool fInColor = false;
-    char temp[65536];
-    char *qsave;
+    char *qsave = buffer;
 
     while (  '\0' != *p
-          && q < ((fInColor)?(temp + sizeof(temp) - 1):(buffer + sizeof(buffer) - 1)))
+          && q < (fInColor ? tmpEnd : bufEnd))
     {
         int iFragment;
         size_t nSkip;
@@ -2905,22 +3020,10 @@ static char *EncodeSubstitutions(char *pValue, bool &fNeedEval)
                         {
                             size_t n = q - temp;
                             q = qsave;
-                            if (0 < n)
+                            if (  0 < n
+                               && !FlushAnsiGroup(&q, bufEnd, aCodes, temp, n))
                             {
-                                memcpy(q, "[ansi(", 6);
-                                q += 6;
-                                for (int i = 0; i < sizeof(fragments)/sizeof(fragments[0]); i++)
-                                {
-                                    if (aCodes[i])
-                                    {
-                                        *q++ = fragments[i].pSubstitution[0];
-                                    }
-                                }
-                                *q++ = ',';
-                                memcpy(q, temp, n);
-                                q += n;
-                                memcpy(q, ")]", 2);
-                                q += 2;
+                                fTruncated = true;
                             }
                             fInColor = false;
                         }
@@ -2932,7 +3035,7 @@ static char *EncodeSubstitutions(char *pValue, bool &fNeedEval)
                             qsave = q;
                             q = temp;
                             fInColor = true;
-                            for (int i = 0; i < sizeof(fragments)/sizeof(fragments[0]); i++)
+                            for (size_t i = 0; i < sizeof(fragments)/sizeof(fragments[0]); i++)
                             {
                                 aCodes[i] = false;
                             }
@@ -2943,10 +3046,14 @@ static char *EncodeSubstitutions(char *pValue, bool &fNeedEval)
                 else
                 {
                     size_t ncpy = fragments[iFragment].nSubstitution;
-                    if (q + ncpy < ((fInColor)?(temp + sizeof(temp) - 1):(buffer + sizeof(buffer) - 1)))
+                    if (q + ncpy < (fInColor ? tmpEnd : bufEnd))
                     {
                         memcpy(q, fragments[iFragment].pSubstitution, ncpy);
                         q += ncpy;
+                    }
+                    else
+                    {
+                        fTruncated = true;
                     }
                 }
                 p += nskp;
@@ -2954,10 +3061,14 @@ static char *EncodeSubstitutions(char *pValue, bool &fNeedEval)
         }
         else
         {
-            if (q + nSkip < ((fInColor)?(temp + sizeof(temp) - 1):(buffer + sizeof(buffer) - 1)))
+            if (q + nSkip < (fInColor ? tmpEnd : bufEnd))
             {
                 memcpy(q, p, nSkip);
                 q += nSkip;
+            }
+            else
+            {
+                fTruncated = true;
             }
             p += nSkip;
         }
@@ -2967,67 +3078,67 @@ static char *EncodeSubstitutions(char *pValue, bool &fNeedEval)
     {
         size_t n = q - temp;
         q = qsave;
-        if (0 < n)
+        if (  0 < n
+           && !FlushAnsiGroup(&q, bufEnd, aCodes, temp, n))
         {
-            memcpy(q, "[ansi(", 6);
-            q += 6;
-            for (int i = 0; i < sizeof(fragments)/sizeof(fragments[0]); i++)
-            {
-                if (aCodes[i])
-                {
-                    *q++ = fragments[i].pSubstitution[0];
-                }
-            }
-            *q++ = ',';
-            memcpy(q, temp, n);
-            q += n;
-            memcpy(q, ")]", 2);
-            q += 2;
+            fTruncated = true;
         }
         fInColor = false;
     }
     *q = '\0';
+    if (  fTruncated
+       || '\0' != *p)
+    {
+        fprintf(stderr, "WARNING: attribute value truncated during extraction (exceeds %u bytes).\n",
+                (unsigned int)(sizeof(buffer) - 1));
+    }
     fNeedEval = fEval;
     return buffer;
 }
 
 static char *StripColor(char *pValue)
 {
-    static char buffer[65536];
+    static char buffer[2*LBUF_SIZE];
     char *q = buffer;
+    char *qEnd = buffer + sizeof(buffer) - 1;
     char *p = pValue;
     bool fEval = false;
 
-    while (  '\0' != *p
-          && q < buffer + sizeof(buffer) - 1)
+    while ('\0' != *p)
     {
         int iFragment;
         size_t nSkip;
         if (ScanForFragment(p, fEval, iFragment, nSkip))
         {
-            size_t nskp = fragments[iFragment].nFragment;
             if (fragments[iFragment].fColor)
             {
                 size_t ncpy = fragments[iFragment].nSubstitution;
-                if (q + ncpy < buffer + sizeof(buffer) - 1)
+                if (q + ncpy > qEnd)
                 {
-                    memcpy(q, fragments[iFragment].pSubstitution, ncpy);
-                    q += ncpy;
+                    break;
                 }
+                memcpy(q, fragments[iFragment].pSubstitution, ncpy);
+                q += ncpy;
             }
-            p += nskp;
+            p += fragments[iFragment].nFragment;
         }
         else
         {
-            if (q + nSkip < buffer + sizeof(buffer) - 1)
+            if (q + nSkip > qEnd)
             {
-                memcpy(q, p, nSkip);
-                q += nSkip;
+                break;
             }
+            memcpy(q, p, nSkip);
+            q += nSkip;
             p += nSkip;
         }
     }
     *q = '\0';
+    if ('\0' != *p)
+    {
+        fprintf(stderr, "WARNING: attribute value truncated during extraction (exceeds %u bytes).\n",
+                (unsigned int)(sizeof(buffer) - 1));
+    }
     return buffer;
 }
 

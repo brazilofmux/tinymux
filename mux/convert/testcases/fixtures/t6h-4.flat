@@ -1,0 +1,103 @@
++TINYMUSH-DATABASE 1
+server TinyMUSH 4.0 (example for Omega)
+date 2026-12-31T12:00:00Z
+charset utf-8
+objects 6
+next-attribute 259
+record-players 1
++ATTRIBUTES
+attribute 256 "NOTE"
+attribute 257 "RULE" visual
+attribute 258 "EFFECTS" no_command,visual
++OBJECTS
+object 0
+type room
+name "Limbo"
+location -1
+zone -1
+contents 1
+exits 3
+link -1
+next -1
+owner 1
+parent -1
+money 0
+flags LINK_OK MARKER3
+powers
+accessed 2026-12-27T12:14:27Z
+modified 2026-12-27T12:14:27Z
+created 2020-01-02T03:04:05Z
+&Desc "You are in a \e[1m\e[31mred\e[0m place.\r\nIt is \"strange\" \\ foggy."
+&DefaultLock "(#1)|(!(#5))"
+&Startup "@dolist lnum(3)=@@ ##"
+end
+object 1
+type player
+name "Wizard"
+location 0
+zone -1
+contents -1
+exits -1
+link 0
+next 2
+owner 1
+parent -1
+money 1000
+flags WIZARD ANSI AGENT
+powers
+accessed 2026-12-27T12:14:27Z
+modified 2026-12-27T12:14:27Z
+created 2020-01-02T03:04:05Z
+&*Password "XXNHc95o0HhAc"
+&*Sshkeys "ssh-ed25519 AAAA"
+end
+object 2
+type thing
+name "Café"
+location 0
+link 0
+owner 1
+money 1
+flags PUPPET SAFE word3:0x100000
+powers builder hide mymodule:fly
+accessed 1767268800
+modified 1767268800
+created 1767268800
+&Desc "Un café — 5 €, or 茶."
+&NOTE owner=5 "first line\r\nsecond line"
+&RULE owner=1 flags=no_inherit,regexp "$rule:say Hi"
+&UseLock "(#1)&(NOTE/1)"
+&FollowLock "#1"
+&#258 "$go *:@emit \"%0\""
+end
+object 3
+type exit
+name "Out;o"
+location 4
+exits 0
+owner 1
+accessed 2026-12-27T12:14:27Z
+modified 2026-12-27T12:14:27Z
+created 2020-01-02T03:04:05Z
+end
+object 4
+type room
+name "Garden"
+owner 1
+accessed 2026-12-27T12:14:27Z
+modified 2026-12-27T12:14:27Z
+created 2020-01-02T03:04:05Z
+end
+object 5
+type player
+name "Elsa"
+location 4
+link 4
+owner 5
+money 150
+accessed 2026-12-27T12:14:27Z
+modified 2026-12-27T12:14:27Z
+created 2020-01-02T03:04:05Z
+&Alias "El"
+end
++END 1788 b78d6e90

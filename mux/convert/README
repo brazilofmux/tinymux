@@ -1,8 +1,37 @@
 Omega: README
-Last Update: July 2010
+Last Update: June 2026
 
 This is intended to be the 'last' flatfile convertor with the ability to
 recognize and manipulate flatfiles for all four MUSH codebases.
+
+
+COMMAND LINE
+
+  omega <options> <infile> [<outfile>]
+
+  -i <type>      Input file type (p6h, r7h, t5x, t6h).  Optional; the input
+                 type is auto-detected from the flatfile header when omitted.
+  -o <type>      Output file type.  Defaults to the input type, or to the
+                 family named by a namespaced -v (see below).
+  -v <ver>       Output version.  Accepts a canonical id, an alias, or one of
+                 the generic keywords latest / oldest / same.  May be
+                 namespaced with a family prefix, e.g. 't5x:3' or 'mux:latest'.
+                 With no -v, the version is left unchanged ('same').
+  -c <charset>   Input charset (latin1, cp437, Windows1252).
+  -d <charset>   Output charset.
+  -1             Reset #1's password to 'potrzebie'.
+  -x <dbref>     Extract <dbref> in @decomp format.
+  -l, --list     List every supported family and version, then exit.
+
+  The type names accept both the short tag and the long name: p6h/pennmush,
+  t5x/tinymux/mux, t6h/tinymush/mush, r7h/rhostmush/rhost.
+
+  Both the detected input version and the produced output version are reported
+  on stderr, so it is always clear what was read and what was written.
+
+  Supported versions are described by a per-family registry rather than opaque
+  'legacy/legacyalt' tokens; run 'omega --list' to see the current set.  Adding
+  a version is a matter of adding a row to that table.
 
 
 FEATURE: Validation (Level 1)
@@ -61,18 +90,48 @@ FEATURE: Upgrades and Downgrades
 Each MUSH flavor can usually support more than one type of flatfile.
 Sometimes, the differences are minor, sometimes these differences are major.
 
-Omega can upgrade PennMUSH from 'old' to 'new' style flatfiles.
+Omega can upgrade PennMUSH from 'old' to 'new' style flatfiles (-v new /
+-v old).
 
-Omega can upgrade or downgrade between TinyMUX flatfiles from TinyMUX 2.0
-through TinyMUX 2.13.  It may also be able to accept TinyMUX 1.6, but
-flatfiles from that era were more varied in the flatfile options.  Your 1.6
-flatfile may use options which Omega doesn't expect.  It is best to run it
-through TinyMUX 2.0 first.
+Omega can upgrade or downgrade between TinyMUX flatfile versions 1 through 5
+(-v 1 .. -v 5):
 
-Omega can upgrade or downgrade between TinyMUSH flatfiles from TinyMUSH 3.0p0
-through 3.1p6.
+  v1  Latin-1, raw ANSI color           (1.x through 2.4)
+  v2  Latin-1, raw ANSI color           (2.6)
+  v3  UTF-8, PUA color, delta encoding   (2.7 through 2.13)
+  v4  UTF-8, PUA color, delta encoding
+  v5  UTF-8, PUA color, two-code-point   (2.14+)
+
+It may also be able to accept TinyMUX 1.6, but flatfiles from that era were
+more varied in the flatfile options.  Your 1.6 flatfile may use options which
+Omega doesn't expect.  It is best to run it through TinyMUX 2.0 first.
+
+Omega reads the flatfiles of TinyMUSH 4, which have named fields and start with
++TINYMUSH-DATABASE.  They become a TinyMUSH 3.2 game, which TinyMUSH 4 can also
+load.  Flags, powers and attributes that TinyMUSH 3.2 does not have are left out,
+characters that are not in Windows-1252 become '?', and a warning counts both.
+Omega does not write this format.
+
+Omega can upgrade or downgrade between TinyMUSH flatfiles from TinyMUSH 3.0
+through 3.2 (-v 3.0, -v 3.1p4, -v 3.1p6, -v 3.2).
 
 Only one version of RhostMUSH flatfile is supported (v7).
+
+
+FEATURE: Color encoding
+
+TinyMUX stores color inline as Unicode Private Use Area code points.  The
+24-bit/256-color portion of that scheme has two on-disk forms:
+
+  - the per-channel "delta" form used by flatfile versions 3 and 4
+    (a palette base plus one code point per channel that differs), and
+  - the fixed two-code-point form introduced with version 5 / TinyMUX 2.14
+    (a palette base plus exactly CP1 and CP2).
+
+Omega understands both.  Internally it keeps color in the v5 form; a v3/v4
+flatfile is migrated up on load and migrated back down when a v3/v4 output is
+requested.  Flatfiles without 24-bit color are unaffected and round-trip
+byte-for-byte.  See docs/survey-color-pua-encoding.md for the byte layouts.
 
 
 FEATURE: Extraction
