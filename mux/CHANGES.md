@@ -24,6 +24,11 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
  - `dbconvert` exits with an error when it cannot write the whole channel or
    mail file.
 
+## Restart
+
+ - After a crash, a connection whose player is not in the database no longer
+   stops the new server.  The connection is closed.
+
 ## As in 2.13 again
 
  - The record number of players counts everybody who is connected.  It counted
