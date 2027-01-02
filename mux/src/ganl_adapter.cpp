@@ -1507,7 +1507,7 @@ void GanlAdapter::shutdown() {
     Log.WriteString(T("Shutting down GANL Adapter...\n"));
 
     shutdown_dns_slave();
-    shutdown_email_channel();
+    drop_waiting_email();
 
     // Close listeners first
     std::vector<ganl::ListenerHandle> plainHandles, sslHandles;
@@ -1749,6 +1749,7 @@ void GanlAdapter::close_tls_for_restart() {
 
 void GanlAdapter::prepare_for_restart() {
     Log.WriteString(T("GANL: Preparing for @restart...\n"));
+    drop_waiting_email();
 
     // Steps 1-2 are shared with the panic path (#2028).
     prepare_for_restart_panic();
@@ -1898,6 +1899,10 @@ void GanlAdapter::run_main_loop() {
             else {
                 timeout_ms = 0; // Task is due now or overdue
             }
+        }
+
+        if (!email_channel_ && !email_waiting_.empty()) {
+            timeout_ms = 0;
         }
 
         // Process Network Events
@@ -2235,6 +2240,8 @@ void GanlAdapter::process_tinyMUX_tasks() {
     } catch (...) {
         Log.tinyprintf(T("GANL: unknown exception escaped a scheduled task; tick abandoned.\n"));
     }
+
+    start_waiting_email();
 
 #if defined(_WIN32)
     // Collect completed reverse DNS lookups from worker threads.
@@ -2691,10 +2698,42 @@ bool GanlAdapter::start_email_send(dbref executor, const UTF8* recipient,
         return false;
     }
 
-    if (email_channel_) {
-        notify(executor, T("@email: Another email is already in progress."));
+    if (email_waiting_.size() >= EMAIL_WAITING_MAX) {
+        notify(executor, T("@email: Too many emails are waiting to be sent."));
         return false;
     }
+
+    auto channel = std::make_unique<EmailChannel>();
+    channel->executor = executor;
+    channel->state    = EmailChannel::State::Connecting;
+
+    // Copy all static-buffer results into stable std::string storage.
+    channel->recipientAddr = reinterpret_cast<const char*>(recipient);
+    channel->subject       = reinterpret_cast<const char*>(subject);
+    channel->encodedBody   = reinterpret_cast<const char*>(encodedBody);
+    channel->senderAddr    = reinterpret_cast<const char*>(
+        ConvertCRLFtoSpace(mudconf.mail_sendaddr));
+    channel->senderName    = reinterpret_cast<const char*>(
+        ConvertCRLFtoSpace(mudconf.mail_sendname));
+    channel->ehloHost      = reinterpret_cast<const char*>(
+        ConvertCRLFtoSpace(mudconf.mail_ehlo));
+
+    email_waiting_.push_back(std::move(channel));
+    return true;
+}
+
+// Start the next email if none is on its way.  Not called while events are
+// processed: the new socket can have the number of the one before it, and
+// would get its events.
+//
+void GanlAdapter::start_waiting_email() {
+    if (email_channel_ || email_waiting_.empty() || !networkEngine_) {
+        return;
+    }
+
+    std::unique_ptr<EmailChannel> channel = std::move(email_waiting_.front());
+    email_waiting_.pop_front();
+    const dbref executor = channel->executor;
 
     // DNS resolution (blocking — acceptable for same-box SMTP).
     MUX_ADDRINFO hints;
@@ -2711,51 +2750,8 @@ bool GanlAdapter::start_email_send(dbref executor, const UTF8* recipient,
                              &hints, &servinfo)) {
         notify(executor, tprintf(T("@email: Unable to resolve hostname %s!"),
             pMailServer));
-        return false;
+        return;
     }
-
-    // Try each address until we find a socket we can connect on.
-    // We create the socket, adopt it into GANL (which sets non-blocking),
-    // then call connect().  A non-blocking connect returns EINPROGRESS
-    // (Unix) or WSAEWOULDBLOCK (Windows) when it cannot complete
-    // immediately, which is normal for async operation.
-    //
-    SOCKET sockFd = INVALID_SOCKET;
-    struct sockaddr_storage connectAddr;
-    socklen_t connectAddrLen = 0;
-
-    for (MUX_ADDRINFO* p = servinfo; nullptr != p; p = p->ai_next) {
-        SOCKET s = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
-        if (IS_INVALID_SOCKET(s)) {
-            continue;
-        }
-        sockFd = s;
-        memcpy(&connectAddr, p->ai_addr, p->ai_addrlen);
-        connectAddrLen = p->ai_addrlen;
-        break;
-    }
-    mux_freeaddrinfo(servinfo);
-
-    if (IS_INVALID_SOCKET(sockFd)) {
-        notify(executor, T("@email: Unable to connect to mailserver, aborting!"));
-        return false;
-    }
-
-    auto channel = std::make_unique<EmailChannel>();
-    channel->fd       = static_cast<int>(sockFd);
-    channel->executor = executor;
-    channel->state    = EmailChannel::State::Connecting;
-
-    // Copy all static-buffer results into stable std::string storage.
-    channel->recipientAddr = reinterpret_cast<const char*>(recipient);
-    channel->subject       = reinterpret_cast<const char*>(subject);
-    channel->encodedBody   = reinterpret_cast<const char*>(encodedBody);
-    channel->senderAddr    = reinterpret_cast<const char*>(
-        ConvertCRLFtoSpace(mudconf.mail_sendaddr));
-    channel->senderName    = reinterpret_cast<const char*>(
-        ConvertCRLFtoSpace(mudconf.mail_sendname));
-    channel->ehloHost      = reinterpret_cast<const char*>(
-        ConvertCRLFtoSpace(mudconf.mail_ehlo));
 
     // Time for the whole conversation (#1802).
     //
@@ -2767,46 +2763,74 @@ bool GanlAdapter::start_email_send(dbref executor, const UTF8* recipient,
         channel->deadline = now + budget;
     }
 
-    // adoptConnection sets non-blocking and registers with the I/O engine.
-    ganl::ErrorCode error = 0;
-    ganl::ConnectionHandle handle = networkEngine_->adoptConnection(
-        static_cast<int>(sockFd), channel.get(), error);
-    if (handle == ganl::InvalidConnectionHandle) {
-        SOCKET_CLOSE(sockFd);
-        notify(executor, T("@email: Unable to register socket with network engine."));
-        return false;
-    }
-
-    channel->handle = handle;
-
-    // Now that the fd is non-blocking (via adoptConnection), initiate
-    // the connect.  Expect EINPROGRESS / EWOULDBLOCK for async.
-    int rc = connect(static_cast<int>(sockFd),
-                     reinterpret_cast<struct sockaddr*>(&connectAddr),
-                     connectAddrLen);
-    if (rc != 0) {
-        int err = SOCKET_LAST_ERROR;
-        if (err != SOCKET_EWOULDBLOCK
-#if !defined(_WIN32)
-            && err != EINPROGRESS
-#endif
-           ) {
-            networkEngine_->closeConnection(handle);
-            notify(executor, T("@email: Unable to connect to mailserver, aborting!"));
-            return false;
+    // Try each address until one connects, or has begun to.
+    //
+    const UTF8* pError = T("@email: Unable to connect to mailserver, aborting!");
+    for (MUX_ADDRINFO* p = servinfo; nullptr != p; p = p->ai_next) {
+        SOCKET sockFd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (IS_INVALID_SOCKET(sockFd)) {
+            continue;
         }
-    }
 
-    // Register write interest so we get notified when connect() completes
-    // (socket becomes writable = connected).
-    if (!networkEngine_->postWrite(handle, nullptr, 0, channel.get(), error)) {
-        networkEngine_->closeConnection(handle);
-        notify(executor, T("@email: Unable to register socket with network engine."));
-        return false;
-    }
+        // adoptConnection sets non-blocking and registers with the I/O engine.
+        ganl::ErrorCode error = 0;
+        ganl::ConnectionHandle handle = networkEngine_->adoptConnection(
+            static_cast<int>(sockFd), channel.get(), error);
+        if (handle == ganl::InvalidConnectionHandle) {
+            SOCKET_CLOSE(sockFd);
+            pError = T("@email: Unable to register socket with network engine.");
+            break;
+        }
 
-    email_channel_ = std::move(channel);
-    return true;
+        // Expect EINPROGRESS (Unix) or WSAEWOULDBLOCK (Windows).
+        int rc = connect(sockFd, p->ai_addr, static_cast<socklen_t>(p->ai_addrlen));
+        if (rc != 0) {
+            int err = SOCKET_LAST_ERROR;
+            if (err != SOCKET_EWOULDBLOCK
+#if !defined(_WIN32)
+                && err != EINPROGRESS
+#endif
+               ) {
+                networkEngine_->closeConnection(handle);
+                continue;
+            }
+        }
+
+        // Register write interest so we get notified when connect() completes
+        // (socket becomes writable = connected).
+        if (!networkEngine_->postWrite(handle, nullptr, 0, channel.get(), error)) {
+            networkEngine_->closeConnection(handle);
+            pError = T("@email: Unable to register socket with network engine.");
+            break;
+        }
+
+        channel->fd     = static_cast<int>(sockFd);
+        channel->handle = handle;
+        email_channel_  = std::move(channel);
+        break;
+    }
+    mux_freeaddrinfo(servinfo);
+
+    if (!email_channel_) {
+        notify(executor, pError);
+    }
+}
+
+// The server stops, or starts again.
+//
+void GanlAdapter::drop_waiting_email() {
+    const auto tell = [](const EmailChannel& mail) {
+        notify(mail.executor, tprintf(
+            T("@email: The mail to %s may not have been sent."), mail.recipientAddr.c_str()));
+    };
+    if (email_channel_ && email_channel_->state < EmailChannel::State::SentQuit) {
+        tell(*email_channel_);
+    }
+    shutdown_email_channel();
+    for (const auto& waiting : email_waiting_) {
+        tell(*waiting);
+    }
+    email_waiting_.clear();
 }
 
 void GanlAdapter::shutdown_email_channel() {
@@ -2854,6 +2878,12 @@ void GanlAdapter::handle_email_channel_event(const ganl::IoEvent& event) {
             break;
 
         case ganl::IoEventType::Read:
+            // The greeting can be here before we are told of the connection.
+            // It was ignored then, and the email waited for it in vain.
+            //
+            if (email_channel_->state == EmailChannel::State::Connecting) {
+                email_channel_->state = EmailChannel::State::WaitGreeting;
+            }
             if (!process_email_read_locked()) {
                 // process_email_read_locked handles its own notifications
                 // for protocol errors.  A false return with no state
@@ -2951,6 +2981,14 @@ bool GanlAdapter::process_email_read_locked() {
             continue;
         }
 
+        // This is shown to players, and can be anything.
+        //
+        for (char& ch : line) {
+            if (ch < ' ' || '~' < ch) {
+                ch = '?';
+            }
+        }
+
         email_advance_state_locked(line);
 
         if (email_channel_->state == EmailChannel::State::Done ||
@@ -2969,7 +3007,11 @@ void GanlAdapter::email_queue_write_locked(const std::string& data) {
 
     email_channel_->pendingWrites.push_back(data);
     // Try to flush immediately; if EAGAIN, postWrite will be called.
-    flush_email_writes_locked();
+    if (!flush_email_writes_locked()) {
+        email_channel_->state = (EmailChannel::State::SentQuit == email_channel_->state)
+                              ? EmailChannel::State::Done
+                              : EmailChannel::State::Error;
+    }
 }
 
 bool GanlAdapter::flush_email_writes_locked() {
@@ -3026,16 +3068,16 @@ void GanlAdapter::email_advance_state_locked(const std::string& responseLine) {
     case EmailChannel::State::WaitGreeting:
         if (code == '2') {
             // Good greeting, send EHLO.
+            email_channel_->state = EmailChannel::State::SentEhlo;
             email_queue_write_locked(
                 "EHLO " + email_channel_->ehloHost + "\r\n");
-            email_channel_->state = EmailChannel::State::SentEhlo;
         } else {
             // Bad greeting — notify and quit.
             notify(email_channel_->executor,
                 tprintf(T("@email: Invalid mailserver greeting (%s)"),
                     responseLine.c_str()));
-            email_queue_write_locked("QUIT\r\n");
             email_channel_->state = EmailChannel::State::SentQuit;
+            email_queue_write_locked("QUIT\r\n");
         }
         break;
 
@@ -3047,9 +3089,9 @@ void GanlAdapter::email_advance_state_locked(const std::string& responseLine) {
                     responseLine.c_str()));
         }
         // Send MAIL FROM.
+        email_channel_->state = EmailChannel::State::SentMailFrom;
         email_queue_write_locked(
             "MAIL FROM:<" + email_channel_->senderAddr + ">\r\n");
-        email_channel_->state = EmailChannel::State::SentMailFrom;
         break;
 
     case EmailChannel::State::SentMailFrom:
@@ -3060,9 +3102,9 @@ void GanlAdapter::email_advance_state_locked(const std::string& responseLine) {
                     responseLine.c_str()));
         }
         // Send RCPT TO.
+        email_channel_->state = EmailChannel::State::SentRcptTo;
         email_queue_write_locked(
             "RCPT TO:<" + email_channel_->recipientAddr + ">\r\n");
-        email_channel_->state = EmailChannel::State::SentRcptTo;
         break;
 
     case EmailChannel::State::SentRcptTo:
@@ -3071,11 +3113,11 @@ void GanlAdapter::email_advance_state_locked(const std::string& responseLine) {
             notify(email_channel_->executor,
                 tprintf(T("@email: Error response on RCPT TO (%s)"),
                     responseLine.c_str()));
-            email_queue_write_locked("QUIT\r\n");
             email_channel_->state = EmailChannel::State::SentQuit;
+            email_queue_write_locked("QUIT\r\n");
         } else {
-            email_queue_write_locked("DATA\r\n");
             email_channel_->state = EmailChannel::State::SentData;
+            email_queue_write_locked("DATA\r\n");
         }
         break;
 
@@ -3085,8 +3127,8 @@ void GanlAdapter::email_advance_state_locked(const std::string& responseLine) {
             notify(email_channel_->executor,
                 tprintf(T("@email: Error response on DATA (%s)"),
                     responseLine.c_str()));
-            email_queue_write_locked("QUIT\r\n");
             email_channel_->state = EmailChannel::State::SentQuit;
+            email_queue_write_locked("QUIT\r\n");
         } else {
             // Send headers + encoded body.
             std::string payload;
@@ -3100,8 +3142,8 @@ void GanlAdapter::email_advance_state_locked(const std::string& responseLine) {
             payload += "Content-Type: text/plain; charset=utf-8\r\n";
             payload += "Subject: " + email_channel_->subject + "\r\n\r\n";
             payload += email_channel_->encodedBody;
-            email_queue_write_locked(payload);
             email_channel_->state = EmailChannel::State::SentBody;
+            email_queue_write_locked(payload);
         }
         break;
 
@@ -3120,8 +3162,8 @@ void GanlAdapter::email_advance_state_locked(const std::string& responseLine) {
                 tprintf(T("@email: Message rejected (%s)"),
                     responseLine.c_str()));
         }
-        email_queue_write_locked("QUIT\r\n");
         email_channel_->state = EmailChannel::State::SentQuit;
+        email_queue_write_locked("QUIT\r\n");
         break;
 
     case EmailChannel::State::SentQuit:

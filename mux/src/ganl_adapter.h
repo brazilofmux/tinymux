@@ -217,8 +217,15 @@ public:
     };
     std::unique_ptr<EmailChannel> email_channel_;
 
+    // Sent one after the other, when the one before is finished.
+    //
+    static constexpr size_t EMAIL_WAITING_MAX = 100;
+    std::deque<std::unique_ptr<EmailChannel>> email_waiting_;
+
     bool start_email_send(dbref executor, const UTF8* recipient,
                           const UTF8* subject, const UTF8* encodedBody);
+    void start_waiting_email();
+    void drop_waiting_email();
     void shutdown_email_channel();
     void handle_email_channel_event(const ganl::IoEvent& event);
     bool process_email_read_locked();
