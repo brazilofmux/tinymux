@@ -143,6 +143,11 @@ author:
 
  - Renaming mail folder 1 no longer removes the name of folder 11.
 
+## Logging:
+
+ - Windows: `@log` lost its line when another program had the file open at
+   that moment, for example a backup.
+
 # Changes in 2.13.0.18 (2027-JAN-01):
 
 This release fixes two security problems, and ends connections the way
