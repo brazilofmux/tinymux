@@ -224,6 +224,8 @@ void dispatch_CheckEvents(void *pUnused, int iUnused)
 // when it can.  On a large game that takes a while, so do not spend more than
 // one percent of the time on it.
 //
+// Money is kept in the player cache, and a crash must not lose much of it.
+//
 static void dispatch_SaveUnsaved(void *pUnused, int iUnused)
 {
     UNUSED_PARAMETER(pUnused);
@@ -234,7 +236,7 @@ static void dispatch_SaveUnsaved(void *pUnused, int iUnused)
 
     CLinearTimeAbsolute ltaStart;
     ltaStart.GetUTC();
-    run_task_body([]() { sqlite_save_unsaved(); }, T("saveunsaved"));
+    run_task_body([]() { pcache_sync(); sqlite_save_unsaved(); }, T("saveunsaved"));
     CLinearTimeAbsolute ltaNow;
     ltaNow.GetUTC();
 

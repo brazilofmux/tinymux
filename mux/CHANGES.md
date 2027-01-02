@@ -21,6 +21,12 @@ author:
    was sent to a player with the HTML and ANSI flags. Such a text is now
    cut when it gets too long, and its tags are closed.
 
+## Crash:
+
+ - Money was written to the database only at a dump, which is once an
+   hour by default. A crash lost what had changed since, and a new player
+   had none. Now it is written every 10 seconds.
+
 ## Damaged files:
 
  - `dbconvert` keeps what it can read from a damaged channel or mail
