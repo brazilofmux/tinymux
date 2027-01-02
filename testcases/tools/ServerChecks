@@ -167,6 +167,10 @@ commands => sub {
     $out = ask($s, '@flag/remove nosuchflag');
     check('@flag/remove says that there is no such flag', $out =~ /flag not found/, $out);
 
+    # The record of folder 1 is not the end of the record of folder 11.
+    $out = ask($s, '@mail/folder 11=Eleven', '@mail/folder 1=One', '@mail/folder 1=First', '@mail/folder Eleven', '@mail/folder First');
+    check('renaming mail folder 1 keeps the name of folder 11', $out =~ /set to 11\b.*set to 1\b/s, $out);
+
     # A very large number means all of it, and does not become a small one.
     for my $big (65536, 65538, 2147483648, 4294967298, '9223372036854775807') {
         $out = ask($s, "think big=[mid(abcdef,1,$big)]:[delete(abcdef,1,$big)]:[left(abcdef,$big)]:[right(abcdef,$big)]:[extract(a b c,2,$big)]:[elements(a b c,$big)]:[repeat(ab,$big)]:[ljust(x,$big)].");

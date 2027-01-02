@@ -500,6 +500,32 @@ static void set_player_folder(dbref player, int fnum)
     free_sbuf(tbuf1);
 }
 
+// Find the record of a folder in the list "1:WORK:1 11:OLD:11".  The pattern
+// is "1:", which must not match in the middle of "11:".
+//
+static bool find_folder(size_t *pi, size_t nPattern, const UTF8 *pPattern,
+    size_t nFolders, const UTF8 *pFolders)
+{
+    for (size_t iStart = 0; iStart < nFolders; )
+    {
+        size_t i;
+        if (!BMH_StringSearch(&i, nPattern, pPattern, nFolders - iStart,
+                pFolders + iStart))
+        {
+            return false;
+        }
+        i += iStart;
+        if (  0 == i
+           || mux_isspace(pFolders[i - 1]))
+        {
+            *pi = i;
+            return true;
+        }
+        iStart = i + 1;
+    }
+    return false;
+}
+
 static void add_folder_name(dbref player, int fld, UTF8 *name)
 {
     // Fetch current list of folders
@@ -539,12 +565,10 @@ static void add_folder_name(dbref player, int fld, UTF8 *name)
         *q = '\0';
         size_t nPattern = q - aPattern;
 
-        BMH_State bmhs;
-        BMH_Prepare(&bmhs, nPattern, aPattern);
         for (;;)
         {
             size_t i;
-            if (!BMH_Execute(&bmhs, &i, nPattern, aPattern, nFolders, aFolders))
+            if (!find_folder(&i, nPattern, aPattern, nFolders, aFolders))
             {
                 break;
             }
@@ -634,7 +658,7 @@ static const UTF8 *get_folder_name(dbref player, int fld)
         size_t nPattern = p - aPattern;
 
         size_t i;
-        bool bSucceeded = BMH_StringSearch(&i, nPattern, aPattern, nFolders, aFolders);
+        bool bSucceeded = find_folder(&i, nPattern, aPattern, nFolders, aFolders);
         free_lbuf(aPattern);
 
         if (bSucceeded)
