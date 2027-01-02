@@ -4099,17 +4099,24 @@ static void test_render_html(void) {
             test_fail(name, "enter-color nesting: got '%s'", out);
     }
 
-    /* HTML escaping: < > & " in visible text. */
-    r = co_render_html(out, (const unsigned char *)"a<b>&\"c", 7);
+    /* Bold ends while underline goes on: also properly nested. */
     {
-        char *lt = strstr((char *)out, "&lt;");
-        char *gt = strstr((char *)out, "&gt;");
-        char *amp = strstr((char *)out, "&amp;");
-        char *quot = strstr((char *)out, "&quot;");
-        if (lt && gt && amp && quot)
-            test_ok(name, "HTML escaping: < > & \"");
-        else
-            test_fail(name, "HTML escaping incomplete");
+        const char *want = "<B><U>A</U></B><U>B</U>";
+        n = 0;
+        n += (size_t)pua_intense(buf);
+        memcpy(buf + n, "\xEF\x94\x84" "A" "\xEF\x94\x80" "\xEF\x94\x84" "B", 11);
+        n += 11;
+        r = co_render_html(out, buf, n);
+        check_buf(name, "bold ends before underline", out, r,
+                  (const unsigned char *)want, strlen(want));
+    }
+
+    /* The text is HTML already: tags and entities stay as they are. */
+    {
+        const char *html = "<a href=\"x\">a &lt; b</a>";
+        r = co_render_html(out, (const unsigned char *)html, strlen(html));
+        check_buf(name, "tags and entities are kept", out, r,
+                  (const unsigned char *)html, strlen(html));
     }
 
     /* Unicode passes through. */
