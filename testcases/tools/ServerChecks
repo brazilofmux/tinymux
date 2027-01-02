@@ -907,6 +907,19 @@ storage => sub {
         }
     }
     ask($s, '@pcreate Ann=annpassword', '@ccreate Old', 'addcom old=Old', '@mail/quick me/First=one');
+
+    # Money is kept in memory for a while, but not for long.
+    ask($s, '@pcreate Kim=kimpassword', 'give Kim=500');
+    my $money = 'think money=[money(*Kim)].';
+    my $had = ask($s, $money);
+    select(undef, undef, undef, 12);
+    kill('KILL', $pid);
+    waitpid($pid, 0);
+    start();
+    $s = login('#1', 'potrzebie');
+    $out = ask($s, $money);
+    check('money is there after a crash', $had =~ /money=[5-9]\d\d\./ && $out eq $had, "$had / $out");
+
     for my $how ('crash', 'shutdown') {
         my ($box) = ask($s, "\@create Box$how", "\&KEPT Box$how=$how", "think box=[num(Box$how)].") =~ /box=(#\d+)\./;
         ask($s, 'give Ann=1000', "\@create Bin$how", "\@ccreate Gone$how");
@@ -915,7 +928,7 @@ storage => sub {
         check("writes are refused ($how)", $sql->($refuse));
         ask($s, "\@set $box=dark", "\@parent $box=Bin$how", "\@chown $box=Ann", '@power *Ann=builder', "\@destroy/instant $trash",
             "\@ccreate New$how", "\@cdestroy Gone$how", "comtitle old=Title$how", "\@mail/quick me/While$how=two");
-        my $state = "think [hasflag($box,dark)] [name(parent($box))] [name(owner($box))] [get($box/KEPT)] [haspower(*Ann,builder)] [type($trash)] [mail()] [comtitle(me,Old)] [channels()]";
+        my $state = "think [hasflag($box,dark)] [name(parent($box))] [name(owner($box))] [get($box/KEPT)] [haspower(*Ann,builder)] [type($trash)] [mail()] [comtitle(me,Old)] [money(*Ann)] [channels()]";
         my $now = ask($s, $state);
         check("the changes are made ($how)", $now =~ /^1 Bin$how Ann $how 1 #-1 NOT FOUND \d+ Title$how .*New$how/ && $now !~ /Gone/, $now);
         if ($how eq 'crash') {
