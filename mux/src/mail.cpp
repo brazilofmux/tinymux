@@ -5966,6 +5966,10 @@ bool sqlite_sync_mail(void)
 
     // Sync mail headers.
     //
+    // The messages get their new row numbers only when the transaction is
+    // complete.  After a rollback the old ones are still right.
+    //
+    std::vector<std::pair<struct mail *, int64_t>> rowids;
     dbref thing;
     DO_WHOLE_DB(thing)
     {
@@ -5975,14 +5979,15 @@ bool sqlite_sync_mail(void)
             struct mail *mp;
             for (mp = ml.FirstItem(); !ml.IsEnd(); mp = ml.NextItem())
             {
-                mp->sqlite_id = sqldb.InsertMailHeaderReturningId(
+                const int64_t rowid = sqldb.InsertMailHeaderReturningId(
                     mp->to, mp->from, mp->number,
                     mp->tolist, mp->time, mp->subject, mp->read);
-                if (mp->sqlite_id < 0)
+                if (rowid < 0)
                 {
                     sqldb.Rollback();
                     return false;
                 }
+                rowids.emplace_back(mp, rowid);
             }
         }
     }
@@ -6024,6 +6029,10 @@ bool sqlite_sync_mail(void)
     {
         sqldb.Rollback();
         return false;
+    }
+    for (const auto &row : rowids)
+    {
+        row.first->sqlite_id = row.second;
     }
     return true;
 }

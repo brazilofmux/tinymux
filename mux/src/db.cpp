@@ -4318,6 +4318,110 @@ bool sqlite_sync_runtime(void)
     return true;
 }
 
+// Save again what could not be written, for example while the disk was full.
+// Each area is replaced in one transaction, so if that fails, too, the
+// database keeps what it has.  Returns false if something is still not saved.
+//
+bool sqlite_save_unsaved(void)
+{
+    static bool bTold = false;
+
+    if (  nullptr == g_pSQLiteBackend
+       || mudstate.bStandAlone
+       || mudstate.bSQLiteLoading)
+    {
+        return true;
+    }
+#if defined(HAVE_WORKING_FORK)
+    if (mudstate.write_protect)
+    {
+        return true;
+    }
+#endif // HAVE_WORKING_FORK
+
+    CSQLiteDB &sqldb = g_pSQLiteBackend->GetDB();
+    const int unsaved = sqldb.Unsaved();
+    bool bSaved = true;
+
+    if (unsaved & CSQLiteDB::UNSAVED_DELETES)
+    {
+        // A new object could get the attributes of a destroyed one.
+        //
+        sqldb.ClearUnsaved(CSQLiteDB::UNSAVED_DELETES);
+        dbref thing;
+        DO_WHOLE_DB(thing)
+        {
+            if (isGarbage(thing))
+            {
+                atr_free(thing);
+                if (sqldb.Unsaved() & CSQLiteDB::UNSAVED_DELETES)
+                {
+                    bSaved = false;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (unsaved & CSQLiteDB::UNSAVED_OBJECTS)
+    {
+        if (  bSaved
+           && sqlite_sync_runtime())
+        {
+            sqldb.ClearUnsaved(CSQLiteDB::UNSAVED_OBJECTS);
+        }
+        else
+        {
+            bSaved = false;
+        }
+    }
+
+    if (unsaved & CSQLiteDB::UNSAVED_COMSYS)
+    {
+        if (sqlite_sync_comsys())
+        {
+            sqldb.ClearUnsaved(CSQLiteDB::UNSAVED_COMSYS);
+        }
+        else
+        {
+            bSaved = false;
+        }
+    }
+
+    if (unsaved & CSQLiteDB::UNSAVED_MAIL)
+    {
+        if (sqlite_sync_mail())
+        {
+            sqldb.ClearUnsaved(CSQLiteDB::UNSAVED_MAIL);
+        }
+        else
+        {
+            bSaved = false;
+        }
+    }
+
+    if (!bSaved)
+    {
+        Log.WriteString(T("The database cannot be written.  Changes are not saved." ENDLINE));
+        if (!bTold)
+        {
+            bTold = true;
+            raw_broadcast(WIZARD, T("GAME: Changes cannot be saved.  The disk may be full."));
+        }
+    }
+    else if (  bTold
+            || 0 != unsaved)
+    {
+        Log.WriteString(T("The database can be written again." ENDLINE));
+        if (bTold)
+        {
+            bTold = false;
+            raw_broadcast(WIZARD, T("GAME: Changes can be saved again."));
+        }
+    }
+    return bSaved;
+}
+
 // db_validate_refs — clamp object field dbrefs to the legal range after a load
 // (#809).  db_read()/sqlite_load_game() store the dbref *values* (location,
 // contents, exits, next, link, owner, parent, zone) straight from the DB.  The
