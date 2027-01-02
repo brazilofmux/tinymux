@@ -139,6 +139,10 @@ author:
    helper ends at the last moment of a shutdown. Nothing was lost, but
    the server could end with an error.
 
+## Mail:
+
+ - Renaming mail folder 1 no longer removes the name of folder 11.
+
 # Changes in 2.13.0.18 (2027-JAN-01):
 
 This release fixes two security problems, and ends connections the way
