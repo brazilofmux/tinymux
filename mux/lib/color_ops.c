@@ -6406,6 +6406,45 @@ size_t co_render_truecolor(unsigned char *out,
 
 /* ---- co_render_html ---- */
 
+/* The 16 basic colors as the server defines them: see palette[] in
+ * stringutil.cpp.  Clients are free to show these as they like when they get
+ * ANSI codes, but HTML needs a value.
+ */
+static const rgb_t html_basic[16] = {
+    {0,0,0},    {187,0,0},   {0,187,0},   {187,187,0},
+    {0,0,187},  {187,0,187}, {0,187,187}, {187,187,187},
+    {85,85,85}, {255,85,85}, {85,255,85}, {255,255,85},
+    {85,85,255},{255,85,255},{85,255,255},{255,255,255}
+};
+
+/* One change closes at most four styles and a color, and opens as many. */
+#define HTML_MAX_CHANGE 96
+
+static unsigned char *html_put(unsigned char *wp, const unsigned char *wp_end,
+                               const char *tag)
+{
+    size_t n = strlen(tag);
+    if (wp + n <= wp_end) { memcpy(wp, tag, n); wp += n; }
+    return wp;
+}
+
+/* Returns 0 for the default color. */
+static int html_color(int idx, int r, int g, int b, rgb_t *out)
+{
+    if (0 <= idx && idx < 16) {
+        *out = html_basic[idx];
+    } else if (16 <= idx && idx <= 255) {
+        *out = xterm_palette[idx];
+    } else if (-2 == idx) {
+        out->r = (unsigned char)r;
+        out->g = (unsigned char)g;
+        out->b = (unsigned char)b;
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
 /*
  * Emit HTML tag transitions from old_cs to new_cs.
  *
@@ -6414,6 +6453,9 @@ size_t co_render_truecolor(unsigned char *out,
  *   <COLOR #RRGGBB> for fg, <COLOR #RRGGBB #RRGGBB> for fg+bg,
  *   <COLOR BACK=#RRGGBB> for bg only.
  *   Closing: </B>, </U>, </I>, </S>, </COLOR>
+ *
+ * Every change closes all tags and opens the new ones, so they are always
+ * nested properly.
  *
  * Returns bytes written.
  */
@@ -6424,123 +6466,39 @@ static size_t emit_html(unsigned char *wp, const unsigned char *wp_end,
     if (co_cs_equal(old_cs, new_cs)) return 0;
 
     unsigned char *start = wp;
-    char tag[256];
-    int tlen;
 
-    int old_has_color = (old_cs->fg != -1 || old_cs->bg != -1);
-    int new_has_color = (new_cs->fg != -1 || new_cs->bg != -1);
-    int color_changed = (old_cs->fg != new_cs->fg || old_cs->bg != new_cs->bg
-        || old_cs->fg_r != new_cs->fg_r || old_cs->fg_g != new_cs->fg_g
-        || old_cs->fg_b != new_cs->fg_b
-        || old_cs->bg_r != new_cs->bg_r || old_cs->bg_g != new_cs->bg_g
-        || old_cs->bg_b != new_cs->bg_b);
-
-    /* COLOR is the outer wrapper. Any color boundary must first close the
-     * inner style tags so the resulting HTML remains properly nested. */
-    if (color_changed) {
-        if (old_cs->inverse) {
-            tlen = snprintf(tag, sizeof(tag), "</S>");
-            if (wp + tlen <= wp_end) { memcpy(wp, tag, tlen); wp += tlen; }
-        }
-        if (old_cs->blink) {
-            tlen = snprintf(tag, sizeof(tag), "</I>");
-            if (wp + tlen <= wp_end) { memcpy(wp, tag, tlen); wp += tlen; }
-        }
-        if (old_cs->underline) {
-            tlen = snprintf(tag, sizeof(tag), "</U>");
-            if (wp + tlen <= wp_end) { memcpy(wp, tag, tlen); wp += tlen; }
-        }
-        if (old_cs->intense) {
-            tlen = snprintf(tag, sizeof(tag), "</B>");
-            if (wp + tlen <= wp_end) { memcpy(wp, tag, tlen); wp += tlen; }
-        }
-    } else {
-        /* Close tags that are being turned off (reverse order for nesting). */
-        if (old_cs->inverse && !new_cs->inverse) {
-            tlen = snprintf(tag, sizeof(tag), "</S>");
-            if (wp + tlen <= wp_end) { memcpy(wp, tag, tlen); wp += tlen; }
-        }
-        if (old_cs->blink && !new_cs->blink) {
-            tlen = snprintf(tag, sizeof(tag), "</I>");
-            if (wp + tlen <= wp_end) { memcpy(wp, tag, tlen); wp += tlen; }
-        }
-        if (old_cs->underline && !new_cs->underline) {
-            tlen = snprintf(tag, sizeof(tag), "</U>");
-            if (wp + tlen <= wp_end) { memcpy(wp, tag, tlen); wp += tlen; }
-        }
-        if (old_cs->intense && !new_cs->intense) {
-            tlen = snprintf(tag, sizeof(tag), "</B>");
-            if (wp + tlen <= wp_end) { memcpy(wp, tag, tlen); wp += tlen; }
-        }
+    if (old_cs->inverse)   wp = html_put(wp, wp_end, "</S>");
+    if (old_cs->blink)     wp = html_put(wp, wp_end, "</I>");
+    if (old_cs->underline) wp = html_put(wp, wp_end, "</U>");
+    if (old_cs->intense)   wp = html_put(wp, wp_end, "</B>");
+    if (old_cs->fg != -1 || old_cs->bg != -1) {
+        wp = html_put(wp, wp_end, "</COLOR>");
     }
 
-    if (old_has_color && color_changed) {
-        tlen = snprintf(tag, sizeof(tag), "</COLOR>");
-        if (wp + tlen <= wp_end) { memcpy(wp, tag, tlen); wp += tlen; }
+    /* Bright fg when intense is set (0-7 -> 8-15). */
+    int fg = new_cs->fg;
+    if (new_cs->intense && 0 <= fg && fg <= 7) fg += 8;
+
+    rgb_t f = {0,0,0}, b = {0,0,0};
+    int bFg = html_color(fg, new_cs->fg_r, new_cs->fg_g, new_cs->fg_b, &f);
+    int bBg = html_color(new_cs->bg, new_cs->bg_r, new_cs->bg_g, new_cs->bg_b, &b);
+    char tag[64];
+    if (bFg && bBg) {
+        snprintf(tag, sizeof(tag), "<COLOR #%02X%02X%02X #%02X%02X%02X>",
+            f.r, f.g, f.b, b.r, b.g, b.b);
+        wp = html_put(wp, wp_end, tag);
+    } else if (bFg) {
+        snprintf(tag, sizeof(tag), "<COLOR #%02X%02X%02X>", f.r, f.g, f.b);
+        wp = html_put(wp, wp_end, tag);
+    } else if (bBg) {
+        snprintf(tag, sizeof(tag), "<COLOR BACK=#%02X%02X%02X>", b.r, b.g, b.b);
+        wp = html_put(wp, wp_end, tag);
     }
 
-    /* Open color tag if needed. */
-    if (new_has_color && color_changed) {
-        /* Resolve fg/bg to RGB. */
-        int fg_r = -1, fg_g = -1, fg_b = -1;
-        int bg_r = -1, bg_g = -1, bg_b = -1;
-
-        if (new_cs->fg >= 0 && new_cs->fg <= 255) {
-            fg_r = xterm_palette[new_cs->fg].r;
-            fg_g = xterm_palette[new_cs->fg].g;
-            fg_b = xterm_palette[new_cs->fg].b;
-        } else if (new_cs->fg == -2) {
-            fg_r = new_cs->fg_r; fg_g = new_cs->fg_g; fg_b = new_cs->fg_b;
-        }
-
-        /* Bright fg when intense is set (0-7 → 8-15). */
-        if (new_cs->intense && new_cs->fg >= 0 && new_cs->fg <= 7) {
-            int bright = new_cs->fg + 8;
-            fg_r = xterm_palette[bright].r;
-            fg_g = xterm_palette[bright].g;
-            fg_b = xterm_palette[bright].b;
-        }
-
-        if (new_cs->bg >= 0 && new_cs->bg <= 255) {
-            bg_r = xterm_palette[new_cs->bg].r;
-            bg_g = xterm_palette[new_cs->bg].g;
-            bg_b = xterm_palette[new_cs->bg].b;
-        } else if (new_cs->bg == -2) {
-            bg_r = new_cs->bg_r; bg_g = new_cs->bg_g; bg_b = new_cs->bg_b;
-        }
-
-        if (fg_r >= 0 && bg_r >= 0) {
-            tlen = snprintf(tag, sizeof(tag), "<COLOR #%02X%02X%02X #%02X%02X%02X>",
-                fg_r, fg_g, fg_b, bg_r, bg_g, bg_b);
-        } else if (fg_r >= 0) {
-            tlen = snprintf(tag, sizeof(tag), "<COLOR #%02X%02X%02X>",
-                fg_r, fg_g, fg_b);
-        } else if (bg_r >= 0) {
-            tlen = snprintf(tag, sizeof(tag), "<COLOR BACK=#%02X%02X%02X>",
-                bg_r, bg_g, bg_b);
-        } else {
-            tlen = 0;
-        }
-        if (tlen > 0 && wp + tlen <= wp_end) { memcpy(wp, tag, tlen); wp += tlen; }
-    }
-
-    /* Open attribute tags. */
-    if (new_cs->intense && (color_changed || !old_cs->intense)) {
-        tlen = snprintf(tag, sizeof(tag), "<B>");
-        if (wp + tlen <= wp_end) { memcpy(wp, tag, tlen); wp += tlen; }
-    }
-    if (new_cs->underline && (color_changed || !old_cs->underline)) {
-        tlen = snprintf(tag, sizeof(tag), "<U>");
-        if (wp + tlen <= wp_end) { memcpy(wp, tag, tlen); wp += tlen; }
-    }
-    if (new_cs->blink && (color_changed || !old_cs->blink)) {
-        tlen = snprintf(tag, sizeof(tag), "<I>");
-        if (wp + tlen <= wp_end) { memcpy(wp, tag, tlen); wp += tlen; }
-    }
-    if (new_cs->inverse && (color_changed || !old_cs->inverse)) {
-        tlen = snprintf(tag, sizeof(tag), "<S>");
-        if (wp + tlen <= wp_end) { memcpy(wp, tag, tlen); wp += tlen; }
-    }
+    if (new_cs->intense)   wp = html_put(wp, wp_end, "<B>");
+    if (new_cs->underline) wp = html_put(wp, wp_end, "<U>");
+    if (new_cs->blink)     wp = html_put(wp, wp_end, "<I>");
+    if (new_cs->inverse)   wp = html_put(wp, wp_end, "<S>");
 
     return (size_t)(wp - start);
 }
@@ -6555,6 +6513,7 @@ size_t co_render_html(unsigned char *out,
 
     co_ColorState cs = CO_CS_NORMAL;
     co_ColorState emitted = CO_CS_NORMAL;
+    co_ColorState normal = CO_CS_NORMAL;
 
     while (p < pe && wp < wp_end) {
         if (p[0] == 0xEF && (p + 2) < pe
@@ -6570,34 +6529,11 @@ size_t co_render_html(unsigned char *out,
             continue;
         }
 
-        /* HTML-escape special characters. */
-        if (*p == '<') {
-            wp += emit_html(wp, wp_end, &emitted, &cs);
-            emitted = cs;
-            if (wp + 4 <= wp_end) { memcpy(wp, "&lt;", 4); wp += 4; }
-            p++;
-            continue;
-        }
-        if (*p == '>') {
-            wp += emit_html(wp, wp_end, &emitted, &cs);
-            emitted = cs;
-            if (wp + 4 <= wp_end) { memcpy(wp, "&gt;", 4); wp += 4; }
-            p++;
-            continue;
-        }
-        if (*p == '&') {
-            wp += emit_html(wp, wp_end, &emitted, &cs);
-            emitted = cs;
-            if (wp + 5 <= wp_end) { memcpy(wp, "&amp;", 5); wp += 5; }
-            p++;
-            continue;
-        }
-        if (*p == '"') {
-            wp += emit_html(wp, wp_end, &emitted, &cs);
-            emitted = cs;
-            if (wp + 6 <= wp_end) { memcpy(wp, "&quot;", 6); wp += 6; }
-            p++;
-            continue;
+        /* Keep room to close the tags. */
+        if (  wp_end - wp < 2 * HTML_MAX_CHANGE
+           && (  !co_cs_equal(&emitted, &normal)
+              || !co_cs_equal(&cs, &normal))) {
+            break;
         }
 
         wp += emit_html(wp, wp_end, &emitted, &cs);
@@ -6617,7 +6553,6 @@ size_t co_render_html(unsigned char *out,
     }
 
     /* Close any open tags. */
-    co_ColorState normal = CO_CS_NORMAL;
     if (!co_cs_equal(&emitted, &normal)) {
         wp += emit_html(wp, wp_end, &emitted, &normal);
     }

@@ -860,7 +860,8 @@ LIBMUX_API size_t co_render_truecolor(unsigned char *out,
  *   <B>/<U>/<I>/<S> for bold/underline/blink/inverse
  *   <COLOR #RRGGBB> for fg, <COLOR #RRGGBB #RRGGBB> for fg+bg
  *   <COLOR BACK=#RRGGBB> for bg only
- * HTML-escapes <, >, &, " in visible text.
+ * Visible text is not escaped.  It is HTML already: html_escape() was used for
+ * text, and the tags of raw_notify_html() must stay.
  * Visible UTF-8 passes through unchanged.
  *
  * Returns bytes written to out.

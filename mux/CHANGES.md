@@ -28,6 +28,11 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
  - `max_preauth_sitecons`, the number of connections from one address which may
    wait at the login screen, is 10 by default.  It was 2.
 
+## Pueblo
+
+ - Players with the HTML and ANSI flags saw tags as text, because the tags were
+   escaped.  This works as in 2.13 again.
+
 ## Full disk
 
  - An attribute that was new while the disk was full was lost at the next start,

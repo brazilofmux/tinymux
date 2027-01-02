@@ -367,6 +367,33 @@ crash => sub {
     check('recursion without a limit does not stop the server', $out =~ /still=1/ && alive(), $out);
 },
 
+pueblo => sub {
+    # A client with HTML gets tags, and many colors do no harm.
+    my $s = login('#1', 'potrzebie');
+    ask($s, '@pcreate Ann=annpassword', '@create Box', 'drop Box');
+    my $ann = login('Ann', 'annpassword');
+    ask($ann, '@set me=html', '@set me=ansi');
+    my $out = ask($ann, 'think [ansi(r,a)]<&');
+    check('text is escaped once', $out =~ m{^<COLOR #[0-9A-F]{6}>a</COLOR>&lt;&amp;\r?\n$}, $out);
+    $out = ask($ann, 'look');
+    check('links are not escaped', $out =~ /<a xch_cmd="look Box">/, $out);
+    for my $what ('r,,b', 'hru,,bi') {
+        my ($one, $two) = split(/,,/, $what);
+        $out = ask($ann, "think [iter(lnum(2000),ansi(switch(mod(##,2),0,$one,$two),x),,@@)]");
+        my @open;
+        my $ok = $out =~ /^</;
+        while ($out =~ m{<(/?)([A-Z]+)[^>]*>}g) {
+            if ($1) {
+                $ok = 0 if !@open || pop(@open) ne $2;
+            } else {
+                push(@open, $2);
+            }
+        }
+        check("2000 colors ($one and $two): all tags are closed", $ok && !@open, substr($out, -200));
+    }
+    check('the game goes on', alive());
+},
+
 access => sub {
     my $s = login('#1', 'potrzebie');
     ask($s, '@pcreate Joe=joepassword', '@pcreate Ann=annpassword', '@dig Den', '@teleport *Joe=Den',
