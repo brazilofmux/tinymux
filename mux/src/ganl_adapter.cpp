@@ -2873,6 +2873,12 @@ void GanlAdapter::handle_email_channel_event(const ganl::IoEvent& event) {
             break;
 
         case ganl::IoEventType::Read:
+            // The greeting can be here before we are told of the connection.
+            // It was ignored then, and the email waited for it in vain.
+            //
+            if (email_channel_->state == EmailChannel::State::Connecting) {
+                email_channel_->state = EmailChannel::State::WaitGreeting;
+            }
             if (!process_email_read_locked()) {
                 // process_email_read_locked handles its own notifications
                 // for protocol errors.  A false return with no state
