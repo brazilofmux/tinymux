@@ -489,7 +489,12 @@ MUX_RESULT CPlatform::PanicRestart(
     UNUSED_PARAMETER(execPath);
     UNUSED_PARAMETER(argv);
     UNUSED_PARAMETER(argc);
-    abort();
+
+    // There is no exec here.  Startmux starts the game again when it sees this
+    // exit code, as after @restart.  _exit() because this may run in the
+    // handler of a signal.
+    //
+    _exit(12345678);
     return MUX_E_FAIL;  // unreachable
 #else
     UNUSED_PARAMETER(execPath);
