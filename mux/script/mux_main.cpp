@@ -760,6 +760,18 @@ public:
     virtual MUX_RESULT ListSiteInfo(dbref player);
     virtual MUX_RESULT GetVersionStrings(const UTF8 **ppVersion,
         const UTF8 **ppShortVer);
+    virtual MUX_RESULT AddLogoutAlias(const UTF8 *, const UTF8 *)
+    {
+        // There is no login screen.
+        //
+        return MUX_S_OK;
+    }
+    virtual MUX_RESULT GetLogoutCmdCount(int *pCount)
+    {
+        if (nullptr == pCount) return MUX_E_INVALIDARG;
+        *pCount = 0;
+        return MUX_S_OK;
+    }
     virtual MUX_RESULT GetInvocationPaths(const UTF8 **ppPidFile,
         const UTF8 **ppLogDir);
 

@@ -4799,6 +4799,11 @@ MUX_RESULT CPlayerSession::AddToPlayerChannels(dbref player)
     return MUX_S_OK;
 }
 
+static void count_connected_desc(dbref, SOCKET, void *context)
+{
+    ++*static_cast<int *>(context);
+}
+
 MUX_RESULT CPlayerSession::AnnounceConnect(dbref player, int numConnections,
     bool isPueblo, bool isSuspect, const UTF8 *host,
     const UTF8 *username, const UTF8 *ipaddr, int *pTimeout,
@@ -4808,9 +4813,10 @@ MUX_RESULT CPlayerSession::AnnounceConnect(dbref player, int numConnections,
     //
     cache_preload_nearby(player, mudconf.cache_preload_depth);
 
-    // Track record player count.
+    // Track record player count.  numConnections is for this player only.
     //
-    int count = numConnections;
+    int count = 0;
+    for_each_connected_desc(count_connected_desc, &count);
     if (mudstate.record_players < count)
     {
         mudstate.record_players = count;

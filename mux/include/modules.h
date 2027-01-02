@@ -1223,6 +1223,14 @@ public:
     //
     virtual MUX_RESULT GetInvocationPaths(const UTF8 **ppPidFile,
         const UTF8 **ppLogDir) = 0;
+
+    // The commands of the login screen (WHO, QUIT, ...) are looked up in the
+    // driver, so the driver also keeps their aliases.  AddLogoutAlias returns
+    // MUX_E_NOTFOUND if there is no command pCommand.
+    //
+    virtual MUX_RESULT AddLogoutAlias(const UTF8 *pAlias,
+        const UTF8 *pCommand) = 0;
+    virtual MUX_RESULT GetLogoutCmdCount(int *pCount) = 0;
 };
 
 // Connection manager — the interface the engine uses to interact with

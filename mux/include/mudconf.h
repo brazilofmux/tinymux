@@ -701,7 +701,6 @@ struct statedata
     std::unordered_map<std::vector<UTF8>, FLAGNAMEENT*, VectorHasher> flag_names_map;
     std::unordered_map<std::vector<UTF8>, FUN*, VectorHasher> builtin_functions;
     std::unordered_map<dbref, FWDLIST*, dbrefHasher> forward_lists;
-    StringPtrMap logout_cmd_htab; /* Logged-out commands hashtable (WHO, etc) */
     DbrefPtrMap  mail_htab;     /* Mail players hashtable */
     DbrefPtrMap  parent_htab;   /* Parent $-command exclusion */
     StringPtrMap player_htab;   /* Player name->number hashtable */

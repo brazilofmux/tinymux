@@ -876,6 +876,9 @@ public:
         const UTF8 **ppShortVer);
     virtual MUX_RESULT GetInvocationPaths(const UTF8 **ppPidFile,
         const UTF8 **ppLogDir);
+    virtual MUX_RESULT AddLogoutAlias(const UTF8 *pAlias,
+        const UTF8 *pCommand);
+    virtual MUX_RESULT GetLogoutCmdCount(int *pCount);
 
     CDriverControl(void);
     virtual ~CDriverControl();
@@ -1138,6 +1141,30 @@ MUX_RESULT CDriverControl::GetVersionStrings(const UTF8 **ppVersion,
     }
     *ppVersion = g_version;
     *ppShortVer = g_short_ver;
+    return MUX_S_OK;
+}
+
+MUX_RESULT CDriverControl::AddLogoutAlias(const UTF8 *pAlias,
+    const UTF8 *pCommand)
+{
+    if (nullptr == pAlias || nullptr == pCommand) return MUX_E_INVALIDARG;
+    size_t n;
+    const UTF8 *p = mux_strupr(pCommand, n);
+    const auto it = g_logout_cmd_htab.find(std::vector<UTF8>(p, p + n));
+    if (it == g_logout_cmd_htab.end())
+    {
+        return MUX_E_NOTFOUND;
+    }
+    void *const cp = it->second;
+    p = mux_strupr(pAlias, n);
+    g_logout_cmd_htab.emplace(std::vector<UTF8>(p, p + n), cp);
+    return MUX_S_OK;
+}
+
+MUX_RESULT CDriverControl::GetLogoutCmdCount(int *pCount)
+{
+    if (nullptr == pCount) return MUX_E_INVALIDARG;
+    *pCount = static_cast<int>(g_logout_cmd_htab.size());
     return MUX_S_OK;
 }
 
