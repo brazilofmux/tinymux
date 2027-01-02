@@ -17,6 +17,17 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
  - A text that was cut while a flatfile was loaded is stored with its end
    marker, and not cut inside a character.
 
+## As in 2.13 again
+
+ - The record number of players counts everybody who is connected.  It counted
+   the connections of one player.
+ - The `logout_cmd_alias` setting works.  It was refused.
+ - The `who` of a channel shows the newest arrival first.
+ - There are blank lines around "You have no mail", and `@list process` shows
+   the process ID.
+ - `max_preauth_sitecons`, the number of connections from one address which may
+   wait at the login screen, is 10 by default.  It was 2.
+
 ## Full disk
 
  - An attribute that was new while the disk was full was lost at the next start,

@@ -77,7 +77,7 @@ shape (guest-code back-edge budget that survives superblocking); the reserved
 | Global fd cap | Yes | `getdtablesize()-7` (`ganl_adapter.cpp:1919`) |
 | Max connected players | Yes, off by default | `max_players`=-1 |
 | Guest restrictions | Yes | pool cap 30, `CA_NO_GUEST` commands |
-| **Per-source-IP connection cap** | **Yes (2026-07-22)** | `max_preauth_sitecons`=2 caps *unauthenticated* connections per source address; authenticated sessions are never counted — see the update below |
+| **Per-source-IP connection cap** | **Yes (2026-07-22)** | `max_preauth_sitecons`=10 caps *unauthenticated* connections per source address; authenticated sessions are never counted — see the update below |
 | **Failed-login throttle per-IP** | **Yes (2026-07-22)** | `login_fail_limit`=10 per `login_fail_period`=60s, token bucket per source (v6 keyed by /64) — see the update below |
 | **Connection-rate limit (churn)** | **Yes (2026-07-22)** | `max_lastsite_cnt`=40 per `min_con_attempt`=60s, token bucket per source — see the update below |
 | **Input rate / backlog cap at read boundary** | **NO — GAP** | see `d->input_size` dead counter; only `d->quota` (command-execution token bucket, 100 +1/s) throttles at *dequeue*, not at the read |
@@ -235,7 +235,7 @@ prompt. Legitimate multi-play authenticates promptly; a slowloris does not
 authenticate at all. So the cap counts only connections **without**
 `DS_CONNECTED`:
 
-- `max_preauth_sitecons` (default **2**, `0`=unlimited, `CA_GOD`/`CA_WIZARD`)
+- `max_preauth_sitecons` (default **10**, was 2 before 2.14.0.14, `0`=unlimited, `CA_GOD`/`CA_WIZARD`)
   — max simultaneous not-yet-authenticated connections from one source address.
 - Checked in the GANL accept path (`ganl_adapter.cpp`) just before the new
   `DESC` joins `g_descriptors_list`, so a refused connection never occupies a

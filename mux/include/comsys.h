@@ -62,9 +62,22 @@ struct comuser
     bool bGagJoinLeave;
     //! Whether the player is currently connected to the MUD
     bool bConnected;
+    //! When the user came, for the order of 'who': the newest is first
+    uint64_t nArrival;
 
     comuser() : who(NOTHING), bUserIsOn(false),
-        ComTitleStatus(true), bGagJoinLeave(false), bConnected(false) {}
+        ComTitleStatus(true), bGagJoinLeave(false), bConnected(false),
+        nArrival(0) {}
+
+    void arrive()
+    {
+        static uint64_t nLast = 0;
+        if (!bConnected)
+        {
+            bConnected = true;
+            nArrival = ++nLast;
+        }
+    }
 };
 
 //! \struct channel

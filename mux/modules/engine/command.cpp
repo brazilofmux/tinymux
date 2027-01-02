@@ -4074,7 +4074,7 @@ static void list_hashstats(const dbref player)
         raw_notify(player, header);
     }
     list_hashstat_abbreviated(player, T("Commands"), static_cast<int>(mudstate.command_htab.size()));
-    list_hashstat_abbreviated(player, T("Logout Cmds"), static_cast<int>(mudstate.logout_cmd_htab.size()));
+    list_hashstat_abbreviated(player, T("Logout Cmds"), conn_bridge_logout_cmd_count());
     list_hashstat_abbreviated(player, T("Functions"), static_cast<int>(mudstate.builtin_functions.size()));;
     list_hashstat_abbreviated(player, T("Flags"), static_cast<int>(mudstate.flag_names_map.size()));;
     list_hashstat_abbreviated(player, T("Powers"), static_cast<int>(mudstate.powers_htab.size()));

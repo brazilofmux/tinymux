@@ -4080,11 +4080,10 @@ void check_mail(dbref player, int folder, bool silent)
     }
     else if (!silent)
     {
-        // Blank lines stay T("") (#1443); prose is M_ without embedded CR (#1419).
+        // raw_notify() sends nothing for an empty text, so the blank lines are
+        // part of this one.
         //
-        raw_notify(player, T(""));
-        raw_notify(player, M_("MAIL: You have no mail."));
-        raw_notify(player, T(""));
+        raw_notify(player, tprintf(T("\r\n%s\r\n"), M_("MAIL: You have no mail.")));
     }
     if (gc > 0)
     {

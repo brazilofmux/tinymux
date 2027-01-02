@@ -174,7 +174,11 @@ void cf_init(void)
     // so it does not accumulate pre-auth sockets; a slowloris holds many
     // half-open ones.  Refusal is transient and self-healing (a slot frees
     // the moment a peer authenticates or conn_timeout reaps it).
-    mudconf.max_preauth_sitecons = 2;
+    //
+    // Two was too few: a household which looks at the login screen with three
+    // clients lost the third one.
+    //
+    mudconf.max_preauth_sitecons = 10;
     // Protocol-detect grace (#1074, #2193).  500ms is not a guess at an RTT
     // -- a WebSocket client's GET rides right behind the handshake's final
     // ACK, so the healthy case needs ~0ms regardless of distance.  What the
@@ -1074,38 +1078,29 @@ static CF_HAND(cf_string_dyn)
 }
 
 // ---------------------------------------------------------------------------
-// cf_alias: define a generic hash table alias.
+// cf_logout_alias: define an alias for a command of the login screen.  The
+// driver keeps these.
 //
-static CF_HAND(cf_alias)
+static CF_HAND(cf_logout_alias)
 {
+    UNUSED_PARAMETER(vp);
     UNUSED_PARAMETER(pExtra);
     UNUSED_PARAMETER(nExtra);
 
     string_token st(str, T(" \t=,"));
     const UTF8* alias = st.parse();
-    UTF8* orig = st.parse();
-
-    if (orig)
+    const UTF8* orig = st.parse();
+    if (!orig)
     {
-        size_t nCased;
-        const UTF8 *pCased = mux_strupr(orig, nCased);
-        auto pMap = reinterpret_cast<StringPtrMap*>(vp);
-        auto it = pMap->find(std::vector<UTF8>(pCased, pCased + nCased));
-        if (it == pMap->end())
-        {
-            cf_log_notfound(player, cmd, T("Entry"), orig);
-            return -1;
-        }
-        void *cp = it->second;
-
-        pCased = mux_strupr(alias, nCased);
-        if (pMap->find(std::vector<UTF8>(pCased, pCased + nCased)) == pMap->end())
-        {
-            pMap->emplace(std::vector<UTF8>(pCased, pCased + nCased), cp);
-        }
-        return 0;
+        return -1;
     }
-    return -1;
+
+    if (!conn_bridge_add_logout_alias(alias, orig))
+    {
+        cf_log_notfound(player, cmd, T("Entry"), orig);
+        return -1;
+    }
+    return 0;
 }
 
 static CF_HAND(cf_attr_name_alias)
@@ -2174,7 +2169,7 @@ static CONFPARM conftable[] =
     {T("log"),                       cf_modify_bits, CA_GOD,    CA_DISABLED, &mudconf.log_options,            logoptions_nametab, 0},
     {T("log_options"),               cf_modify_bits, CA_GOD,    CA_DISABLED, &mudconf.log_info,               logdata_nametab,    0},
     {T("logout_cmd_access"),         cf_ntab_access, CA_GOD,    CA_DISABLED, reinterpret_cast<int *>(logout_cmdtable),          access_nametab,     0},
-    {T("logout_cmd_alias"),          cf_alias,       CA_GOD,    CA_DISABLED, reinterpret_cast<int *>(&mudstate.logout_cmd_htab),nullptr,            0},
+    {T("logout_cmd_alias"),          cf_logout_alias, CA_GOD,   CA_DISABLED, nullptr,                        nullptr,            0},
     {T("look_obey_terse"),           cf_bool,        CA_GOD,    CA_PUBLIC,   reinterpret_cast<int *>(&mudconf.terse_look),      nullptr,            0},
     {T("lua_instruction_limit"),     cf_live_lua_int, CA_GOD,    CA_PUBLIC,   &mudconf.lua_instruction_limit,  nullptr,            0},
     {T("lua_memory_limit"),          cf_live_lua_int, CA_GOD,    CA_PUBLIC,   &mudconf.lua_memory_limit,       nullptr,            0},

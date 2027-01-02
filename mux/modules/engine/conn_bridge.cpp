@@ -50,6 +50,12 @@ void conn_bridge_init(void)
         }
         else
         {
+            int pid = 0;
+            if (MUX_SUCCEEDED(g_pDriverCtl->GetPid(&pid)))
+            {
+                game_pid = pid;
+            }
+
             // Cache the driver's version strings into mudstate so that
             // version() and the JIT VERSION constant resolve.  The live
             // copy moved driver-local (g_version) in fa8761bee, leaving
@@ -489,6 +495,30 @@ NAMETAB *conn_bridge_get_logout_cmdtable(void)
         g_pDriverCtl->GetLogoutCmdtable(&s_pLogoutCmdtable);
     }
     return s_pLogoutCmdtable;
+}
+
+// The commands of the login screen.  False if there is no command pCommand.
+//
+bool conn_bridge_add_logout_alias(const UTF8 *pAlias, const UTF8 *pCommand)
+{
+    // While the configuration file is read, the bridge may not be up yet.
+    //
+    conn_bridge_init();
+
+    // muxscript, for example, has no login screen.
+    //
+    return nullptr == g_pDriverCtl
+        || MUX_SUCCEEDED(g_pDriverCtl->AddLogoutAlias(pAlias, pCommand));
+}
+
+int conn_bridge_logout_cmd_count(void)
+{
+    int n = 0;
+    if (nullptr != g_pDriverCtl)
+    {
+        g_pDriverCtl->GetLogoutCmdCount(&n);
+    }
+    return n;
 }
 
 // ---------------------------------------------------------------------------

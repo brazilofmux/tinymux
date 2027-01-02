@@ -600,6 +600,49 @@ network => sub {
     check('the queue of its owner is kept', $out =~ /think mine/, $out);
 },
 
+screen => sub {
+    # What 2.13 did at the login screen and in lists.
+    my $s = login('#1', 'potrzebie');
+    ask($s, '@pcreate Ann=annpassword', '@pcreate Cid=cidpassword', '@ccreate Pub', 'addcom p=Pub');
+    my $ann = up();
+    until_text($ann, qr/never there/, 1);
+    my $out = ask($ann, 'connect Ann annpassword');
+    check('blank lines around the mail message',
+        $out =~ /(^|\r\n)\r\nMAIL: You have no mail\.\r\n\r\n/, $out);
+    my $cid = login('Cid', 'cidpassword');
+    $out = ask($s, 'WHO');
+    check('the record counts everybody', $out =~ /3 Players logged in, 3 record/, $out);
+
+    ask($cid, 'addcom p=Pub');
+    ask($ann, 'addcom p=Pub');
+    $out = ask($s, 'p who');
+    check('channel who has the newest first', $out =~ /Ann.*Cid.*Wizard/s, $out);
+    print $cid "QUIT\n";
+    until_text($cid, qr/never there/);
+    $cid = login('Cid', 'cidpassword');
+    $out = ask($s, 'p who');
+    check('also after a new connection', $out =~ /Cid.*Ann.*Wizard/s, $out);
+
+    $out = ask($s, '@list process');
+    check('@list process has the process ID', $out =~ /Process ID: +$pid /, $out);
+
+    $out = ask($s, '@admin logout_cmd_alias=BYE QUIT', '@admin logout_cmd_alias=X NOSUCH');
+    check('logout_cmd_alias knows the commands', $out =~ /^Set\..*NOSUCH not found/s, $out);
+    my $new = up();
+    until_text($new, qr/never there/, 1);
+    print $new "WHOIS\n";
+    $out = until_text($new, qr/Players? logged in/, 5);
+    check('an alias from the configuration file', $out =~ /Players? logged in/, $out);
+    print $new "BYE\n";
+    until_text($new, qr/never there/);
+    check('an alias of QUIT', eof($new));
+
+    my @idle = map { up() } 1 .. 10;
+    until_text($idle[-1], qr/never there/, 1);
+    check('ten connections wait at the login screen',
+        10 == grep { print $_ "WHO\n"; until_text($_, qr/Players? logged in/, 3) =~ /Players? logged in/ } @idle);
+},
+
 convert => sub {
     # Checking a flatfile must not change the game.
     my $s = login('#1', 'potrzebie');
@@ -859,6 +902,7 @@ command_quota_max 1000
 mail_server 127.0.0.1
 mail_sendaddr game\@game.invalid
 mail_ehlo game.invalid
+logout_cmd_alias WHOIS WHO
 include alias.conf
 include compat.conf
 END

@@ -237,6 +237,8 @@ extern DRIVER_CONFIG g_dc;
 // From conn_bridge.cpp
 //
 extern void conn_bridge_init(void);
+extern bool conn_bridge_add_logout_alias(const UTF8 *pAlias, const UTF8 *pCommand);
+extern int conn_bridge_logout_cmd_count(void);
 extern void conn_bridge_final(void);
 extern void request_shutdown(void);
 extern bool parse_site_threshold(UTF8 *str, unsigned long *pulThreshold);

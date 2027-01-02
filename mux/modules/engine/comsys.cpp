@@ -590,7 +590,7 @@ void load_comsystem_V5(FILE* fp)
                     {
                         do_joinchannel(user.who, ch);
                     }
-                    user.bConnected = true;
+                    user.arrive();
                 }
             }
         }
@@ -735,7 +735,7 @@ void load_comsystem_V4(FILE* fp)
                     {
                         do_joinchannel(user.who, ch);
                     }
-                    user.bConnected = true;
+                    user.arrive();
                 }
             }
         }
@@ -983,7 +983,7 @@ void load_comsystem_V0123(FILE* fp)
                     {
                         do_joinchannel(user.who, ch);
                     }
-                    user.bConnected = true;
+                    user.arrive();
                 }
             }
         }
@@ -2112,7 +2112,7 @@ void do_joinchannel(const dbref player, struct channel* ch)
         //
         if (UNDEAD(player))
         {
-            cu.bConnected = true;
+            cu.arrive();
         }
 
         auto result = ch->users.emplace(player, std::move(cu));
@@ -2221,10 +2221,18 @@ static void do_comwho_line
 
 void do_comwho(dbref player, struct channel* ch)
 {
-    raw_notify(player, M_("-- Players --"));
+    std::vector<comuser *> users;
     for (auto &kv : ch->users)
     {
-        comuser &user = kv.second;
+        users.push_back(&kv.second);
+    }
+    std::stable_sort(users.begin(), users.end(),
+        [](const comuser *a, const comuser *b) { return a->nArrival > b->nArrival; });
+
+    raw_notify(player, M_("-- Players --"));
+    for (comuser *pUser : users)
+    {
+        comuser &user = *pUser;
         if (isPlayer(user.who))
         {
             if (Connected(user.who)
@@ -2244,9 +2252,9 @@ void do_comwho(dbref player, struct channel* ch)
         }
     }
     raw_notify(player, M_("-- Objects --"));
-    for (auto &kv : ch->users)
+    for (comuser *pUser : users)
     {
-        comuser &user = kv.second;
+        comuser &user = *pUser;
         if (!isPlayer(user.who))
         {
             if (Going(user.who)
@@ -3497,7 +3505,7 @@ static void do_comconnectchannel(dbref player, UTF8* channel, const string &alia
         struct comuser* user = select_user(ch, player);
         if (user)
         {
-            user->bConnected = true;
+            user->arrive();
         }
         else
         {
@@ -5731,7 +5739,7 @@ int sqlite_load_comsys(void)
         {
             do_joinchannel(user.who, ch);
         }
-        user.bConnected = true;
+        user.arrive();
     }))
     {
         clear_runtime_comsys_data();
