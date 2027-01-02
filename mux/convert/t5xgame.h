@@ -1,6 +1,8 @@
 #ifndef _T5XGAME_H_
 #define _T5XGAME_H_
 
+#include <string>
+
 #define T5X_V_MASK      0x000000FFUL
 #define T5X_V_ZONE      0x00000100UL
 #define T5X_V_LINK      0x00000200UL
@@ -22,6 +24,13 @@
 
 #define T5X_MANDFLAGS_V4  (T5X_V_LINK|T5X_V_PARENT|T5X_V_XFLAGS|T5X_V_ZONE|T5X_V_POWERS|T5X_V_3FLAGS|T5X_V_QUOTED|T5X_V_ATRKEY)
 #define T5X_OFLAGS_V4     (T5X_V_DATABASE|T5X_V_ATRNAME|T5X_V_ATRMONEY)
+
+// v5 differs from v4 only in the 24-bit/256 PUA color encoding (per-channel
+// deltas -> fixed two-code-point form).  The mandatory/optional flag sets are
+// unchanged, mirroring the server (MANDFLAGS_V5 == MANDFLAGS_V4).
+//
+#define T5X_MANDFLAGS_V5  T5X_MANDFLAGS_V4
+#define T5X_OFLAGS_V5     T5X_OFLAGS_V4
 
 #define A_USER_START    256     // Start of user-named attributes.
 
@@ -454,6 +463,8 @@ public:
 
     void Write(FILE *fp);
     char *Write(char *p);
+    void Append(std::string &out) const;
+    std::string WriteString() const;
 
     bool ConvertFromP6H(P6H_LOCKEXP *p);
     bool ConvertFromT6H(T6H_LOCKEXP *p);
@@ -496,6 +507,8 @@ public:
     void ConvertToUTF8();
     void ConvertToLatin1();
     void ConvertToRhost();
+    void ConvertToPenn();
+    void ConvertToT6H();
 
     T5X_ATTRNAMEINFO()
     {
@@ -546,6 +559,8 @@ public:
     void ConvertToUTF8();
     void ConvertToLatin1();
     void ConvertToRhost();
+    void ConvertToPenn();
+    void ConvertToT6H();
     void RestrictToColor16();
 
     T5X_ATTRINFO()
@@ -643,7 +658,7 @@ public:
     void SetAttrs(int nAttrCount, vector<T5X_ATTRINFO *> *pvai);
 
     T5X_LOCKEXP *m_ple;
-    void SetDefaultLock(T5X_LOCKEXP *p) { free(m_ple); m_ple = p; }
+    void SetDefaultLock(T5X_LOCKEXP *p) { delete m_ple; m_ple = p; }
 
     void Validate() const;
 
@@ -654,6 +669,8 @@ public:
     void ConvertToUTF8();
     void ConvertToLatin1();
     void ConvertToRhost();
+    void ConvertToPenn();
+    void ConvertToT6H();
     void DowngradeDefaultLock();
     void RestrictToColor16();
 
@@ -729,14 +746,20 @@ public:
     void Write(FILE *fp);
     void Extract(FILE *fp, int dbExtract) const;
 
+    bool Upgrade5();
     bool Upgrade4();
     bool Upgrade3();
     bool Upgrade2();
     bool Downgrade1();
     bool Downgrade2();
     bool Downgrade3();
+    bool Downgrade4();
+
+    void MigrateColor(bool fToV5);
 
     bool DowngradeToRhost();
+    bool DowngradeToPenn();
+    bool DowngradeToT6H();
 
     void ConvertFromP6H();
     void ConvertFromT6H();

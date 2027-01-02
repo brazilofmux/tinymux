@@ -1,6 +1,8 @@
 #ifndef _T6HGAME_H_
 #define _T6HGAME_H_
 
+#include <string>
+
 #define T6H_V_MASK          0x000000ffUL
 #define T6H_V_ZONE          0x00000100UL
 #define T6H_V_LINK          0x00000200UL
@@ -476,6 +478,8 @@ public:
 
     void Write(FILE *fp);
     char *Write(char *p);
+    void Append(std::string &out) const;
+    std::string WriteString() const;
 
     bool ConvertFromP6H(P6H_LOCKEXP *p);
     bool ConvertFromT5X(T5X_LOCKEXP *p);
@@ -660,7 +664,7 @@ public:
     void SetAttrs(int nAttrCount, vector<T6H_ATTRINFO *> *pvai);
 
     T6H_LOCKEXP *m_ple;
-    void SetDefaultLock(T6H_LOCKEXP *p) { free(m_ple); m_ple = p; }
+    void SetDefaultLock(T6H_LOCKEXP *p) { delete m_ple; m_ple = p; }
 
     bool m_fAccessed;
     int  m_iAccessed;
@@ -807,6 +811,12 @@ public:
 extern T6H_GAME g_t6hgame;
 extern int t6hparse();
 extern FILE *t6hin;
+T6H_LOCKEXP *t6hl_ParseKey(char *pKey);
+
+// t6h4.cpp: the flatfile of TinyMUSH 4.
+//
+bool t6h4_IsMagic(const char *pLine);
+void t6h4_Load(FILE *fp);
 
 char *t6h_ConvertAttributeName(const char *);
 

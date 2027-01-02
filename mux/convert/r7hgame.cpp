@@ -1,3 +1,6 @@
+#include <string>
+#include <cstdlib>
+#include <cstring>
 #include "omega.h"
 #include "p6hgame.h"
 #include "t5xgame.h"
@@ -195,132 +198,154 @@ void R7H_LOCKEXP::Write(FILE *fp)
     }
 }
 
-char *R7H_LOCKEXP::Write(char *p)
+void R7H_LOCKEXP::Append(std::string &out) const
 {
     switch (m_op)
     {
     case R7H_LOCKEXP::le_is:
-        *p++ = '=';
+        out.push_back('=');
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[0]->Write(p);
+        m_le[0]->Append(out);
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
         break;
 
     case R7H_LOCKEXP::le_carry:
-        *p++ = '+';
+        out.push_back('+');
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[0]->Write(p);
+        m_le[0]->Append(out);
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
         break;
 
     case R7H_LOCKEXP::le_indirect:
-        *p++ = '@';
+        out.push_back('@');
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[0]->Write(p);
+        m_le[0]->Append(out);
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
         break;
 
     case R7H_LOCKEXP::le_owner:
-        *p++ = '$';
+        out.push_back('$');
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[0]->Write(p);
+        m_le[0]->Append(out);
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
         break;
 
     case R7H_LOCKEXP::le_or:
-        p = m_le[0]->Write(p);
-        *p++ = '|';
-        p = m_le[1]->Write(p);
+        m_le[0]->Append(out);
+        out.push_back('|');
+        m_le[1]->Append(out);
         break;
 
     case R7H_LOCKEXP::le_not:
-        *p++ = '!';
+        out.push_back('!');
         if (  le_and == m_le[0]->m_op
            || le_or == m_le[0]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[0]->Write(p);
+        m_le[0]->Append(out);
         if (  le_and == m_le[0]->m_op
            || le_or == m_le[0]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
         break;
 
     case R7H_LOCKEXP::le_attr:
-        p = m_le[0]->Write(p);
-        *p++ = ':';
-        p = m_le[1]->Write(p);
+        m_le[0]->Append(out);
+        out.push_back(':');
+        m_le[1]->Append(out);
         break;
 
     case R7H_LOCKEXP::le_eval:
-        p = m_le[0]->Write(p);
-        *p++ = '/';
-        p = m_le[1]->Write(p);
+        m_le[0]->Append(out);
+        out.push_back('/');
+        m_le[1]->Append(out);
         break;
 
     case R7H_LOCKEXP::le_and:
         if (le_or == m_le[0]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[0]->Write(p);
+        m_le[0]->Append(out);
         if (le_or == m_le[0]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
-        *p++ = '&';
+        out.push_back('&');
         if (le_or == m_le[1]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[1]->Write(p);
+        m_le[1]->Append(out);
         if (le_or == m_le[1]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
         break;
 
     case R7H_LOCKEXP::le_ref:
-        sprintf(p, "(#%d)", m_dbRef);
-        p += strlen(p);
+        {
+            char tmp[32];
+            snprintf(tmp, sizeof(tmp), "(#%d)", m_dbRef);
+            out += tmp;
+        }
         break;
 
     case R7H_LOCKEXP::le_text:
-        sprintf(p, "%s", m_p[0]);
-        p += strlen(p);
+        out += (m_p[0] ? m_p[0] : "");
         break;
 
     default:
         fprintf(stderr, "%d not recognized.\n", m_op);
         break;
     }
-    return p;
+}
+
+
+std::string R7H_LOCKEXP::WriteString() const
+{
+    std::string out;
+    Append(out);
+    return out;
+}
+
+char *R7H_LOCKEXP::Write(char *p)
+{
+    // Prefer WriteString()/Append for new code (#1077).  This entry point
+    // remains for legacy callers; it still requires a buffer large enough
+    // for the expanded lock text.
+    //
+    std::string s;
+    Append(s);
+    memcpy(p, s.data(), s.size());
+    p[s.size()] = '\0';
+    return p + s.size();
 }
 
 bool R7H_LOCKEXP::ConvertFromP6H(P6H_LOCKEXP *p)
@@ -457,13 +482,25 @@ bool R7H_LOCKEXP::ConvertFromP6H(P6H_LOCKEXP *p)
         break;
 
     case P6H_LOCKEXP::le_true:
-        m_op = R7H_LOCKEXP::le_text;
-        m_p[0] = StringClone("1");
+        // Everybody passes: it has to be #0 or not #0.
+        //
+        m_op = R7H_LOCKEXP::le_or;
+        m_le[0] = new R7H_LOCKEXP;
+        m_le[0]->SetRef(0);
+        m_le[1] = new R7H_LOCKEXP;
+        m_le[1]->SetNot(new R7H_LOCKEXP);
+        m_le[1]->m_le[0]->SetRef(0);
         break;
 
     case P6H_LOCKEXP::le_false:
-        m_op = R7H_LOCKEXP::le_text;
-        m_p[0] = StringClone("0");
+        // Nobody passes: it has to be #0 and not #0.
+        //
+        m_op = R7H_LOCKEXP::le_and;
+        m_le[0] = new R7H_LOCKEXP;
+        m_le[0]->SetRef(0);
+        m_le[1] = new R7H_LOCKEXP;
+        m_le[1]->SetNot(new R7H_LOCKEXP);
+        m_le[1]->m_le[0]->SetRef(0);
         break;
 
     default:
@@ -615,22 +652,36 @@ void R7H_ATTRINFO::EncodeDecode(int dbObjOwner)
         else
         {
             // Encode owner and flags into the attribute text.
+            // Size the heap buffer from prefix + value so long attrs cannot
+            // overflow a fixed stack buffer (was char[65536] + sprintf).
             //
             if (R7H_NOTHING == m_dbOwner)
             {
                 m_dbOwner = dbObjOwner;
             }
 
-            char buffer[65536];
-            sprintf(buffer, "%c%d:%d:", ATR_INFO_CHAR, m_dbOwner, m_iFlags);
-            size_t n = strlen(buffer);
-            sprintf(buffer + n, "%s", m_pValueUnencoded);
+            char prefix[32];
+            int nPrefix = snprintf(prefix, sizeof(prefix), "%c%d:%d:",
+                ATR_INFO_CHAR, m_dbOwner, m_iFlags);
+            if (nPrefix < 0 || (size_t)nPrefix >= sizeof(prefix))
+            {
+                exit(1);
+            }
+            size_t nValue = strlen(m_pValueUnencoded);
+            size_t nNeeded = (size_t)nPrefix + nValue + 1;
+            char *buffer = (char *)malloc(nNeeded);
+            if (NULL == buffer)
+            {
+                exit(1);
+            }
+            memcpy(buffer, prefix, (size_t)nPrefix);
+            memcpy(buffer + nPrefix, m_pValueUnencoded, nValue + 1);
 
             free(m_pAllocated);
-            m_pAllocated = StringClone(buffer);
+            m_pAllocated = buffer;
 
             m_pValueEncoded = m_pAllocated;
-            m_pValueUnencoded = m_pAllocated + n;
+            m_pValueUnencoded = m_pAllocated + nPrefix;
         }
         m_kState = kNone;
     }
@@ -1044,12 +1095,10 @@ void R7H_ATTRINFO::Validate() const
        && m_fIsLock
        && NULL != m_pKeyTree)
     {
-        char buffer[65536];
-        char *p = m_pKeyTree->Write(buffer);
-        *p = '\0';
-        if (strcmp(m_pValueUnencoded, buffer) != 0)
+        std::string lockbuf = m_pKeyTree->WriteString();
+        if (strcmp(m_pValueUnencoded, lockbuf.c_str()) != 0)
         {
-            fprintf(stderr, "WARNING: Re-generated lock key '%s' does not agree with parsed key '%s'.\n", buffer, m_pValueUnencoded);
+            fprintf(stderr, "WARNING: Re-generated lock key '%s' does not agree with parsed key '%s'.\n", lockbuf.c_str(), m_pValueUnencoded);
         }
     }
 }
@@ -1506,7 +1555,10 @@ static struct
 
 static NameMask p6h_attr_flags[] =
 {
+    { "no_command",     R7H_AF_NOPROG   },
     { "private",        R7H_AF_PRIVATE  },
+    { "no_inherit",     R7H_AF_PRIVATE  },
+    { "regexp",         R7H_AF_REGEXP   },
     { "no_clone",       R7H_AF_NOCLONE  },
     { "wizard",         R7H_AF_WIZARD   },
     { "visual",         R7H_AF_VISUAL   },
@@ -1516,7 +1568,10 @@ static NameMask p6h_attr_flags[] =
     { "internal",       R7H_AF_INTERNAL },
 };
 
-static char *EncodeAttrValue(int iObjOwner, int iAttrOwner, int iAttrFlags, char *pValue)
+// #1077: size from prefix + value; growable static buffer (callers
+// StringClone immediately).  Avoids stack sprintf into 64 KiB.
+//
+static const char *EncodeAttrValue(int iObjOwner, int iAttrOwner, int iAttrFlags, const char *pValue)
 {
     // If using the default owner and flags (almost all attributes will),
     // just store the string.
@@ -1534,8 +1589,31 @@ static char *EncodeAttrValue(int iObjOwner, int iAttrOwner, int iAttrFlags, char
     {
         iAttrOwner = iObjOwner;
     }
-    static char buffer[65536];
-    sprintf(buffer, "%c%d:%d:%s", ATR_INFO_CHAR, iAttrOwner, iAttrFlags, pValue);
+
+    char prefix[64];
+    int nPrefix = snprintf(prefix, sizeof(prefix), "%c%d:%d:",
+        ATR_INFO_CHAR, iAttrOwner, iAttrFlags);
+    if (nPrefix < 0 || (size_t)nPrefix >= sizeof(prefix))
+    {
+        exit(1);
+    }
+    size_t nValue = strlen(pValue ? pValue : "");
+    size_t nNeeded = (size_t)nPrefix + nValue + 1;
+
+    static char *buffer = NULL;
+    static size_t capacity = 0;
+    if (nNeeded > capacity)
+    {
+        char *nbuf = static_cast<char *>(realloc(buffer, nNeeded));
+        if (NULL == nbuf)
+        {
+            exit(1);
+        }
+        buffer = nbuf;
+        capacity = nNeeded;
+    }
+    memcpy(buffer, prefix, (size_t)nPrefix);
+    memcpy(buffer + nPrefix, pValue ? pValue : "", nValue + 1);
     return buffer;
 }
 
@@ -1571,10 +1649,10 @@ void R7H_GAME::ConvertFromP6H()
                         {
                             // This is a known name, but it doesn't have the
                             // same meaning. Rename it.
+                            // #1087: size from strlen — was char[100] + sprintf.
                             //
-                            char buffer[100];
-                            sprintf(buffer, "X%s", pAttrName);
-                            AttrNames[StringClone(buffer)] = iNextAttr;
+                            std::string renamed = std::string("X") + (pAttrName ? pAttrName : "");
+                            AttrNames[StringClone(renamed.c_str())] = iNextAttr;
                             AttrNamesKnown[StringClone(pAttrName)] = iNextAttr;
                             iNextAttr++;
                         }
@@ -1589,12 +1667,12 @@ void R7H_GAME::ConvertFromP6H()
     }
 
     // Add attribute names
+    // #1087: size from name length — was char[256] + sprintf.
     //
     for (map<const char *, int, ltstr>::iterator it = AttrNames.begin(); it != AttrNames.end(); ++it)
     {
-        char buffer[256];
-        sprintf(buffer, "%d:%s", 0, it->first);
-        AddNumAndName(it->second, StringClone(buffer));
+        std::string encoded = std::string("0:") + (it->first ? it->first : "");
+        AddNumAndName(it->second, StringClone(encoded.c_str()));
     }
     SetNextAttr(iNextAttr);
 
@@ -1662,7 +1740,11 @@ void R7H_GAME::ConvertFromP6H()
         if (it->second->m_fZone)
         {
             vector<int> *pvz = new vector<int>;
-            pvz->push_back(it->second->m_dbZone);
+            if (-1 != it->second->m_dbZone)
+            {
+                pvz->push_back(it->second->m_dbZone);
+            }
+            pvz->push_back(-1);
             poi->SetZones(pvz);
         }
         if (it->second->m_fPennies)
@@ -1692,7 +1774,7 @@ void R7H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_flags1)/sizeof(p6h_convert_obj_flags1[0]); i++)
             {
-                if (NULL != strcasestr(pFlags, p6h_convert_obj_flags1[i].pName))
+                if (HasWord(pFlags, p6h_convert_obj_flags1[i].pName))
                 {
                     flags1 |= p6h_convert_obj_flags1[i].mask;
                 }
@@ -1702,7 +1784,7 @@ void R7H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_flags2)/sizeof(p6h_convert_obj_flags2[0]); i++)
             {
-                if (NULL != strcasestr(pFlags, p6h_convert_obj_flags2[i].pName))
+                if (HasWord(pFlags, p6h_convert_obj_flags2[i].pName))
                 {
                     flags2 |= p6h_convert_obj_flags2[i].mask;
                 }
@@ -1712,7 +1794,7 @@ void R7H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_flags3)/sizeof(p6h_convert_obj_flags3[0]); i++)
             {
-                if (NULL != strcasestr(pFlags, p6h_convert_obj_flags3[i].pName))
+                if (HasWord(pFlags, p6h_convert_obj_flags3[i].pName))
                 {
                     flags3 |= p6h_convert_obj_flags3[i].mask;
                 }
@@ -1722,7 +1804,7 @@ void R7H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_flags4)/sizeof(p6h_convert_obj_flags4[0]); i++)
             {
-                if (NULL != strcasestr(pFlags, p6h_convert_obj_flags4[i].pName))
+                if (HasWord(pFlags, p6h_convert_obj_flags4[i].pName))
                 {
                     flags4 |= p6h_convert_obj_flags4[i].mask;
                 }
@@ -1730,7 +1812,7 @@ void R7H_GAME::ConvertFromP6H()
 
             // KEEPALIVE flag is special.
             //
-            if (NULL != strcasestr(pFlags, "KEEPALIVE"))
+            if (HasWord(pFlags, "KEEPALIVE"))
             {
                 toggles2 |= R7H_TOG_KEEPALIVE;
             }
@@ -1745,7 +1827,7 @@ void R7H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_toggles1)/sizeof(p6h_convert_obj_toggles1[0]); i++)
             {
-                if (NULL != strcasestr(pPowers, p6h_convert_obj_toggles1[i].pName))
+                if (HasWord(pPowers, p6h_convert_obj_toggles1[i].pName))
                 {
                     toggles1 |= p6h_convert_obj_toggles1[i].mask;
                 }
@@ -1755,7 +1837,7 @@ void R7H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_toggles2)/sizeof(p6h_convert_obj_toggles2[0]); i++)
             {
-                if (NULL != strcasestr(pPowers, p6h_convert_obj_toggles2[i].pName))
+                if (HasWord(pPowers, p6h_convert_obj_toggles2[i].pName))
                 {
                     toggles2 |= p6h_convert_obj_toggles2[i].mask;
                 }
@@ -1765,7 +1847,7 @@ void R7H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_toggles3)/sizeof(p6h_convert_obj_toggles3[0]); i++)
             {
-                if (NULL != strcasestr(pPowers, p6h_convert_obj_toggles3[i].pName))
+                if (HasWord(pPowers, p6h_convert_obj_toggles3[i].pName))
                 {
                     toggles3 |= p6h_convert_obj_toggles3[i].mask;
                 }
@@ -1775,7 +1857,7 @@ void R7H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_toggles4)/sizeof(p6h_convert_obj_toggles4[0]); i++)
             {
-                if (NULL != strcasestr(pPowers, p6h_convert_obj_toggles4[i].pName))
+                if (HasWord(pPowers, p6h_convert_obj_toggles4[i].pName))
                 {
                     toggles4 |= p6h_convert_obj_toggles4[i].mask;
                 }
@@ -1785,7 +1867,7 @@ void R7H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_toggles5)/sizeof(p6h_convert_obj_toggles5[0]); i++)
             {
-                if (NULL != strcasestr(pPowers, p6h_convert_obj_toggles5[i].pName))
+                if (HasWord(pPowers, p6h_convert_obj_toggles5[i].pName))
                 {
                     toggles5 |= p6h_convert_obj_toggles5[i].mask;
                 }
@@ -1795,7 +1877,7 @@ void R7H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_toggles6)/sizeof(p6h_convert_obj_toggles6[0]); i++)
             {
-                if (NULL != strcasestr(pPowers, p6h_convert_obj_toggles6[i].pName))
+                if (HasWord(pPowers, p6h_convert_obj_toggles6[i].pName))
                 {
                     toggles6 |= p6h_convert_obj_toggles6[i].mask;
                 }
@@ -1805,7 +1887,7 @@ void R7H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_toggles7)/sizeof(p6h_convert_obj_toggles7[0]); i++)
             {
-                if (NULL != strcasestr(pPowers, p6h_convert_obj_toggles7[i].pName))
+                if (HasWord(pPowers, p6h_convert_obj_toggles7[i].pName))
                 {
                     toggles7 |= p6h_convert_obj_toggles7[i].mask;
                 }
@@ -1815,7 +1897,7 @@ void R7H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_toggles8)/sizeof(p6h_convert_obj_toggles8[0]); i++)
             {
-                if (NULL != strcasestr(pPowers, p6h_convert_obj_toggles8[i].pName))
+                if (HasWord(pPowers, p6h_convert_obj_toggles8[i].pName))
                 {
                     toggles8 |= p6h_convert_obj_toggles8[i].mask;
                 }
@@ -1823,15 +1905,15 @@ void R7H_GAME::ConvertFromP6H()
 
             // Immortal, Builder, and Guest powers are special.
             //
-            if (NULL != strcasestr(pPowers, "Immortal"))
+            if (HasWord(pPowers, "Immortal"))
             {
                 flags1 |= R7H_IMMORTAL;
             }
-            if (NULL != strcasestr(pPowers, "Builder"))
+            if (HasWord(pPowers, "Builder"))
             {
                 flags2 |= R7H_BUILDER;
             }
-            if (NULL != strcasestr(pPowers, "Guest"))
+            if (HasWord(pPowers, "Guest"))
             {
                 flags2 |= R7H_GUEST_FLAG;
             }
@@ -1839,6 +1921,7 @@ void R7H_GAME::ConvertFromP6H()
         poi->SetFlags1(flags1);
         poi->SetFlags2(flags2);
         poi->SetFlags3(flags3);
+        poi->SetFlags4(flags4);
         poi->SetToggles1(toggles1);
         poi->SetToggles2(toggles2);
         poi->SetToggles3(toggles3);
@@ -1922,12 +2005,12 @@ void R7H_GAME::ConvertFromP6H()
                     int iAttrFlags = 0;
                     for (int i = 0; i < sizeof(p6h_attr_flags)/sizeof(p6h_attr_flags[0]); i++)
                     {
-                        if (strcasecmp(p6h_attr_flags[i].pName, pAttrFlags) == 0)
+                        if (HasWord(pAttrFlags, p6h_attr_flags[i].pName))
                         {
                             iAttrFlags |= p6h_attr_flags[i].mask;
                         }
                     }
-                    char *pEncodedAttrValue = EncodeAttrValue(poi->m_dbOwner, (*itAttr)->m_dbOwner, iAttrFlags, (*itAttr)->m_pValue);
+                    const char *pEncodedAttrValue = EncodeAttrValue(poi->m_dbOwner, (*itAttr)->m_dbOwner, iAttrFlags, (*itAttr)->m_pValue);
                     char *pAttrName = r7h_ConvertAttributeName((*itAttr)->m_pName);
                     map<const char *, int , ltstr>::iterator itFound = AttrNamesKnown.find(pAttrName);
                     if (itFound != AttrNamesKnown.end())
@@ -1936,9 +2019,8 @@ void R7H_GAME::ConvertFromP6H()
                         int iNum = AttrNamesKnown[pAttrName];
                         if (R7H_A_PASS == iNum)
                         {
-                            char buffer[200];
-                            sprintf(buffer, "$P6H$$%s", (*itAttr)->m_pValue);
-                            pEncodedAttrValue = EncodeAttrValue(poi->m_dbOwner, (*itAttr)->m_dbOwner, iAttrFlags, buffer);
+                            std::string passbuf = std::string("$P6H$$") + ((*itAttr)->m_pValue ? (*itAttr)->m_pValue : "");
+                            pEncodedAttrValue = EncodeAttrValue(poi->m_dbOwner, (*itAttr)->m_dbOwner, iAttrFlags, passbuf.c_str());
                             pai->SetNumAndValue(AttrNamesKnown[pAttrName], StringClone(pEncodedAttrValue));
                         }
                         else
@@ -1959,6 +2041,12 @@ void R7H_GAME::ConvertFromP6H()
                     }
                     free(pAttrName);
                 }
+            }
+            if (NULL != poi->m_pvai)
+            {
+                // Keep the times which were added above.
+                //
+                pvai->insert(pvai->end(), poi->m_pvai->begin(), poi->m_pvai->end());
             }
             if (0 < pvai->size())
             {
@@ -1986,7 +2074,12 @@ void R7H_GAME::ConvertFromP6H()
                         }
                     }
 
-                    if (fFound)
+                    if (  !fFound
+                       || iLock < 0)
+                    {
+                        fprintf(stderr, "WARNING: '%s' lock on #%d has no counterpart.\n", (*itLock)->m_pType, it->first);
+                    }
+                    else
                     {
                         R7H_LOCKEXP *pLock = new R7H_LOCKEXP;
                         if (pLock->ConvertFromP6H((*itLock)->m_pKeyTree))
@@ -1997,14 +2090,12 @@ void R7H_GAME::ConvertFromP6H()
                             }
                             else
                             {
-                                char buffer[65536];
-                                char *p = pLock->Write(buffer);
-                                *p = '\0';
+                                std::string lockbuf = pLock->WriteString();
 
                                 // Add it.
                                 //
                                 R7H_ATTRINFO *pai = new R7H_ATTRINFO;
-                                pai->SetNumAndValue(iLock, StringClone(buffer));
+                                pai->SetNumAndValue(iLock, StringClone(lockbuf.c_str()));
 
                                 if (NULL == poi->m_pvai)
                                 {
@@ -2038,15 +2129,16 @@ void R7H_GAME::ConvertFromP6H()
         }
     }
 
-    // Release memory that we allocated.
+    // Release memory that we allocated.  These keys came from StringClone()
+    // (malloc), so free() them -- delete would be an allocator mismatch.
     //
     for (map<const char *, int, ltstr>::iterator it = AttrNames.begin(); it != AttrNames.end(); ++it)
     {
-        delete it->first;
+        free(const_cast<char *>(it->first));
     }
     for (map<const char *, int, ltstr>::iterator it = AttrNamesKnown.begin(); it != AttrNamesKnown.end(); ++it)
     {
-        delete it->first;
+        free(const_cast<char *>(it->first));
     }
 
     SetSizeHint(dbRefMax+1);
@@ -2360,6 +2452,10 @@ static int convert_t5x_attr_flags(int f)
     {
         g |= R7H_AF_NOPARSE;
     }
+    if (f & T5X_AF_REGEXP)
+    {
+        g |= R7H_AF_REGEXP;
+    }
     return g;
 }
 
@@ -2627,7 +2723,11 @@ void R7H_GAME::ConvertFromT5X()
         if (it->second->m_fZone)
         {
             vector<int> *pvz = new vector<int>;
-            pvz->push_back(it->second->m_dbZone);
+            if (-1 != it->second->m_dbZone)
+            {
+                pvz->push_back(it->second->m_dbZone);
+            }
+            pvz->push_back(-1);
             poi->SetZones(pvz);
         }
         if (it->second->m_fPennies)
@@ -2694,21 +2794,10 @@ void R7H_GAME::ConvertFromT5X()
                    && convert_t5x_attr_num((*itAttr)->m_iNum, &iNum))
                 {
                     int iAttrFlags = convert_t5x_attr_flags((*itAttr)->m_iFlags);
-                    char *pEncodedAttrValue = EncodeAttrValue(
+                    const char *pEncodedAttrValue = EncodeAttrValue(
                         it->second->m_fOwner ? it->second->m_dbOwner : -1,
                         (*itAttr)->m_dbOwner, iAttrFlags,
                         (*itAttr)->m_pValueUnencoded);
-
-                    // Handle password attribute.
-                    //
-                    if (T5X_A_PASS == (*itAttr)->m_iNum)
-                    {
-                        char buffer[200];
-                        sprintf(buffer, "$P6H$$%s", (*itAttr)->m_pValueUnencoded);
-                        pEncodedAttrValue = EncodeAttrValue(
-                            it->second->m_fOwner ? it->second->m_dbOwner : -1,
-                            (*itAttr)->m_dbOwner, iAttrFlags, buffer);
-                    }
 
                     R7H_ATTRINFO *pai = new R7H_ATTRINFO;
                     pai->SetNumAndValue(iNum, StringClone(pEncodedAttrValue));

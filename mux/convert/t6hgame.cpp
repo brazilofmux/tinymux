@@ -1,3 +1,5 @@
+#include <string>
+#include <cstring>
 #include "omega.h"
 #include "t6hgame.h"
 #include "p6hgame.h"
@@ -229,132 +231,154 @@ void T6H_LOCKEXP::Write(FILE *fp)
     }
 }
 
-char *T6H_LOCKEXP::Write(char *p)
+void T6H_LOCKEXP::Append(std::string &out) const
 {
     switch (m_op)
     {
     case T6H_LOCKEXP::le_is:
-        *p++ = '=';
+        out.push_back('=');
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[0]->Write(p);
+        m_le[0]->Append(out);
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
         break;
 
     case T6H_LOCKEXP::le_carry:
-        *p++ = '+';
+        out.push_back('+');
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[0]->Write(p);
+        m_le[0]->Append(out);
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
         break;
 
     case T6H_LOCKEXP::le_indirect:
-        *p++ = '@';
+        out.push_back('@');
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[0]->Write(p);
+        m_le[0]->Append(out);
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
         break;
 
     case T6H_LOCKEXP::le_owner:
-        *p++ = '$';
+        out.push_back('$');
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[0]->Write(p);
+        m_le[0]->Append(out);
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
         break;
 
     case T6H_LOCKEXP::le_or:
-        p = m_le[0]->Write(p);
-        *p++ = '|';
-        p = m_le[1]->Write(p);
+        m_le[0]->Append(out);
+        out.push_back('|');
+        m_le[1]->Append(out);
         break;
 
     case T6H_LOCKEXP::le_not:
-        *p++ = '!';
+        out.push_back('!');
         if (  le_and == m_le[0]->m_op
            || le_or == m_le[0]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[0]->Write(p);
+        m_le[0]->Append(out);
         if (  le_and == m_le[0]->m_op
            || le_or == m_le[0]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
         break;
 
     case T6H_LOCKEXP::le_attr:
-        p = m_le[0]->Write(p);
-        *p++ = ':';
-        p = m_le[1]->Write(p);
+        m_le[0]->Append(out);
+        out.push_back(':');
+        m_le[1]->Append(out);
         break;
 
     case T6H_LOCKEXP::le_eval:
-        p = m_le[0]->Write(p);
-        *p++ = '/';
-        p = m_le[1]->Write(p);
+        m_le[0]->Append(out);
+        out.push_back('/');
+        m_le[1]->Append(out);
         break;
 
     case T6H_LOCKEXP::le_and:
         if (le_or == m_le[0]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[0]->Write(p);
+        m_le[0]->Append(out);
         if (le_or == m_le[0]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
-        *p++ = '&';
+        out.push_back('&');
         if (le_or == m_le[1]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[1]->Write(p);
+        m_le[1]->Append(out);
         if (le_or == m_le[1]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
         break;
 
     case T6H_LOCKEXP::le_ref:
-        sprintf(p, "(#%d)", m_dbRef);
-        p += strlen(p);
+        {
+            char tmp[32];
+            snprintf(tmp, sizeof(tmp), "(#%d)", m_dbRef);
+            out += tmp;
+        }
         break;
 
     case T6H_LOCKEXP::le_text:
-        sprintf(p, "%s", m_p[0]);
-        p += strlen(p);
+        out += (m_p[0] ? m_p[0] : "");
         break;
 
     default:
         fprintf(stderr, "%d not recognized.\n", m_op);
         break;
     }
-    return p;
+}
+
+
+std::string T6H_LOCKEXP::WriteString() const
+{
+    std::string out;
+    Append(out);
+    return out;
+}
+
+char *T6H_LOCKEXP::Write(char *p)
+{
+    // Prefer WriteString()/Append for new code (#1077).  This entry point
+    // remains for legacy callers; it still requires a buffer large enough
+    // for the expanded lock text.
+    //
+    std::string s;
+    Append(s);
+    memcpy(p, s.data(), s.size());
+    p[s.size()] = '\0';
+    return p + s.size();
 }
 
 bool T6H_LOCKEXP::ConvertFromP6H(P6H_LOCKEXP *p)
@@ -491,13 +515,25 @@ bool T6H_LOCKEXP::ConvertFromP6H(P6H_LOCKEXP *p)
         break;
 
     case P6H_LOCKEXP::le_true:
-        m_op = T6H_LOCKEXP::le_text;
-        m_p[0] = StringClone("1");
+        // Everybody passes: it has to be #0 or not #0.
+        //
+        m_op = T6H_LOCKEXP::le_or;
+        m_le[0] = new T6H_LOCKEXP;
+        m_le[0]->SetRef(0);
+        m_le[1] = new T6H_LOCKEXP;
+        m_le[1]->SetNot(new T6H_LOCKEXP);
+        m_le[1]->m_le[0]->SetRef(0);
         break;
 
     case P6H_LOCKEXP::le_false:
-        m_op = T6H_LOCKEXP::le_text;
-        m_p[0] = StringClone("0");
+        // Nobody passes: it has to be #0 and not #0.
+        //
+        m_op = T6H_LOCKEXP::le_and;
+        m_le[0] = new T6H_LOCKEXP;
+        m_le[0]->SetRef(0);
+        m_le[1] = new T6H_LOCKEXP;
+        m_le[1]->SetNot(new T6H_LOCKEXP);
+        m_le[1]->m_le[0]->SetRef(0);
         break;
 
     default:
@@ -509,19 +545,18 @@ bool T6H_LOCKEXP::ConvertFromP6H(P6H_LOCKEXP *p)
 
 const char *ConvertT5XValue(char *pValue)
 {
-    static char buffer[65536];
+    // By the time ConvertFromT5X() runs, the source has been downgraded to a
+    // v2 (Latin-1, raw-ANSI-color) flatfile, and TinyMUSH stores 8-bit Latin-1,
+    // so pass the bytes through unchanged.  (The old code mapped every byte
+    // >= 0x7F to '?', needlessly discarding accented Latin-1 characters; color
+    // already survives because it is plain-ASCII ANSI escapes by this point.)
+    //
+    static char buffer[2*LBUF_SIZE];
     char *p = buffer;
-    while ('\0' != *pValue)
+    while (  '\0' != *pValue
+          && p < buffer + sizeof(buffer) - 1)
     {
-        if (*pValue < 0x7F)
-        {
-            *p++ = *pValue;
-        }
-        else
-        {
-            *p++ = '?';
-        }
-        pValue++;
+        *p++ = *pValue++;
     }
     *p = '\0';
     return buffer;
@@ -529,17 +564,25 @@ const char *ConvertT5XValue(char *pValue)
 
 const char *ConvertT5XAttrName(char *pName)
 {
-    static char buffer[65536];
-    char *p = buffer;
-    while (  '\0' != *pName
-          && isdigit(*pName))
+    // #1879 residual: was static char[65536] with no end check.  Encoded
+    // names from SetNumFlagsAndName can now exceed 64 KiB (flags + ':' +
+    // lexer-max name).  Build into a heap-backed string; caller StringClones
+    // the result immediately, so a static std::string is fine for the
+    // single-threaded converter.
+    //
+    static std::string out;
+    out.clear();
+    if (nullptr == pName)
     {
-        *p++ = *pName++;
+        return out.c_str();
     }
-    if  (  '\0' != *pName
-        && ':' == *pName)
+    while ('\0' != *pName && isdigit(static_cast<unsigned char>(*pName)))
     {
-        *p++ = *pName++;
+        out.push_back(*pName++);
+    }
+    if ('\0' != *pName && ':' == *pName)
+    {
+        out.push_back(*pName++);
     }
     bool fFirst = true;
     while ('\0' != *pName)
@@ -549,17 +592,16 @@ const char *ConvertT5XAttrName(char *pName)
            || (  !fFirst
               && !t6h_AttrNameSet[(unsigned char)*pName]))
         {
-            *p++ = 'X';
+            out.push_back('X');
         }
         else
         {
-            *p++ = *pName;
+            out.push_back(*pName);
         }
         fFirst = false;
         pName++;
     }
-    *p = '\0';
-    return buffer;
+    return out.c_str();
 }
 
 bool T6H_LOCKEXP::ConvertFromT5X(T5X_LOCKEXP *p)
@@ -701,14 +743,18 @@ void T6H_ATTRNAMEINFO::SetNumFlagsAndName(int iNum, int iFlags, char *pName)
     m_iNum = iNum;
     m_iFlags = iFlags;
 
-    char buffer[65536];
-    sprintf(buffer, "%d:", m_iFlags);
-    size_t n = strlen(buffer);
-    sprintf(buffer + n, "%s", pName);
+    // #1879: size from prefix + name length — was char[65536] + sprintf, which
+    // overflowed when pName approached the 64 KiB lexer limit (same family as
+    // #1087).
+    //
+    char prefix[32];
+    sprintf(prefix, "%d:", m_iFlags);
+    const size_t nPrefix = strlen(prefix);
+    std::string encoded = std::string(prefix) + (pName ? pName : "");
     free(pName);
 
-    m_pNameEncoded   = StringClone(buffer);
-    m_pNameUnencoded = m_pNameEncoded + n;
+    m_pNameEncoded   = StringClone(encoded.c_str());
+    m_pNameUnencoded = m_pNameEncoded + nPrefix;
 }
 
 void T6H_ATTRNAMEINFO::SetNumAndName(int iNum, char *pName)
@@ -926,22 +972,36 @@ void T6H_ATTRINFO::EncodeDecode(int dbObjOwner)
         else
         {
             // Encode owner and flags into the attribute text.
+            // Size the heap buffer from prefix + value so long attrs cannot
+            // overflow a fixed stack buffer (was char[65536] + sprintf).
             //
             if (T6H_NOTHING == m_dbOwner)
             {
                 m_dbOwner = dbObjOwner;
             }
 
-            char buffer[65536];
-            sprintf(buffer, "%c%d:%d:", ATR_INFO_CHAR, m_dbOwner, m_iFlags);
-            size_t n = strlen(buffer);
-            sprintf(buffer + n, "%s", m_pValueUnencoded);
+            char prefix[32];
+            int nPrefix = snprintf(prefix, sizeof(prefix), "%c%d:%d:",
+                ATR_INFO_CHAR, m_dbOwner, m_iFlags);
+            if (nPrefix < 0 || (size_t)nPrefix >= sizeof(prefix))
+            {
+                exit(1);
+            }
+            size_t nValue = strlen(m_pValueUnencoded);
+            size_t nNeeded = (size_t)nPrefix + nValue + 1;
+            char *buffer = (char *)malloc(nNeeded);
+            if (NULL == buffer)
+            {
+                exit(1);
+            }
+            memcpy(buffer, prefix, (size_t)nPrefix);
+            memcpy(buffer + nPrefix, m_pValueUnencoded, nValue + 1);
 
             free(m_pAllocated);
-            m_pAllocated = StringClone(buffer);
+            m_pAllocated = buffer;
 
             m_pValueEncoded = m_pAllocated;
-            m_pValueUnencoded = m_pAllocated + n;
+            m_pValueUnencoded = m_pAllocated + nPrefix;
         }
         m_kState = kNone;
     }
@@ -1352,12 +1412,10 @@ void T6H_ATTRINFO::Validate() const
        && m_fIsLock
        && NULL != m_pKeyTree)
     {
-        char buffer[65536];
-        char *p = m_pKeyTree->Write(buffer);
-        *p = '\0';
-        if (strcmp(m_pValueUnencoded, buffer) != 0)
+        std::string lockbuf = m_pKeyTree->WriteString();
+        if (strcmp(m_pValueUnencoded, lockbuf.c_str()) != 0)
         {
-            fprintf(stderr, "WARNING: Re-generated lock key '%s' does not agree with parsed key '%s'.\n", buffer, m_pValueUnencoded);
+            fprintf(stderr, "WARNING: Re-generated lock key '%s' does not agree with parsed key '%s'.\n", lockbuf.c_str(), m_pValueUnencoded);
         }
     }
 }
@@ -1497,6 +1555,12 @@ void T6H_GAME::Write(FILE *fp)
     }
     for (map<int, T6H_OBJECTINFO *, lti>::iterator it = m_mObjects.begin(); it != m_mObjects.end(); ++it)
     {
+        if ((m_flags & T6H_V_CREATETIME) == 0)
+        {
+            // The reader expects this field only with the flag.
+            //
+            it->second->m_fCreated = false;
+        }
         it->second->Write(fp, (m_flags & T6H_V_ATRKEY) == 0, m_fExtraEscapes);
     }
 
@@ -1809,8 +1873,9 @@ static struct
 
 static NameMask p6h_attr_flags[] =
 {
-    { "no_command",     T6H_AF_NOCMD    },
+    { "no_command",     T6H_AF_NOPROG   },
     { "private",        T6H_AF_PRIVATE  },
+    { "no_inherit",     T6H_AF_PRIVATE  },
     { "no_clone",       T6H_AF_NOCLONE  },
     { "wizard",         T6H_AF_WIZARD   },
     { "visual",         T6H_AF_VISUAL   },
@@ -1860,10 +1925,10 @@ void T6H_GAME::ConvertFromP6H()
                         {
                             // This is a known name, but it doesn't have the
                             // same meaning. Rename it.
+                            // #1087: size from strlen — was char[100] + sprintf.
                             //
-                            char buffer[100];
-                            sprintf(buffer, "X%s", pAttrName);
-                            AttrNames[StringClone(buffer)] = iNextAttr;
+                            std::string renamed = std::string("X") + (pAttrName ? pAttrName : "");
+                            AttrNames[StringClone(renamed.c_str())] = iNextAttr;
                             AttrNamesKnown[StringClone(pAttrName)] = iNextAttr;
                             iNextAttr++;
                         }
@@ -1878,12 +1943,12 @@ void T6H_GAME::ConvertFromP6H()
     }
 
     // Add attribute names
+    // #1087: size from name length — was char[256] + sprintf.
     //
     for (map<const char *, int, ltstr>::iterator it = AttrNames.begin(); it != AttrNames.end(); ++it)
     {
-        char buffer[256];
-        sprintf(buffer, "%d:%s", 0, it->first);
-        AddNumAndName(it->second, StringClone(buffer));
+        std::string encoded = std::string("0:") + (it->first ? it->first : "");
+        AddNumAndName(it->second, StringClone(encoded.c_str()));
     }
     SetNextAttr(iNextAttr);
 
@@ -1969,7 +2034,7 @@ void T6H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_flags1)/sizeof(p6h_convert_obj_flags1[0]); i++)
             {
-                if (NULL != strcasestr(pFlags, p6h_convert_obj_flags1[i].pName))
+                if (HasWord(pFlags, p6h_convert_obj_flags1[i].pName))
                 {
                     flags1 |= p6h_convert_obj_flags1[i].mask;
                 }
@@ -1979,7 +2044,7 @@ void T6H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_flags2)/sizeof(p6h_convert_obj_flags2[0]); i++)
             {
-                if (NULL != strcasestr(pFlags, p6h_convert_obj_flags2[i].pName))
+                if (HasWord(pFlags, p6h_convert_obj_flags2[i].pName))
                 {
                     flags2 |= p6h_convert_obj_flags2[i].mask;
                 }
@@ -1997,7 +2062,7 @@ void T6H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_powers1)/sizeof(p6h_convert_obj_powers1[0]); i++)
             {
-                if (NULL != strcasestr(pPowers, p6h_convert_obj_powers1[i].pName))
+                if (HasWord(pPowers, p6h_convert_obj_powers1[i].pName))
                 {
                     powers1 |= p6h_convert_obj_powers1[i].mask;
                 }
@@ -2007,7 +2072,7 @@ void T6H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_powers2)/sizeof(p6h_convert_obj_powers2[0]); i++)
             {
-                if (NULL != strcasestr(pPowers, p6h_convert_obj_powers2[i].pName))
+                if (HasWord(pPowers, p6h_convert_obj_powers2[i].pName))
                 {
                     powers2 |= p6h_convert_obj_powers2[i].mask;
                 }
@@ -2015,7 +2080,7 @@ void T6H_GAME::ConvertFromP6H()
 
             // Immortal power is special.
             //
-            if (NULL != strcasestr(pPowers, "Immortal"))
+            if (HasWord(pPowers, "Immortal"))
             {
                 flags1 |= 0x00200000;
             }
@@ -2064,7 +2129,7 @@ void T6H_GAME::ConvertFromP6H()
                     int iAttrFlags = 0;
                     for (int i = 0; i < sizeof(p6h_attr_flags)/sizeof(p6h_attr_flags[0]); i++)
                     {
-                        if (strcasecmp(p6h_attr_flags[i].pName, pAttrFlags) == 0)
+                        if (HasWord(pAttrFlags, p6h_attr_flags[i].pName))
                         {
                             iAttrFlags |= p6h_attr_flags[i].mask;
                         }
@@ -2077,9 +2142,8 @@ void T6H_GAME::ConvertFromP6H()
                         int iNum = AttrNamesKnown[pAttrName];
                         if (T6H_A_PASS == iNum)
                         {
-                            char buffer[200];
-                            sprintf(buffer, "$P6H$$%s", (*itAttr)->m_pValue);
-                            pai->SetNumOwnerFlagsAndValue(AttrNamesKnown[pAttrName], (*itAttr)->m_dbOwner, iAttrFlags, StringClone(buffer));
+                            std::string passbuf = std::string("$P6H$$") + ((*itAttr)->m_pValue ? (*itAttr)->m_pValue : "");
+                                                        pai->SetNumOwnerFlagsAndValue(AttrNamesKnown[pAttrName], (*itAttr)->m_dbOwner, iAttrFlags, StringClone(passbuf.c_str()));
                         }
                         else
                         {
@@ -2126,7 +2190,12 @@ void T6H_GAME::ConvertFromP6H()
                         }
                     }
 
-                    if (fFound)
+                    if (  !fFound
+                       || iLock < 0)
+                    {
+                        fprintf(stderr, "WARNING: '%s' lock on #%d has no counterpart.\n", (*itLock)->m_pType, it->first);
+                    }
+                    else
                     {
                         T6H_LOCKEXP *pLock = new T6H_LOCKEXP;
                         if (pLock->ConvertFromP6H((*itLock)->m_pKeyTree))
@@ -2137,14 +2206,12 @@ void T6H_GAME::ConvertFromP6H()
                             }
                             else
                             {
-                                char buffer[65536];
-                                char *p = pLock->Write(buffer);
-                                *p = '\0';
+                                std::string lockbuf = pLock->WriteString();
 
                                 // Add it.
                                 //
                                 T6H_ATTRINFO *pai = new T6H_ATTRINFO;
-                                pai->SetNumAndValue(iLock, StringClone(buffer));
+                                pai->SetNumAndValue(iLock, StringClone(lockbuf.c_str()));
 
                                 if (NULL == poi->m_pvai)
                                 {
@@ -2178,15 +2245,16 @@ void T6H_GAME::ConvertFromP6H()
         }
     }
 
-    // Release memory that we allocated.
+    // Release memory that we allocated.  These keys came from StringClone()
+    // (malloc), so free() them -- delete would be an allocator mismatch.
     //
     for (map<const char *, int, ltstr>::iterator it = AttrNames.begin(); it != AttrNames.end(); ++it)
     {
-        delete it->first;
+        free(const_cast<char *>(it->first));
     }
     for (map<const char *, int, ltstr>::iterator it = AttrNamesKnown.begin(); it != AttrNamesKnown.end(); ++it)
     {
-        delete it->first;
+        free(const_cast<char *>(it->first));
     }
 
     SetSizeHint(dbRefMax+1);
@@ -2585,6 +2653,16 @@ void T6H_GAME::ConvertFromT5X()
                             poi->SetModified(t);
                         }
                     }
+                    else if (T5X_A_CREATED == (*itAttr)->m_iNum)
+                    {
+                        // Written only by a version with V_CREATETIME.
+                        //
+                        time_t t;
+                        if (ConvertTimeString((*itAttr)->m_pValueUnencoded, &t))
+                        {
+                            poi->SetCreated(t);
+                        }
+                    }
                     else if (T5X_A_LOCK == (*itAttr)->m_iNum)
                     {
                         T6H_LOCKEXP *ple = new T6H_LOCKEXP;
@@ -2890,13 +2968,17 @@ static bool ScanForFragment(const char *p, bool fEval, int &iFragment, size_t &n
 
 static char *EncodeSubstitutions(char *pValue, bool &fNeedEval)
 {
-    static char buffer[65536];
+    // Substitution can expand the input up to ~2x (e.g. '%' -> "\%"), so a
+    // 2*LBUF buffer holds any lexer-capped (<=LBUF) value.  On overflow, stop
+    // at a clean boundary and warn rather than silently dropping data.
+    //
+    static char buffer[2*LBUF_SIZE];
     char *q = buffer;
+    char *qEnd = buffer + sizeof(buffer) - 1;
     char *p = pValue;
     bool fEval = false;
 
-    while (  '\0' != *p
-          && q < buffer + sizeof(buffer) - 1)
+    while ('\0' != *p)
     {
         int iFragment;
         size_t nSkip;
@@ -2908,71 +2990,81 @@ static char *EncodeSubstitutions(char *pValue, bool &fNeedEval)
                 fEval = true;
                 p = pValue;
                 q = buffer;
+                continue;
             }
-            else
+            size_t ncpy = fragments[iFragment].nSubstitution;
+            if (q + ncpy > qEnd)
             {
-                size_t ncpy = fragments[iFragment].nSubstitution;
-                size_t nskp = fragments[iFragment].nFragment;
-                if (q + ncpy < buffer + sizeof(buffer) - 1)
-                {
-                    memcpy(q, fragments[iFragment].pSubstitution, ncpy);
-                    q += ncpy;
-                }
-                p += nskp;
+                break;
             }
+            memcpy(q, fragments[iFragment].pSubstitution, ncpy);
+            q += ncpy;
+            p += fragments[iFragment].nFragment;
         }
         else
         {
-            if (q + nSkip < buffer + sizeof(buffer) - 1)
+            if (q + nSkip > qEnd)
             {
-                memcpy(q, p, nSkip);
-                q += nSkip;
+                break;
             }
+            memcpy(q, p, nSkip);
+            q += nSkip;
             p += nSkip;
         }
     }
     *q = '\0';
+    if ('\0' != *p)
+    {
+        fprintf(stderr, "WARNING: attribute value truncated during extraction (exceeds %u bytes).\n",
+                (unsigned int)(sizeof(buffer) - 1));
+    }
     fNeedEval = fEval;
     return buffer;
 }
 
 static char *StripColor(char *pValue)
 {
-    static char buffer[65536];
+    static char buffer[2*LBUF_SIZE];
     char *q = buffer;
+    char *qEnd = buffer + sizeof(buffer) - 1;
     char *p = pValue;
     bool fEval = false;
 
-    while (  '\0' != *p
-          && q < buffer + sizeof(buffer) - 1)
+    while ('\0' != *p)
     {
         int iFragment;
         size_t nSkip;
         if (ScanForFragment(p, fEval, iFragment, nSkip))
         {
-            size_t nskp = fragments[iFragment].nFragment;
             if (fragments[iFragment].fColor)
             {
                 size_t ncpy = fragments[iFragment].nSubstitution;
-                if (q + ncpy < buffer + sizeof(buffer) - 1)
+                if (q + ncpy > qEnd)
                 {
-                    memcpy(q, fragments[iFragment].pSubstitution, ncpy);
-                    q += ncpy;
+                    break;
                 }
+                memcpy(q, fragments[iFragment].pSubstitution, ncpy);
+                q += ncpy;
             }
-            p += nskp;
+            p += fragments[iFragment].nFragment;
         }
         else
         {
-            if (q + nSkip < buffer + sizeof(buffer) - 1)
+            if (q + nSkip > qEnd)
             {
-                memcpy(q, p, nSkip);
-                q += nSkip;
+                break;
             }
+            memcpy(q, p, nSkip);
+            q += nSkip;
             p += nSkip;
         }
     }
     *q = '\0';
+    if ('\0' != *p)
+    {
+        fprintf(stderr, "WARNING: attribute value truncated during extraction (exceeds %u bytes).\n",
+                (unsigned int)(sizeof(buffer) - 1));
+    }
     return buffer;
 }
 
@@ -3245,11 +3337,9 @@ void T6H_OBJECTINFO::Extract(FILE *fp) const
 
     if (NULL != m_ple)
     {
-        char buffer[65536];
-        char *p = m_ple->Write(buffer);
-        *p = '\0';
+        std::string lockbuf = m_ple->WriteString();
 
-        fprintf(fp, "@lock/DefaultLock %s=%s\n", pStrippedObjName, p);
+        fprintf(fp, "@lock/DefaultLock %s=%s\n", pStrippedObjName, lockbuf.c_str());
     }
 
     // Extract attribute values.

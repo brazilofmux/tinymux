@@ -1,5 +1,9 @@
+#include <string>
+#include <cstring>
 #include "omega.h"
 #include "t5xgame.h"
+
+#include <math.h>
 #include "p6hgame.h"
 #include "t6hgame.h"
 #include "r7hgame.h"
@@ -225,132 +229,154 @@ void T5X_LOCKEXP::Write(FILE *fp)
     }
 }
 
-char *T5X_LOCKEXP::Write(char *p)
+void T5X_LOCKEXP::Append(std::string &out) const
 {
     switch (m_op)
     {
     case T5X_LOCKEXP::le_is:
-        *p++ = '=';
+        out.push_back('=');
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[0]->Write(p);
+        m_le[0]->Append(out);
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
         break;
 
     case T5X_LOCKEXP::le_carry:
-        *p++ = '+';
+        out.push_back('+');
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[0]->Write(p);
+        m_le[0]->Append(out);
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
         break;
 
     case T5X_LOCKEXP::le_indirect:
-        *p++ = '@';
+        out.push_back('@');
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[0]->Write(p);
+        m_le[0]->Append(out);
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
         break;
 
     case T5X_LOCKEXP::le_owner:
-        *p++ = '$';
+        out.push_back('$');
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[0]->Write(p);
+        m_le[0]->Append(out);
         if (le_ref != m_le[0]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
         break;
 
     case T5X_LOCKEXP::le_or:
-        p = m_le[0]->Write(p);
-        *p++ = '|';
-        p = m_le[1]->Write(p);
+        m_le[0]->Append(out);
+        out.push_back('|');
+        m_le[1]->Append(out);
         break;
 
     case T5X_LOCKEXP::le_not:
-        *p++ = '!';
+        out.push_back('!');
         if (  le_and == m_le[0]->m_op
            || le_or == m_le[0]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[0]->Write(p);
+        m_le[0]->Append(out);
         if (  le_and == m_le[0]->m_op
            || le_or == m_le[0]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
         break;
 
     case T5X_LOCKEXP::le_attr:
-        p = m_le[0]->Write(p);
-        *p++ = ':';
-        p = m_le[1]->Write(p);
+        m_le[0]->Append(out);
+        out.push_back(':');
+        m_le[1]->Append(out);
         break;
 
     case T5X_LOCKEXP::le_eval:
-        p = m_le[0]->Write(p);
-        *p++ = '/';
-        p = m_le[1]->Write(p);
+        m_le[0]->Append(out);
+        out.push_back('/');
+        m_le[1]->Append(out);
         break;
 
     case T5X_LOCKEXP::le_and:
         if (le_or == m_le[0]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[0]->Write(p);
+        m_le[0]->Append(out);
         if (le_or == m_le[0]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
-        *p++ = '&';
+        out.push_back('&');
         if (le_or == m_le[1]->m_op)
         {
-            *p++ = '(';
+            out.push_back('(');
         }
-        p = m_le[1]->Write(p);
+        m_le[1]->Append(out);
         if (le_or == m_le[1]->m_op)
         {
-            *p++ = ')';
+            out.push_back(')');
         }
         break;
 
     case T5X_LOCKEXP::le_ref:
-        sprintf(p, "(#%d)", m_dbRef);
-        p += strlen(p);
+        {
+            char tmp[32];
+            snprintf(tmp, sizeof(tmp), "(#%d)", m_dbRef);
+            out += tmp;
+        }
         break;
 
     case T5X_LOCKEXP::le_text:
-        sprintf(p, "%s", m_p[0]);
-        p += strlen(p);
+        out += (m_p[0] ? m_p[0] : "");
         break;
 
     default:
         fprintf(stderr, "%d not recognized.\n", m_op);
         break;
     }
-    return p;
+}
+
+
+std::string T5X_LOCKEXP::WriteString() const
+{
+    std::string out;
+    Append(out);
+    return out;
+}
+
+char *T5X_LOCKEXP::Write(char *p)
+{
+    // Prefer WriteString()/Append for new code (#1077).  This entry point
+    // remains for legacy callers; it still requires a buffer large enough
+    // for the expanded lock text.
+    //
+    std::string s;
+    Append(s);
+    memcpy(p, s.data(), s.size());
+    p[s.size()] = '\0';
+    return p + s.size();
 }
 
 bool T5X_LOCKEXP::ConvertFromP6H(P6H_LOCKEXP *p)
@@ -487,13 +513,25 @@ bool T5X_LOCKEXP::ConvertFromP6H(P6H_LOCKEXP *p)
         break;
 
     case P6H_LOCKEXP::le_true:
-        m_op = T5X_LOCKEXP::le_text;
-        m_p[0] = StringClone("1");
+        // Everybody passes: it has to be #0 or not #0.
+        //
+        m_op = T5X_LOCKEXP::le_or;
+        m_le[0] = new T5X_LOCKEXP;
+        m_le[0]->SetRef(0);
+        m_le[1] = new T5X_LOCKEXP;
+        m_le[1]->SetNot(new T5X_LOCKEXP);
+        m_le[1]->m_le[0]->SetRef(0);
         break;
 
     case P6H_LOCKEXP::le_false:
-        m_op = T5X_LOCKEXP::le_text;
-        m_p[0] = StringClone("0");
+        // Nobody passes: it has to be #0 and not #0.
+        //
+        m_op = T5X_LOCKEXP::le_and;
+        m_le[0] = new T5X_LOCKEXP;
+        m_le[0]->SetRef(0);
+        m_le[1] = new T5X_LOCKEXP;
+        m_le[1]->SetNot(new T5X_LOCKEXP);
+        m_le[1]->m_le[0]->SetRef(0);
         break;
 
     default:
@@ -774,14 +812,18 @@ void T5X_ATTRNAMEINFO::SetNumFlagsAndName(int iNum, int iFlags, char *pName)
     m_iNum = iNum;
     m_iFlags = iFlags;
 
-    char buffer[65536];
-    sprintf(buffer, "%d:", m_iFlags);
-    size_t n = strlen(buffer);
-    sprintf(buffer + n, "%s", pName);
+    // #1879: size from prefix + name length — was char[65536] + sprintf, which
+    // overflowed when pName approached the 64 KiB lexer limit (same family as
+    // #1087).
+    //
+    char prefix[32];
+    sprintf(prefix, "%d:", m_iFlags);
+    const size_t nPrefix = strlen(prefix);
+    std::string encoded = std::string(prefix) + (pName ? pName : "");
     free(pName);
 
-    m_pNameEncoded   = StringClone(buffer);
-    m_pNameUnencoded = m_pNameEncoded + n;
+    m_pNameEncoded   = StringClone(encoded.c_str());
+    m_pNameUnencoded = m_pNameEncoded + nPrefix;
 }
 
 void T5X_ATTRNAMEINFO::SetNumAndName(int iNum, char *pName)
@@ -995,22 +1037,36 @@ void T5X_ATTRINFO::EncodeDecode(int dbObjOwner)
         else
         {
             // Encode owner and flags into the attribute text.
+            // Size the heap buffer from prefix + value so long attrs cannot
+            // overflow a fixed stack buffer (was char[65536] + sprintf).
             //
             if (T5X_NOTHING == m_dbOwner)
             {
                 m_dbOwner = dbObjOwner;
             }
 
-            char buffer[65536];
-            sprintf(buffer, "%c%d:%d:", ATR_INFO_CHAR, m_dbOwner, m_iFlags);
-            size_t n = strlen(buffer);
-            sprintf(buffer + n, "%s", m_pValueUnencoded);
+            char prefix[32];
+            int nPrefix = snprintf(prefix, sizeof(prefix), "%c%d:%d:",
+                ATR_INFO_CHAR, m_dbOwner, m_iFlags);
+            if (nPrefix < 0 || (size_t)nPrefix >= sizeof(prefix))
+            {
+                exit(1);
+            }
+            size_t nValue = strlen(m_pValueUnencoded);
+            size_t nNeeded = (size_t)nPrefix + nValue + 1;
+            char *buffer = (char *)malloc(nNeeded);
+            if (NULL == buffer)
+            {
+                exit(1);
+            }
+            memcpy(buffer, prefix, (size_t)nPrefix);
+            memcpy(buffer + nPrefix, m_pValueUnencoded, nValue + 1);
 
             free(m_pAllocated);
-            m_pAllocated = StringClone(buffer);
+            m_pAllocated = buffer;
 
             m_pValueEncoded = m_pAllocated;
-            m_pValueUnencoded = m_pAllocated + n;
+            m_pValueUnencoded = m_pAllocated + nPrefix;
         }
         m_kState = kNone;
     }
@@ -1134,9 +1190,9 @@ void T5X_GAME::ValidateFlags() const
 
     int ver = (m_flags & T5X_V_MASK);
     fprintf(stderr, "INFO: Flatfile version is %d\n", ver);
-    if (ver < 1 || 4 < ver)
+    if (ver < 1 || 5 < ver)
     {
-        fprintf(stderr, "WARNING: Expecting version to be between 1 and 4.\n");
+        fprintf(stderr, "WARNING: Expecting version to be between 1 and 5.\n");
     }
     flags &= ~T5X_V_MASK;
     int tflags = flags;
@@ -1173,6 +1229,11 @@ void T5X_GAME::ValidateFlags() const
             && (flags & T5X_MANDFLAGS_V4) != T5X_MANDFLAGS_V4)
     {
         fprintf(stderr, "WARNING: Not all mandatory flags for v4 are present.\n");
+    }
+    else if (  5 == ver
+            && (flags & T5X_MANDFLAGS_V5) != T5X_MANDFLAGS_V5)
+    {
+        fprintf(stderr, "WARNING: Not all mandatory flags for v5 are present.\n");
     }
 
     // Validate that this is a flatfile and not a structure file.
@@ -1400,12 +1461,10 @@ void T5X_ATTRINFO::Validate() const
        && m_fIsLock
        && NULL != m_pKeyTree)
     {
-        char buffer[65536];
-        char *p = m_pKeyTree->Write(buffer);
-        *p = '\0';
-        if (strcmp(m_pValueUnencoded, buffer) != 0)
+        std::string lockbuf = m_pKeyTree->WriteString();
+        if (strcmp(m_pValueUnencoded, lockbuf.c_str()) != 0)
         {
-            fprintf(stderr, "WARNING: Re-generated lock key '%s' does not agree with parsed key '%s'.\n", buffer, m_pValueUnencoded);
+            fprintf(stderr, "WARNING: Re-generated lock key '%s' does not agree with parsed key '%s'.\n", lockbuf.c_str(), m_pValueUnencoded);
         }
     }
 }
@@ -1863,8 +1922,9 @@ static struct
 
 static NameMask p6h_attr_flags[] =
 {
-    { "no_command",     T5X_AF_NOCMD    },
+    { "no_command",     T5X_AF_NOPROG   },
     { "private",        T5X_AF_PRIVATE  },
+    { "no_inherit",     T5X_AF_PRIVATE  },
     { "no_clone",       T5X_AF_NOCLONE  },
     { "wizard",         T5X_AF_WIZARD   },
     { "visual",         T5X_AF_VISUAL   },
@@ -1878,9 +1938,15 @@ static NameMask p6h_attr_flags[] =
     { "noname",         T5X_AF_NONAME   },
 };
 
+static const UTF8 *ConvertColorFromPennMarkup(const char *pString);
+
 void T5X_GAME::ConvertFromP6H()
 {
-    SetFlags(T5X_MANDFLAGS_V2 | 2);
+    // v3: UTF-8 text with PUA color (PennMUSH's \x02c..\x03 markup is decoded to
+    // PUA below).  v3's mandatory flags add V_ATRKEY (lock-as-attribute); the
+    // default locks are moved to A_LOCK at the end of this function.
+    //
+    SetFlags(T5X_MANDFLAGS_V3 | 3);
 
     // Build internal attribute names.
     //
@@ -1910,10 +1976,10 @@ void T5X_GAME::ConvertFromP6H()
                         {
                             // This is a known name, but it doesn't have the
                             // same meaning. Rename it.
+                            // #1087: size from strlen — was char[100] + sprintf.
                             //
-                            char buffer[100];
-                            sprintf(buffer, "X%s", pAttrName);
-                            AttrNames[StringClone(buffer)] = iNextAttr;
+                            std::string renamed = std::string("X") + (pAttrName ? pAttrName : "");
+                            AttrNames[StringClone(renamed.c_str())] = iNextAttr;
                             AttrNamesKnown[StringClone(pAttrName)] = iNextAttr;
                             iNextAttr++;
                         }
@@ -1928,12 +1994,12 @@ void T5X_GAME::ConvertFromP6H()
     }
 
     // Add attribute names
+    // #1087: size from name length — was char[256] + sprintf.
     //
     for (map<const char *, int, ltstr>::iterator it = AttrNames.begin(); it != AttrNames.end(); ++it)
     {
-        char buffer[256];
-        sprintf(buffer, "%d:%s", 0, it->first);
-        AddNumAndName(it->second, StringClone(buffer));
+        std::string encoded = std::string("0:") + (it->first ? it->first : "");
+        AddNumAndName(it->second, StringClone(encoded.c_str()));
     }
     SetNextAttr(iNextAttr);
 
@@ -1952,7 +2018,7 @@ void T5X_GAME::ConvertFromP6H()
         int iType = p6h_convert_type[it->second->m_iType];
 
         poi->SetRef(it->first);
-        poi->SetName(StringClone(it->second->m_pName));
+        poi->SetName(StringClone((char *)ConvertColorFromPennMarkup(it->second->m_pName)));
         if (it->second->m_fLocation)
         {
             int iLocation = it->second->m_dbLocation;
@@ -1986,6 +2052,16 @@ void T5X_GAME::ConvertFromP6H()
                 break;
             }
         }
+        else
+        {
+            // V_LINK is mandatory (in T5X_MANDFLAGS_V3): an object with no
+            // exits/home in the source must still carry a link field, or the
+            // t5x reader desyncs and drops the rest of the database (same class
+            // of bug as the R7H fix).  The m_fExits branch above always sets a
+            // link; this else covers the link-less object.
+            //
+            poi->SetLink(T5X_NOTHING);
+        }
         if (it->second->m_fNext)
         {
             poi->SetNext(it->second->m_dbNext);
@@ -1998,9 +2074,15 @@ void T5X_GAME::ConvertFromP6H()
         {
             poi->SetOwner(it->second->m_dbOwner);
         }
+        // V_ZONE is mandatory: write NOTHING (-1) when the source had no zone.
+        //
         if (it->second->m_fZone)
         {
             poi->SetZone(it->second->m_dbZone);
+        }
+        else
+        {
+            poi->SetZone(T5X_NOTHING);
         }
         if (it->second->m_fPennies)
         {
@@ -2019,7 +2101,7 @@ void T5X_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_flags1)/sizeof(p6h_convert_obj_flags1[0]); i++)
             {
-                if (NULL != strcasestr(pFlags, p6h_convert_obj_flags1[i].pName))
+                if (HasWord(pFlags, p6h_convert_obj_flags1[i].pName))
                 {
                     flags1 |= p6h_convert_obj_flags1[i].mask;
                 }
@@ -2029,7 +2111,7 @@ void T5X_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_flags2)/sizeof(p6h_convert_obj_flags2[0]); i++)
             {
-                if (NULL != strcasestr(pFlags, p6h_convert_obj_flags2[i].pName))
+                if (HasWord(pFlags, p6h_convert_obj_flags2[i].pName))
                 {
                     flags2 |= p6h_convert_obj_flags2[i].mask;
                 }
@@ -2047,7 +2129,7 @@ void T5X_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_powers1)/sizeof(p6h_convert_obj_powers1[0]); i++)
             {
-                if (NULL != strcasestr(pPowers, p6h_convert_obj_powers1[i].pName))
+                if (HasWord(pPowers, p6h_convert_obj_powers1[i].pName))
                 {
                     powers1 |= p6h_convert_obj_powers1[i].mask;
                 }
@@ -2057,7 +2139,7 @@ void T5X_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_powers2)/sizeof(p6h_convert_obj_powers2[0]); i++)
             {
-                if (NULL != strcasestr(pPowers, p6h_convert_obj_powers2[i].pName))
+                if (HasWord(pPowers, p6h_convert_obj_powers2[i].pName))
                 {
                     powers2 |= p6h_convert_obj_powers2[i].mask;
                 }
@@ -2065,7 +2147,7 @@ void T5X_GAME::ConvertFromP6H()
 
             // Immortal power is special.
             //
-            if (NULL != strcasestr(pPowers, "Immortal"))
+            if (HasWord(pPowers, "Immortal"))
             {
                 flags1 |= T5X_IMMORTAL;
             }
@@ -2152,7 +2234,7 @@ void T5X_GAME::ConvertFromP6H()
                     int iAttrFlags = 0;
                     for (int i = 0; i < sizeof(p6h_attr_flags)/sizeof(p6h_attr_flags[0]); i++)
                     {
-                        if (strcasecmp(p6h_attr_flags[i].pName, pAttrFlags) == 0)
+                        if (HasWord(pAttrFlags, p6h_attr_flags[i].pName))
                         {
                             iAttrFlags |= p6h_attr_flags[i].mask;
                         }
@@ -2165,13 +2247,15 @@ void T5X_GAME::ConvertFromP6H()
                         int iNum = AttrNamesKnown[pAttrName];
                         if (T5X_A_PASS == iNum)
                         {
-                            char buffer[200];
-                            sprintf(buffer, "$P6H$$%s", (*itAttr)->m_pValue);
-                            pai->SetNumOwnerFlagsAndValue(AttrNamesKnown[pAttrName], (*itAttr)->m_dbOwner, iAttrFlags, StringClone(buffer));
+                            // A password which begins with '$' came from here.
+                            //
+                            const char *pPass = (*itAttr)->m_pValue ? (*itAttr)->m_pValue : "";
+                            std::string passbuf = std::string('$' == pPass[0] ? "" : "$P6H$$") + pPass;
+                                                        pai->SetNumOwnerFlagsAndValue(AttrNamesKnown[pAttrName], (*itAttr)->m_dbOwner, iAttrFlags, StringClone(passbuf.c_str()));
                         }
                         else
                         {
-                            pai->SetNumOwnerFlagsAndValue(AttrNamesKnown[pAttrName], (*itAttr)->m_dbOwner, iAttrFlags, StringClone((*itAttr)->m_pValue));
+                            pai->SetNumOwnerFlagsAndValue(AttrNamesKnown[pAttrName], (*itAttr)->m_dbOwner, iAttrFlags, StringClone((char *)ConvertColorFromPennMarkup((*itAttr)->m_pValue)));
                         }
                         pvai->push_back(pai);
                     }
@@ -2181,12 +2265,18 @@ void T5X_GAME::ConvertFromP6H()
                         if (itFound != AttrNames.end())
                         {
                             T5X_ATTRINFO *pai = new T5X_ATTRINFO;
-                            pai->SetNumOwnerFlagsAndValue(AttrNames[pAttrName], (*itAttr)->m_dbOwner, iAttrFlags, StringClone((*itAttr)->m_pValue));
+                            pai->SetNumOwnerFlagsAndValue(AttrNames[pAttrName], (*itAttr)->m_dbOwner, iAttrFlags, StringClone((char *)ConvertColorFromPennMarkup((*itAttr)->m_pValue)));
                             pvai->push_back(pai);
                         }
                     }
                     free(pAttrName);
                 }
+            }
+            if (NULL != poi->m_pvai)
+            {
+                // Keep the times which were added above.
+                //
+                pvai->insert(pvai->end(), poi->m_pvai->begin(), poi->m_pvai->end());
             }
             if (0 < pvai->size())
             {
@@ -2214,7 +2304,12 @@ void T5X_GAME::ConvertFromP6H()
                         }
                     }
 
-                    if (fFound)
+                    if (  !fFound
+                       || iLock < 0)
+                    {
+                        fprintf(stderr, "WARNING: '%s' lock on #%d has no counterpart.\n", (*itLock)->m_pType, it->first);
+                    }
+                    else
                     {
                         T5X_LOCKEXP *pLock = new T5X_LOCKEXP;
                         if (pLock->ConvertFromP6H((*itLock)->m_pKeyTree))
@@ -2225,14 +2320,12 @@ void T5X_GAME::ConvertFromP6H()
                             }
                             else
                             {
-                                char buffer[65536];
-                                char *p = pLock->Write(buffer);
-                                *p = '\0';
+                                std::string lockbuf = pLock->WriteString();
 
                                 // Add it.
                                 //
                                 T5X_ATTRINFO *pai = new T5X_ATTRINFO;
-                                pai->SetNumAndValue(iLock, StringClone(buffer));
+                                pai->SetNumAndValue(iLock, StringClone(lockbuf.c_str()));
 
                                 if (NULL == poi->m_pvai)
                                 {
@@ -2266,15 +2359,22 @@ void T5X_GAME::ConvertFromP6H()
         }
     }
 
-    // Release memory that we allocated.
+    // Release memory that we allocated.  These keys came from StringClone()
+    // (malloc), so free() them -- delete would be an allocator mismatch.
     //
     for (map<const char *, int, ltstr>::iterator it = AttrNames.begin(); it != AttrNames.end(); ++it)
     {
-        delete it->first;
+        free(const_cast<char *>(it->first));
     }
     for (map<const char *, int, ltstr>::iterator it = AttrNamesKnown.begin(); it != AttrNamesKnown.end(); ++it)
     {
-        delete it->first;
+        free(const_cast<char *>(it->first));
+    }
+
+    // v3 keeps the default lock in the A_LOCK attribute, not the header.
+    for (map<int, T5X_OBJECTINFO *, lti>::iterator ito = m_mObjects.begin(); ito != m_mObjects.end(); ++ito)
+    {
+        ito->second->UpgradeDefaultLock();
     }
 
     SetSizeHint(dbRefMax+1);
@@ -2607,9 +2707,18 @@ void T5X_GAME::ConvertFromT6H()
         {
             poi->SetExits(it->second->m_dbExits);
         }
+        // V_LINK is mandatory (in T5X_MANDFLAGS_V2): every object must carry a
+        // link field; write NOTHING (-1) when the source had none, or the t5x
+        // reader desyncs at the first link-less object and silently drops the
+        // rest of the database (same class of bug as the R7H fix below).
+        //
         if (it->second->m_fLink)
         {
             poi->SetLink(it->second->m_dbLink);
+        }
+        else
+        {
+            poi->SetLink(T5X_NOTHING);
         }
         if (it->second->m_fNext)
         {
@@ -2623,9 +2732,15 @@ void T5X_GAME::ConvertFromT6H()
         {
             poi->SetOwner(it->second->m_dbOwner);
         }
+        // V_ZONE is mandatory: write NOTHING (-1) when the source had no zone.
+        //
         if (it->second->m_fZone)
         {
             poi->SetZone(it->second->m_dbZone);
+        }
+        else
+        {
+            poi->SetZone(T5X_NOTHING);
         }
         if (it->second->m_fPennies)
         {
@@ -2754,6 +2869,12 @@ void T5X_GAME::ConvertFromT6H()
                         pvai->push_back(pai);
                     }
                 }
+            }
+            if (NULL != poi->m_pvai)
+            {
+                // Keep the times which were added above.
+                //
+                pvai->insert(pvai->end(), poi->m_pvai->begin(), poi->m_pvai->end());
             }
             if (0 < pvai->size())
             {
@@ -3196,6 +3317,10 @@ int convert_r7h_attr_flags(int f)
     {
         g |= T5X_AF_NOPARSE;
     }
+    if (f & R7H_AF_REGEXP)
+    {
+        g |= T5X_AF_REGEXP;
+    }
 
     return g;
 }
@@ -3294,9 +3419,15 @@ int convert_r7h_power2(int f2)
     return g;
 }
 
+static const UTF8 *ConvertColorFromRhostSoftcode(const char *pString);
+
 void T5X_GAME::ConvertFromR7H()
 {
-    SetFlags(T5X_MANDFLAGS_V2 | 2);
+    // v3: UTF-8 text with PUA color (RhostMUSH's in-band %c color is decoded to
+    // PUA below).  v3's mandatory flags add V_ATRKEY (lock-as-attribute); the
+    // default locks are moved to A_LOCK at the end of this function.
+    //
+    SetFlags(T5X_MANDFLAGS_V3 | 3);
 
     // Attribute names
     //
@@ -3332,7 +3463,7 @@ void T5X_GAME::ConvertFromR7H()
         T5X_OBJECTINFO *poi = new T5X_OBJECTINFO;
 
         poi->SetRef(it->first);
-        poi->SetName(StringClone(it->second->m_pName));
+        poi->SetName(StringClone((char *)ConvertColorFromRhostSoftcode(it->second->m_pName)));
         if (it->second->m_fLocation)
         {
             int iLocation = it->second->m_dbLocation;
@@ -3354,9 +3485,16 @@ void T5X_GAME::ConvertFromR7H()
         {
             poi->SetExits(it->second->m_dbExits);
         }
+        // V_LINK is mandatory: every object must carry a link field; write
+        // NOTHING (-1) when the source had none, or the reader desyncs.
+        //
         if (it->second->m_fLink)
         {
             poi->SetLink(it->second->m_dbLink);
+        }
+        else
+        {
+            poi->SetLink(T5X_NOTHING);
         }
         if (it->second->m_fNext)
         {
@@ -3370,9 +3508,29 @@ void T5X_GAME::ConvertFromR7H()
         {
             poi->SetOwner(it->second->m_dbOwner);
         }
+        // V_ZONE is mandatory: write NOTHING (-1) when the source had no zone.
+        //
         if (it->second->m_fZone)
         {
             poi->SetZone(it->second->m_dbZone);
+        }
+        else if (  NULL != it->second->m_pvz
+                && 0 < it->second->m_pvz->size()
+                && 0 <= it->second->m_pvz->front())
+        {
+            // RhostMUSH keeps a list of zones, which ends with -1.  An object
+            // has only one zone here.
+            //
+            poi->SetZone(it->second->m_pvz->front());
+            if (  2 <= it->second->m_pvz->size()
+               && 0 <= (*it->second->m_pvz)[1])
+            {
+                fprintf(stderr, "WARNING: #%d is in several zones. Only #%d is kept.\n", it->first, it->second->m_pvz->front());
+            }
+        }
+        else
+        {
+            poi->SetZone(T5X_NOTHING);
         }
         if (it->second->m_fPennies)
         {
@@ -3426,7 +3584,7 @@ void T5X_GAME::ConvertFromR7H()
                    && convert_r7h_attr_num((*itAttr)->m_iNum, &iNum))
                 {
                     T5X_ATTRINFO *pai = new T5X_ATTRINFO;
-                    pai->SetNumOwnerFlagsAndValue(iNum, (*itAttr)->m_dbOwner, convert_r7h_attr_flags((*itAttr)->m_iFlags), StringClone((*itAttr)->m_pValueUnencoded));
+                    pai->SetNumOwnerFlagsAndValue(iNum, (*itAttr)->m_dbOwner, convert_r7h_attr_flags((*itAttr)->m_iFlags), StringClone((char *)ConvertColorFromRhostSoftcode((*itAttr)->m_pValueUnencoded)));
                     pvai->push_back(pai);
                 }
             }
@@ -3458,6 +3616,18 @@ void T5X_GAME::ConvertFromR7H()
             dbRefMax = it->first;
         }
     }
+
+    // We produce a v3 flatfile (UTF-8, PUA color -- see the color conversion
+    // above), so the default lock lives in the A_LOCK attribute, not the object
+    // header.  Move it there (this is the v3 structural change; the Latin-1 ->
+    // UTF-8 step that Upgrade3() also does is unwanted here because the values
+    // are already UTF-8).
+    //
+    for (map<int, T5X_OBJECTINFO *, lti>::iterator it = m_mObjects.begin(); it != m_mObjects.end(); ++it)
+    {
+        it->second->UpgradeDefaultLock();
+    }
+
     SetSizeHint(dbRefMax+1);
     if (g_r7hgame.m_fRecordPlayers)
     {
@@ -3695,14 +3865,11 @@ void utf8_safe_chr(const UTF8 *src, UTF8 *buff, UTF8 **bufc)
 #define COLOR_INDEX_ATTR        (NUM_OTHER)
 #define COLOR_INDEX_FG          (COLOR_INDEX_ATTR + NUM_ATTR)
 #define COLOR_INDEX_BG          (COLOR_INDEX_FG + NUM_FG)
-#define COLOR_INDEX_FG_24       (COLOR_INDEX_BG + NUM_BG)
-#define COLOR_INDEX_FG_24_RED   (COLOR_INDEX_FG_24)
-#define COLOR_INDEX_FG_24_GREEN (COLOR_INDEX_FG_24_RED   + 256)
-#define COLOR_INDEX_FG_24_BLUE  (COLOR_INDEX_FG_24_GREEN + 256)
-#define COLOR_INDEX_BG_24       (COLOR_INDEX_FG_24_BLUE  + 256)
-#define COLOR_INDEX_BG_24_RED   (COLOR_INDEX_BG_24)
-#define COLOR_INDEX_BG_24_GREEN (COLOR_INDEX_BG_24_RED   + 256)
-#define COLOR_INDEX_BG_24_BLUE  (COLOR_INDEX_BG_24_GREEN + 256)
+#define COLOR_INDEX_FG_24_CP1   (COLOR_INDEX_BG + NUM_BG)
+#define COLOR_INDEX_FG_24_CP2   (COLOR_INDEX_FG_24_CP1 + 1)
+#define COLOR_INDEX_BG_24_CP1   (COLOR_INDEX_FG_24_CP2 + 1)
+#define COLOR_INDEX_BG_24_CP2   (COLOR_INDEX_BG_24_CP1 + 1)
+#define COLOR_INDEX_LAST        COLOR_INDEX_BG_24_CP2
 
 #define COLOR_INDEX_RESET       1
 #define COLOR_INDEX_INTENSE     (COLOR_INDEX_ATTR + 0)
@@ -4856,6 +5023,8 @@ const MUX_COLOR_SET aColors[] =
     { CS_BG(255),    CS_BACKGROUND, XTERM_BG(255), sizeof(XTERM_BG(255))-1, T(COLOR_BG_EEEEEE),  3, T("%X<#EEEEEE>"), 11},
 };
 
+static void EmitPUA24(UTF8 **pq, int r, int g, int b, bool fBG);
+
 // We want to remove mal-formed ESC sequences completely and convert the
 // well-formed ones.
 //
@@ -4890,77 +5059,70 @@ UTF8 *ConvertToUTF8(const char *p)
                 {
                     // The segment [p,q) should contain a list of semi-color delimited codes.
                     //
+                    // [p,q) is a ';'-delimited list of SGR codes.  Parse them
+                    // to integers, then interpret -- handling 38;5;N / 48;5;N
+                    // (xterm-256) and 38;2;R;G;B / 48;2;R;G;B (24-bit) as well as
+                    // the basic 0/1/4/5/7, 30-37, 40-47 and bright 90-97/100-107.
+                    //
+                    int codes[64];
+                    int nCodes = 0;
                     const char *r = p;
-                    while (r != q)
+                    while (  r < q
+                          && nCodes < (int)(sizeof(codes)/sizeof(codes[0])))
                     {
-                        while (  r != q
-                              && ';' != r[0])
+                        int v = 0;
+                        while (r < q && ';' != *r)
+                        {
+                            if ('0' <= *r && *r <= '9')
+                            {
+                                v = v * 10 + (*r - '0');
+                            }
+                            r++;
+                        }
+                        codes[nCodes++] = v;
+                        if (r < q && ';' == *r)
                         {
                             r++;
                         }
+                    }
 
-                        // The segment [p,r) should contain one code.
-                        //
-                        size_t n = r - p;
+                    for (int i = 0; i < nCodes; i++)
+                    {
+                        int c = codes[i];
                         const UTF8 *s = NULL;
-                        switch (n)
+                        if      (0 == c) s = aColors[COLOR_INDEX_RESET].pUTF;
+                        else if (1 == c) s = aColors[COLOR_INDEX_INTENSE].pUTF;
+                        else if (4 == c) s = aColors[COLOR_INDEX_UNDERLINE].pUTF;
+                        else if (5 == c) s = aColors[COLOR_INDEX_BLINK].pUTF;
+                        else if (7 == c) s = aColors[COLOR_INDEX_INVERSE].pUTF;
+                        else if (30 <= c && c <= 37)   s = aColors[COLOR_INDEX_FG + (c - 30)].pUTF;
+                        else if (40 <= c && c <= 47)   s = aColors[COLOR_INDEX_BG + (c - 40)].pUTF;
+                        else if (90 <= c && c <= 97)   s = aColors[COLOR_INDEX_FG + 8 + (c - 90)].pUTF;
+                        else if (100 <= c && c <= 107) s = aColors[COLOR_INDEX_BG + 8 + (c - 100)].pUTF;
+                        else if ((38 == c || 48 == c) && i + 1 < nCodes)
                         {
-                        case 1:
-                            if ('0' == *p)
+                            bool fBG = (48 == c);
+                            if (5 == codes[i+1] && i + 2 < nCodes)
                             {
-                                s = aColors[COLOR_INDEX_RESET].pUTF;
+                                unsigned int ci = (fBG ? COLOR_INDEX_BG : COLOR_INDEX_FG)
+                                                + (unsigned int)(codes[i+2] & 0xFF);
+                                s = aColors[ci].pUTF;
+                                i += 2;
                             }
-                            else if ('1' == *p)
+                            else if (2 == codes[i+1] && i + 4 < nCodes)
                             {
-                                s = aColors[COLOR_INDEX_INTENSE].pUTF;
-                            }
-                            else if ('4' == *p)
-                            {
-                                s = aColors[COLOR_INDEX_UNDERLINE].pUTF;
-                            }
-                            else if ('5' == *p)
-                            {
-                                s = aColors[COLOR_INDEX_BLINK].pUTF;
-                            }
-                            else if ('7' == *p)
-                            {
-                                s = aColors[COLOR_INDEX_INVERSE].pUTF;
-                            }
-                            break;
-
-                        case 2:
-                            if ('3' == *p)
-                            {
-                                unsigned int iCode = COLOR_INDEX_FG + (p[1] - '0');
-                                if (  COLOR_INDEX_FG <= iCode
-                                   && iCode < COLOR_INDEX_BG)
+                                if (pBuffer + 11 < aBuffer + sizeof(aBuffer))
                                 {
-                                    s = aColors[iCode].pUTF;
+                                    EmitPUA24(&pBuffer, codes[i+2] & 0xFF, codes[i+3] & 0xFF, codes[i+4] & 0xFF, fBG);
                                 }
+                                i += 4;
                             }
-                            else if ('4' == *p)
-                            {
-                                unsigned int iCode = COLOR_INDEX_BG + (p[1] - '0');
-                                if (  COLOR_INDEX_BG <= iCode
-                                   && iCode < sizeof(aColors)/sizeof(aColors[0]))
-                                {
-                                    s = aColors[iCode].pUTF;
-                                }
-                            }
-                            break;
                         }
 
                         if (NULL != s)
                         {
                             utf8_safe_chr(s, aBuffer, &pBuffer);
                         }
-
-                        while (  r != q
-                              && ';' == r[0])
-                        {
-                            r++;
-                        }
-                        p = r;
                     }
 
                     // Eat trailing terminator.
@@ -4980,11 +5142,56 @@ UTF8 *ConvertToUTF8(const char *p)
     return aBuffer;
 }
 
+bool T5X_GAME::Upgrade5()
+{
+    int ver = (m_flags & T5X_V_MASK);
+    if (5 <= ver)
+    {
+        return false;
+    }
+
+    // Only chain through Upgrade4() when actually below v4.  Upgrade4() calls
+    // Upgrade3(), which re-runs the v2->v3 Latin-1->UTF-8 pass unless ver is
+    // exactly 3; entering it at ver == 4 would double-encode attribute text.
+    //
+    if (ver < 4)
+    {
+        Upgrade4();
+    }
+    m_flags &= ~T5X_V_MASK;
+
+    // v5 shares v4's flag set and (in this converter) its PUA color byte form;
+    // only the version number advances.  The distinguishing feature of v5 -- the
+    // fixed two-code-point 24-bit color encoding -- is already the form the color
+    // decoder/migration here works in (see mux_color/UpdateColorState and
+    // ColorV4toV5).
+    //
+    m_flags |= 5;
+
+    return true;
+}
+
 bool T5X_GAME::Upgrade4()
 {
     Upgrade3();
     int ver = (m_flags & T5X_V_MASK);
     if (4 == ver)
+    {
+        return false;
+    }
+    m_flags &= ~T5X_V_MASK;
+
+    // Additional flatfile flags.
+    //
+    m_flags |= 4;
+
+    return true;
+}
+
+bool T5X_GAME::Downgrade4()
+{
+    int ver = (m_flags & T5X_V_MASK);
+    if (ver <= 4)
     {
         return false;
     }
@@ -5056,14 +5263,12 @@ void T5X_OBJECTINFO::UpgradeDefaultLock()
     //
     if (NULL != m_ple)
     {
-        char buffer[65536];
-        char *p = m_ple->Write(buffer);
-        *p = '\0';
+        std::string lockbuf = m_ple->WriteString();
 
         // Add it.
         //
         T5X_ATTRINFO *pai = new T5X_ATTRINFO;
-        pai->SetNumAndValue(T5X_A_LOCK, StringClone(buffer));
+        pai->SetNumAndValue(T5X_A_LOCK, StringClone(lockbuf.c_str()));
 
         if (NULL == m_pvai)
         {
@@ -5133,17 +5338,32 @@ bool T5X_GAME::Upgrade2()
 
 // utf/tr_Color.txt
 //
-// 2053 code points.
-// 37 states, 67 columns, 4820 bytes
+// SMP PUA 24-bit color handled by prefix check before DFA.
 //
 #define TR_COLOR_START_STATE (0)
-#define TR_COLOR_ACCEPTING_STATES_START (37)
+#define TR_COLOR_ACCEPTING_STATES_START (11)
 extern const unsigned char tr_color_itt[256];
-extern const unsigned short tr_color_sot[37];
-extern const unsigned short tr_color_sbt[2245];
+extern const unsigned short tr_color_sot[11];
+extern const unsigned short tr_color_sbt[];
+
+inline unsigned int mux_color_smp_payload(const unsigned char *p)
+{
+    return ((unsigned int)(p[2] - 0x80) << 6) | (unsigned int)(p[3] - 0x80);
+}
 
 inline int mux_color(const unsigned char *p)
 {
+    // SMP PUA 24-bit color prefix check — validate full 4-byte form.
+    //
+    if (  0xF3 == p[0]
+       && 0xB0 <= p[1]
+       && p[1] <= 0xB3
+       && 0x80 <= p[2] && p[2] <= 0xBF
+       && 0x80 <= p[3] && p[3] <= 0xBF)
+    {
+        return COLOR_INDEX_FG_24_CP1 + (p[1] - 0xB0);
+    }
+
     unsigned short iState = TR_COLOR_START_STATE;
     do
     {
@@ -5195,8 +5415,8 @@ inline int mux_color(const unsigned char *p)
 
 // utf/tr_Color.txt
 //
-// 2053 code points.
-// 37 states, 67 columns, 4820 bytes
+// 517 code points.
+// 11 states, 66 columns, 1418 bytes
 //
 const unsigned char tr_color_itt[256] =
 {
@@ -5216,160 +5436,53 @@ const unsigned char tr_color_itt[256] =
        0,   0,   0,   0,   0,   0,   0,   0,    0,   0,   0,   0,   0,   0,   0,   0,
        0,   0,   0,   0,   0,   0,   0,   0,    0,   0,   0,   0,   0,   0,   0,   0,
        0,   0,   0,   0,   0,   0,   0,   0,    0,   0,   0,   0,   0,   0,   0,  65,
-       0,   0,   0,  66,   0,   0,   0,   0,    0,   0,   0,   0,   0,   0,   0,   0
+       0,   0,   0,   0,   0,   0,   0,   0,    0,   0,   0,   0,   0,   0,   0,   0
 
 };
 
-const unsigned short tr_color_sot[37] =
+const unsigned short tr_color_sot[11] =
 {
-        0,    5,   22,   35,  103,  171,  239,  307,   375,  443,  511,  579,  585,  613,  681,  749,
-      817,  885,  953, 1021, 1089, 1157, 1225, 1293,  1361, 1429, 1497, 1565, 1633, 1701, 1769, 1837,
-     1905, 1973, 2041, 2109, 2177
+        0,    4,   21,   34,  101,  168,  235,  302,   369,  436,  503
 };
 
-const unsigned short tr_color_sbt[2245] =
+const unsigned short tr_color_sbt[570] =
 {
-      65,  37, 254,   1,  11,  21,  37, 255,    2,   3,  37, 248,   3,   4,   5,   6,
-       7,   8,   9,  10,  34,  37, 253,  37,   38,  39,   2,  37, 252,  40,  41,  37,
-      42,  58,  37, 191,  37,  43,  44,  45,   46,  47,  48,  49,  50,  51,  52,  53,
-      54,  55,  56,  57,  58,  59,  60,  61,   62,  63,  64,  65,  66,  67,  68,  69,
-      70,  71,  72,  73,  74,  75,  76,  77,   78,  79,  80,  81,  82,  83,  84,  85,
-      86,  87,  88,  89,  90,  91,  92,  93,   94,  95,  96,  97,  98,  99, 100, 101,
-     102, 103, 104, 105, 106,   2,  37, 191,   37, 107, 108, 109, 110, 111, 112, 113,
-     114, 115, 116, 117, 118, 119, 120, 121,  122, 123, 124, 125, 126, 127, 128, 129,
-     130, 131, 132, 133, 134, 135, 136, 137,  138, 139, 140, 141, 142, 143, 144, 145,
-     146, 147, 148, 149, 150, 151, 152, 153,  154, 155, 156, 157, 158, 159, 160, 161,
-     162, 163, 164, 165, 166, 167, 168, 169,  170,   2,  37, 191,  37, 171, 172, 173,
-     174, 175, 176, 177, 178, 179, 180, 181,  182, 183, 184, 185, 186, 187, 188, 189,
-     190, 191, 192, 193, 194, 195, 196, 197,  198, 199, 200, 201, 202, 203, 204, 205,
-     206, 207, 208, 209, 210, 211, 212, 213,  214, 215, 216, 217, 218, 219, 220, 221,
-     222, 223, 224, 225, 226, 227, 228, 229,  230, 231, 232, 233, 234,   2,  37, 191,
-      37, 235, 236, 237, 238, 239, 240, 241,  242, 243, 244, 245, 246, 247, 248, 249,
-     250, 251, 252, 253, 254, 255, 256, 257,  258, 259, 260, 261, 262, 263, 264, 265,
-     266, 267, 268, 269, 270, 271, 272, 273,  274, 275, 276, 277, 278, 279, 280, 281,
-     282, 283, 284, 285, 286, 287, 288, 289,  290, 291, 292, 293, 294, 295, 296, 297,
-     298,   2,  37, 191,  37, 299, 300, 301,  302, 303, 304, 305, 306, 307, 308, 309,
-     310, 311, 312, 313, 314, 315, 316, 317,  318, 319, 320, 321, 322, 323, 324, 325,
-     326, 327, 328, 329, 330, 331, 332, 333,  334, 335, 336, 337, 338, 339, 340, 341,
-     342, 343, 344, 345, 346, 347, 348, 349,  350, 351, 352, 353, 354, 355, 356, 357,
-     358, 359, 360, 361, 362,   2,  37, 191,   37, 363, 364, 365, 366, 367, 368, 369,
-     370, 371, 372, 373, 374, 375, 376, 377,  378, 379, 380, 381, 382, 383, 384, 385,
-     386, 387, 388, 389, 390, 391, 392, 393,  394, 395, 396, 397, 398, 399, 400, 401,
-     402, 403, 404, 405, 406, 407, 408, 409,  410, 411, 412, 413, 414, 415, 416, 417,
-     418, 419, 420, 421, 422, 423, 424, 425,  426,   2,  37, 191,  37, 427, 428, 429,
-     430, 431, 432, 433, 434, 435, 436, 437,  438, 439, 440, 441, 442, 443, 444, 445,
-     446, 447, 448, 449, 450, 451, 452, 453,  454, 455, 456, 457, 458, 459, 460, 461,
-     462, 463, 464, 465, 466, 467, 468, 469,  470, 471, 472, 473, 474, 475, 476, 477,
-     478, 479, 480, 481, 482, 483, 484, 485,  486, 487, 488, 489, 490,   2,  37, 191,
-      37, 491, 492, 493, 494, 495, 496, 497,  498, 499, 500, 501, 502, 503, 504, 505,
-     506, 507, 508, 509, 510, 511, 512, 513,  514, 515, 516, 517, 518, 519, 520, 521,
-     522, 523, 524, 525, 526, 527, 528, 529,  530, 531, 532, 533, 534, 535, 536, 537,
-     538, 539, 540, 541, 542, 543, 544, 545,  546, 547, 548, 549, 550, 551, 552, 553,
-     554,   2,  37,  49,  37, 255,  12,  17,   37, 231,  37,  13,  14,  15,  16,  17,
-      18,  19,  20,  21,  22,  23,  24,  25,   26,  27,  28,  29,  30,  31,  32,  33,
-      34,  35,  36,  42,  37, 191,  37, 555,  556, 557, 558, 559, 560, 561, 562, 563,
-     564, 565, 566, 567, 568, 569, 570, 571,  572, 573, 574, 575, 576, 577, 578, 579,
-     580, 581, 582, 583, 584, 585, 586, 587,  588, 589, 590, 591, 592, 593, 594, 595,
-     596, 597, 598, 599, 600, 601, 602, 603,  604, 605, 606, 607, 608, 609, 610, 611,
-     612, 613, 614, 615, 616, 617, 618,   2,   37, 191,  37, 619, 620, 621, 622, 623,
-     624, 625, 626, 627, 628, 629, 630, 631,  632, 633, 634, 635, 636, 637, 638, 639,
-     640, 641, 642, 643, 644, 645, 646, 647,  648, 649, 650, 651, 652, 653, 654, 655,
-     656, 657, 658, 659, 660, 661, 662, 663,  664, 665, 666, 667, 668, 669, 670, 671,
-     672, 673, 674, 675, 676, 677, 678, 679,  680, 681, 682,   2,  37, 191,  37, 683,
-     684, 685, 686, 687, 688, 689, 690, 691,  692, 693, 694, 695, 696, 697, 698, 699,
-     700, 701, 702, 703, 704, 705, 706, 707,  708, 709, 710, 711, 712, 713, 714, 715,
-     716, 717, 718, 719, 720, 721, 722, 723,  724, 725, 726, 727, 728, 729, 730, 731,
-     732, 733, 734, 735, 736, 737, 738, 739,  740, 741, 742, 743, 744, 745, 746,   2,
-      37, 191,  37, 747, 748, 749, 750, 751,  752, 753, 754, 755, 756, 757, 758, 759,
-     760, 761, 762, 763, 764, 765, 766, 767,  768, 769, 770, 771, 772, 773, 774, 775,
-     776, 777, 778, 779, 780, 781, 782, 783,  784, 785, 786, 787, 788, 789, 790, 791,
-     792, 793, 794, 795, 796, 797, 798, 799,  800, 801, 802, 803, 804, 805, 806, 807,
-     808, 809, 810,   2,  37, 191,  37, 811,  812, 813, 814, 815, 816, 817, 818, 819,
-     820, 821, 822, 823, 824, 825, 826, 827,  828, 829, 830, 831, 832, 833, 834, 835,
-     836, 837, 838, 839, 840, 841, 842, 843,  844, 845, 846, 847, 848, 849, 850, 851,
-     852, 853, 854, 855, 856, 857, 858, 859,  860, 861, 862, 863, 864, 865, 866, 867,
-     868, 869, 870, 871, 872, 873, 874,   2,   37, 191,  37, 875, 876, 877, 878, 879,
-     880, 881, 882, 883, 884, 885, 886, 887,  888, 889, 890, 891, 892, 893, 894, 895,
-     896, 897, 898, 899, 900, 901, 902, 903,  904, 905, 906, 907, 908, 909, 910, 911,
-     912, 913, 914, 915, 916, 917, 918, 919,  920, 921, 922, 923, 924, 925, 926, 927,
-     928, 929, 930, 931, 932, 933, 934, 935,  936, 937, 938,   2,  37, 191,  37, 939,
-     940, 941, 942, 943, 944, 945, 946, 947,  948, 949, 950, 951, 952, 953, 954, 955,
-     956, 957, 958, 959, 960, 961, 962, 963,  964, 965, 966, 967, 968, 969, 970, 971,
-     972, 973, 974, 975, 976, 977, 978, 979,  980, 981, 982, 983, 984, 985, 986, 987,
-     988, 989, 990, 991, 992, 993, 994, 995,  996, 997, 998, 999, 1000, 1001, 1002,   2,
-      37, 191,  37, 1003, 1004, 1005, 1006, 1007,  1008, 1009, 1010, 1011, 1012, 1013, 1014, 1015,
-     1016, 1017, 1018, 1019, 1020, 1021, 1022, 1023,  1024, 1025, 1026, 1027, 1028, 1029, 1030, 1031,
-     1032, 1033, 1034, 1035, 1036, 1037, 1038, 1039,  1040, 1041, 1042, 1043, 1044, 1045, 1046, 1047,
-     1048, 1049, 1050, 1051, 1052, 1053, 1054, 1055,  1056, 1057, 1058, 1059, 1060, 1061, 1062, 1063,
-     1064, 1065, 1066,   2,  37, 191,  37, 1067,  1068, 1069, 1070, 1071, 1072, 1073, 1074, 1075,
-     1076, 1077, 1078, 1079, 1080, 1081, 1082, 1083,  1084, 1085, 1086, 1087, 1088, 1089, 1090, 1091,
-     1092, 1093, 1094, 1095, 1096, 1097, 1098, 1099,  1100, 1101, 1102, 1103, 1104, 1105, 1106, 1107,
-     1108, 1109, 1110, 1111, 1112, 1113, 1114, 1115,  1116, 1117, 1118, 1119, 1120, 1121, 1122, 1123,
-     1124, 1125, 1126, 1127, 1128, 1129, 1130,   2,   37, 191,  37, 1131, 1132, 1133, 1134, 1135,
-     1136, 1137, 1138, 1139, 1140, 1141, 1142, 1143,  1144, 1145, 1146, 1147, 1148, 1149, 1150, 1151,
-     1152, 1153, 1154, 1155, 1156, 1157, 1158, 1159,  1160, 1161, 1162, 1163, 1164, 1165, 1166, 1167,
-     1168, 1169, 1170, 1171, 1172, 1173, 1174, 1175,  1176, 1177, 1178, 1179, 1180, 1181, 1182, 1183,
-     1184, 1185, 1186, 1187, 1188, 1189, 1190, 1191,  1192, 1193, 1194,   2,  37, 191,  37, 1195,
-     1196, 1197, 1198, 1199, 1200, 1201, 1202, 1203,  1204, 1205, 1206, 1207, 1208, 1209, 1210, 1211,
-     1212, 1213, 1214, 1215, 1216, 1217, 1218, 1219,  1220, 1221, 1222, 1223, 1224, 1225, 1226, 1227,
-     1228, 1229, 1230, 1231, 1232, 1233, 1234, 1235,  1236, 1237, 1238, 1239, 1240, 1241, 1242, 1243,
-     1244, 1245, 1246, 1247, 1248, 1249, 1250, 1251,  1252, 1253, 1254, 1255, 1256, 1257, 1258,   2,
-      37, 191,  37, 1259, 1260, 1261, 1262, 1263,  1264, 1265, 1266, 1267, 1268, 1269, 1270, 1271,
-     1272, 1273, 1274, 1275, 1276, 1277, 1278, 1279,  1280, 1281, 1282, 1283, 1284, 1285, 1286, 1287,
-     1288, 1289, 1290, 1291, 1292, 1293, 1294, 1295,  1296, 1297, 1298, 1299, 1300, 1301, 1302, 1303,
-     1304, 1305, 1306, 1307, 1308, 1309, 1310, 1311,  1312, 1313, 1314, 1315, 1316, 1317, 1318, 1319,
-     1320, 1321, 1322,   2,  37, 191,  37, 1323,  1324, 1325, 1326, 1327, 1328, 1329, 1330, 1331,
-     1332, 1333, 1334, 1335, 1336, 1337, 1338, 1339,  1340, 1341, 1342, 1343, 1344, 1345, 1346, 1347,
-     1348, 1349, 1350, 1351, 1352, 1353, 1354, 1355,  1356, 1357, 1358, 1359, 1360, 1361, 1362, 1363,
-     1364, 1365, 1366, 1367, 1368, 1369, 1370, 1371,  1372, 1373, 1374, 1375, 1376, 1377, 1378, 1379,
-     1380, 1381, 1382, 1383, 1384, 1385, 1386,   2,   37, 191,  37, 1387, 1388, 1389, 1390, 1391,
-     1392, 1393, 1394, 1395, 1396, 1397, 1398, 1399,  1400, 1401, 1402, 1403, 1404, 1405, 1406, 1407,
-     1408, 1409, 1410, 1411, 1412, 1413, 1414, 1415,  1416, 1417, 1418, 1419, 1420, 1421, 1422, 1423,
-     1424, 1425, 1426, 1427, 1428, 1429, 1430, 1431,  1432, 1433, 1434, 1435, 1436, 1437, 1438, 1439,
-     1440, 1441, 1442, 1443, 1444, 1445, 1446, 1447,  1448, 1449, 1450,   2,  37, 191,  37, 1451,
-     1452, 1453, 1454, 1455, 1456, 1457, 1458, 1459,  1460, 1461, 1462, 1463, 1464, 1465, 1466, 1467,
-     1468, 1469, 1470, 1471, 1472, 1473, 1474, 1475,  1476, 1477, 1478, 1479, 1480, 1481, 1482, 1483,
-     1484, 1485, 1486, 1487, 1488, 1489, 1490, 1491,  1492, 1493, 1494, 1495, 1496, 1497, 1498, 1499,
-     1500, 1501, 1502, 1503, 1504, 1505, 1506, 1507,  1508, 1509, 1510, 1511, 1512, 1513, 1514,   2,
-      37, 191,  37, 1515, 1516, 1517, 1518, 1519,  1520, 1521, 1522, 1523, 1524, 1525, 1526, 1527,
-     1528, 1529, 1530, 1531, 1532, 1533, 1534, 1535,  1536, 1537, 1538, 1539, 1540, 1541, 1542, 1543,
-     1544, 1545, 1546, 1547, 1548, 1549, 1550, 1551,  1552, 1553, 1554, 1555, 1556, 1557, 1558, 1559,
-     1560, 1561, 1562, 1563, 1564, 1565, 1566, 1567,  1568, 1569, 1570, 1571, 1572, 1573, 1574, 1575,
-     1576, 1577, 1578,   2,  37, 191,  37, 1579,  1580, 1581, 1582, 1583, 1584, 1585, 1586, 1587,
-     1588, 1589, 1590, 1591, 1592, 1593, 1594, 1595,  1596, 1597, 1598, 1599, 1600, 1601, 1602, 1603,
-     1604, 1605, 1606, 1607, 1608, 1609, 1610, 1611,  1612, 1613, 1614, 1615, 1616, 1617, 1618, 1619,
-     1620, 1621, 1622, 1623, 1624, 1625, 1626, 1627,  1628, 1629, 1630, 1631, 1632, 1633, 1634, 1635,
-     1636, 1637, 1638, 1639, 1640, 1641, 1642,   2,   37, 191,  37, 1643, 1644, 1645, 1646, 1647,
-     1648, 1649, 1650, 1651, 1652, 1653, 1654, 1655,  1656, 1657, 1658, 1659, 1660, 1661, 1662, 1663,
-     1664, 1665, 1666, 1667, 1668, 1669, 1670, 1671,  1672, 1673, 1674, 1675, 1676, 1677, 1678, 1679,
-     1680, 1681, 1682, 1683, 1684, 1685, 1686, 1687,  1688, 1689, 1690, 1691, 1692, 1693, 1694, 1695,
-     1696, 1697, 1698, 1699, 1700, 1701, 1702, 1703,  1704, 1705, 1706,   2,  37, 191,  37, 1707,
-     1708, 1709, 1710, 1711, 1712, 1713, 1714, 1715,  1716, 1717, 1718, 1719, 1720, 1721, 1722, 1723,
-     1724, 1725, 1726, 1727, 1728, 1729, 1730, 1731,  1732, 1733, 1734, 1735, 1736, 1737, 1738, 1739,
-     1740, 1741, 1742, 1743, 1744, 1745, 1746, 1747,  1748, 1749, 1750, 1751, 1752, 1753, 1754, 1755,
-     1756, 1757, 1758, 1759, 1760, 1761, 1762, 1763,  1764, 1765, 1766, 1767, 1768, 1769, 1770,   2,
-      37, 191,  37, 1771, 1772, 1773, 1774, 1775,  1776, 1777, 1778, 1779, 1780, 1781, 1782, 1783,
-     1784, 1785, 1786, 1787, 1788, 1789, 1790, 1791,  1792, 1793, 1794, 1795, 1796, 1797, 1798, 1799,
-     1800, 1801, 1802, 1803, 1804, 1805, 1806, 1807,  1808, 1809, 1810, 1811, 1812, 1813, 1814, 1815,
-     1816, 1817, 1818, 1819, 1820, 1821, 1822, 1823,  1824, 1825, 1826, 1827, 1828, 1829, 1830, 1831,
-     1832, 1833, 1834,   2,  37, 191,  37, 1835,  1836, 1837, 1838, 1839, 1840, 1841, 1842, 1843,
-     1844, 1845, 1846, 1847, 1848, 1849, 1850, 1851,  1852, 1853, 1854, 1855, 1856, 1857, 1858, 1859,
-     1860, 1861, 1862, 1863, 1864, 1865, 1866, 1867,  1868, 1869, 1870, 1871, 1872, 1873, 1874, 1875,
-     1876, 1877, 1878, 1879, 1880, 1881, 1882, 1883,  1884, 1885, 1886, 1887, 1888, 1889, 1890, 1891,
-     1892, 1893, 1894, 1895, 1896, 1897, 1898,   2,   37, 191,  37, 1899, 1900, 1901, 1902, 1903,
-     1904, 1905, 1906, 1907, 1908, 1909, 1910, 1911,  1912, 1913, 1914, 1915, 1916, 1917, 1918, 1919,
-     1920, 1921, 1922, 1923, 1924, 1925, 1926, 1927,  1928, 1929, 1930, 1931, 1932, 1933, 1934, 1935,
-     1936, 1937, 1938, 1939, 1940, 1941, 1942, 1943,  1944, 1945, 1946, 1947, 1948, 1949, 1950, 1951,
-     1952, 1953, 1954, 1955, 1956, 1957, 1958, 1959,  1960, 1961, 1962,   2,  37, 191,  37, 1963,
-     1964, 1965, 1966, 1967, 1968, 1969, 1970, 1971,  1972, 1973, 1974, 1975, 1976, 1977, 1978, 1979,
-     1980, 1981, 1982, 1983, 1984, 1985, 1986, 1987,  1988, 1989, 1990, 1991, 1992, 1993, 1994, 1995,
-     1996, 1997, 1998, 1999, 2000, 2001, 2002, 2003,  2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011,
-     2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019,  2020, 2021, 2022, 2023, 2024, 2025, 2026,   2,
-      37, 191,  37, 2027, 2028, 2029, 2030, 2031,  2032, 2033, 2034, 2035, 2036, 2037, 2038, 2039,
-     2040, 2041, 2042, 2043, 2044, 2045, 2046, 2047,  2048, 2049, 2050, 2051, 2052, 2053, 2054, 2055,
-     2056, 2057, 2058, 2059, 2060, 2061, 2062, 2063,  2064, 2065, 2066, 2067, 2068, 2069, 2070, 2071,
-     2072, 2073, 2074, 2075, 2076, 2077, 2078, 2079,  2080, 2081, 2082, 2083, 2084, 2085, 2086, 2087,
-     2088, 2089, 2090,   2,  37
+      65,  11, 255,   1,  21,  11, 255,   2,    3,  11, 248,   3,   4,   5,   6,   7,
+       8,   9,  10,  33,  11, 253,  11,  12,   13,   2,  11, 252,  14,  15,  11,  16,
+      57,  11, 190,  11,  17,  18,  19,  20,   21,  22,  23,  24,  25,  26,  27,  28,
+      29,  30,  31,  32,  33,  34,  35,  36,   37,  38,  39,  40,  41,  42,  43,  44,
+      45,  46,  47,  48,  49,  50,  51,  52,   53,  54,  55,  56,  57,  58,  59,  60,
+      61,  62,  63,  64,  65,  66,  67,  68,   69,  70,  71,  72,  73,  74,  75,  76,
+      77,  78,  79,  80,  11, 190,  11,  81,   82,  83,  84,  85,  86,  87,  88,  89,
+      90,  91,  92,  93,  94,  95,  96,  97,   98,  99, 100, 101, 102, 103, 104, 105,
+     106, 107, 108, 109, 110, 111, 112, 113,  114, 115, 116, 117, 118, 119, 120, 121,
+     122, 123, 124, 125, 126, 127, 128, 129,  130, 131, 132, 133, 134, 135, 136, 137,
+     138, 139, 140, 141, 142, 143, 144,  11,  190,  11, 145, 146, 147, 148, 149, 150,
+     151, 152, 153, 154, 155, 156, 157, 158,  159, 160, 161, 162, 163, 164, 165, 166,
+     167, 168, 169, 170, 171, 172, 173, 174,  175, 176, 177, 178, 179, 180, 181, 182,
+     183, 184, 185, 186, 187, 188, 189, 190,  191, 192, 193, 194, 195, 196, 197, 198,
+     199, 200, 201, 202, 203, 204, 205, 206,  207, 208,  11, 190,  11, 209, 210, 211,
+     212, 213, 214, 215, 216, 217, 218, 219,  220, 221, 222, 223, 224, 225, 226, 227,
+     228, 229, 230, 231, 232, 233, 234, 235,  236, 237, 238, 239, 240, 241, 242, 243,
+     244, 245, 246, 247, 248, 249, 250, 251,  252, 253, 254, 255, 256, 257, 258, 259,
+     260, 261, 262, 263, 264, 265, 266, 267,  268, 269, 270, 271, 272,  11, 190,  11,
+     273, 274, 275, 276, 277, 278, 279, 280,  281, 282, 283, 284, 285, 286, 287, 288,
+     289, 290, 291, 292, 293, 294, 295, 296,  297, 298, 299, 300, 301, 302, 303, 304,
+     305, 306, 307, 308, 309, 310, 311, 312,  313, 314, 315, 316, 317, 318, 319, 320,
+     321, 322, 323, 324, 325, 326, 327, 328,  329, 330, 331, 332, 333, 334, 335, 336,
+      11, 190,  11, 337, 338, 339, 340, 341,  342, 343, 344, 345, 346, 347, 348, 349,
+     350, 351, 352, 353, 354, 355, 356, 357,  358, 359, 360, 361, 362, 363, 364, 365,
+     366, 367, 368, 369, 370, 371, 372, 373,  374, 375, 376, 377, 378, 379, 380, 381,
+     382, 383, 384, 385, 386, 387, 388, 389,  390, 391, 392, 393, 394, 395, 396, 397,
+     398, 399, 400,  11, 190,  11, 401, 402,  403, 404, 405, 406, 407, 408, 409, 410,
+     411, 412, 413, 414, 415, 416, 417, 418,  419, 420, 421, 422, 423, 424, 425, 426,
+     427, 428, 429, 430, 431, 432, 433, 434,  435, 436, 437, 438, 439, 440, 441, 442,
+     443, 444, 445, 446, 447, 448, 449, 450,  451, 452, 453, 454, 455, 456, 457, 458,
+     459, 460, 461, 462, 463, 464,  11, 190,   11, 465, 466, 467, 468, 469, 470, 471,
+     472, 473, 474, 475, 476, 477, 478, 479,  480, 481, 482, 483, 484, 485, 486, 487,
+     488, 489, 490, 491, 492, 493, 494, 495,  496, 497, 498, 499, 500, 501, 502, 503,
+     504, 505, 506, 507, 508, 509, 510, 511,  512, 513, 514, 515, 516, 517, 518, 519,
+     520, 521, 522, 523, 524, 525, 526, 527,  528,  11
 };
 
 // This function assumes that color depth has already been restricted to ANSI (highlight + 8 colors).
@@ -5378,8 +5491,11 @@ UTF8 *ConvertColorToANSI(const UTF8 *pString)
 {
     static UTF8 aBuffer[2*LBUF_SIZE];
     UTF8 *pBuffer = aBuffer;
+    // Reserve headroom for the most one iteration appends: an ANSI escape
+    // (<= 11 bytes for an xterm-256 sequence) or a 4-byte UTF-8 character.
+    //
     while (  '\0' != *pString
-          && pBuffer < aBuffer + sizeof(aBuffer) - sizeof(ANSI_NORMAL) - 1)
+          && pBuffer < aBuffer + sizeof(aBuffer) - 16)
     {
         unsigned int iCode = mux_color(pString);
         if (COLOR_NOTCOLOR == iCode)
@@ -6036,12 +6152,10 @@ bool T5X_GAME::Downgrade3()
     //
     m_flags |= 3;
 
-    // Downgrade objects by reducing color depth from 24-bit and 256-color down to ANSI-level -- highlight with 8 colors.
+    // v3 uses the same UTF-8 PUA color as v4/v5 (the older per-channel delta
+    // form), so no color-depth reduction happens here -- 24-bit color is
+    // preserved.  Reduction to ANSI 16-color belongs to the v2 downgrade.
     //
-    for (map<int, T5X_OBJECTINFO *, lti>::iterator it = m_mObjects.begin(); it != m_mObjects.end(); ++it)
-    {
-        it->second->RestrictToColor16();
-    }
     return true;
 }
 
@@ -6077,10 +6191,13 @@ bool T5X_GAME::Downgrade2()
         }
     }
 
-    // Downgrade objects.
+    // Downgrade objects.  Latin-1/ANSI output cannot carry 24-bit or 256-color,
+    // so reduce color depth to 16 first; ConvertColorToANSI() (reached via
+    // ConvertToLatin1) assumes color has already been restricted to that range.
     //
     for (map<int, T5X_OBJECTINFO *, lti>::iterator it = m_mObjects.begin(); it != m_mObjects.end(); ++it)
     {
+        it->second->RestrictToColor16();
         it->second->ConvertToLatin1();
         it->second->DowngradeDefaultLock();
     }
@@ -6128,6 +6245,82 @@ bool T5X_GAME::DowngradeToRhost()
     return true;
 }
 
+// Like DowngradeToRhost, but for PennMUSH: PUA color becomes \x02c..\x03 markup
+// (24-bit preserved as #RRGGBB), text becomes Latin-1, and the default lock
+// moves to the header.  Used by the t5x->penn conversion path.
+//
+bool T5X_GAME::DowngradeToPenn()
+{
+    int ver = (m_flags & T5X_V_MASK);
+    if (ver <= 2)
+    {
+        return false;
+    }
+    m_flags &= ~(T5X_V_MASK|T5X_V_ATRKEY);
+    m_flags |= 2;
+
+    for (map<int, T5X_ATTRNAMEINFO *, lti>::iterator it = m_mAttrNames.begin(); it != m_mAttrNames.end(); ++it)
+    {
+        m_mAttrNums.erase(it->second->m_pNameUnencoded);
+        it->second->ConvertToPenn();
+        map<char *, T5X_ATTRNAMEINFO *, ltstr>::iterator itNum = m_mAttrNums.find(it->second->m_pNameUnencoded);
+        if (itNum != m_mAttrNums.end())
+        {
+            fprintf(stderr, "WARNING: Duplicate attribute name %s(%d) conflicts with %s(%d)\n",
+                it->second->m_pNameUnencoded, it->second->m_iNum, itNum->second->m_pNameUnencoded, itNum->second->m_iNum);
+        }
+        else
+        {
+            m_mAttrNums[it->second->m_pNameUnencoded] = it->second;
+        }
+    }
+
+    for (map<int, T5X_OBJECTINFO *, lti>::iterator it = m_mObjects.begin(); it != m_mObjects.end(); ++it)
+    {
+        it->second->ConvertToPenn();
+        it->second->DowngradeDefaultLock();
+    }
+    return true;
+}
+
+// Like DowngradeToRhost/Penn, but for TinyMUSH: PUA color becomes raw ANSI
+// escapes (xterm-256 and 24-bit preserved), text becomes Latin-1.  Used by the
+// t5x->t6h paths in place of Downgrade2(), which would reduce color to 16.
+//
+bool T5X_GAME::DowngradeToT6H()
+{
+    int ver = (m_flags & T5X_V_MASK);
+    if (ver <= 2)
+    {
+        return false;
+    }
+    m_flags &= ~(T5X_V_MASK|T5X_V_ATRKEY);
+    m_flags |= 2;
+
+    for (map<int, T5X_ATTRNAMEINFO *, lti>::iterator it = m_mAttrNames.begin(); it != m_mAttrNames.end(); ++it)
+    {
+        m_mAttrNums.erase(it->second->m_pNameUnencoded);
+        it->second->ConvertToT6H();
+        map<char *, T5X_ATTRNAMEINFO *, ltstr>::iterator itNum = m_mAttrNums.find(it->second->m_pNameUnencoded);
+        if (itNum != m_mAttrNums.end())
+        {
+            fprintf(stderr, "WARNING: Duplicate attribute name %s(%d) conflicts with %s(%d)\n",
+                it->second->m_pNameUnencoded, it->second->m_iNum, itNum->second->m_pNameUnencoded, itNum->second->m_iNum);
+        }
+        else
+        {
+            m_mAttrNums[it->second->m_pNameUnencoded] = it->second;
+        }
+    }
+
+    for (map<int, T5X_OBJECTINFO *, lti>::iterator it = m_mObjects.begin(); it != m_mObjects.end(); ++it)
+    {
+        it->second->ConvertToT6H();
+        it->second->DowngradeDefaultLock();
+    }
+    return true;
+}
+
 bool T5X_GAME::Downgrade1()
 {
     Downgrade2();
@@ -6156,6 +6349,20 @@ void T5X_ATTRNAMEINFO::ConvertToRhost()
     SetNumFlagsAndName(m_iNum, m_iFlags, StringClone(p));
 }
 
+void T5X_ATTRNAMEINFO::ConvertToPenn()
+{
+    // Attribute names carry no color; just Latin-1 the text.
+    //
+    char *p = (char *)::ConvertToLatin1((UTF8 *)m_pNameUnencoded);
+    SetNumFlagsAndName(m_iNum, m_iFlags, StringClone(p));
+}
+
+void T5X_ATTRNAMEINFO::ConvertToT6H()
+{
+    char *p = (char *)::ConvertToLatin1((UTF8 *)m_pNameUnencoded);
+    SetNumFlagsAndName(m_iNum, m_iFlags, StringClone(p));
+}
+
 typedef struct
 {
     int r;
@@ -6165,46 +6372,53 @@ typedef struct
 
 typedef struct
 {
-    int y;
-    int u;
-    int v;
-    int y2;
-} YUV;
+    int L;    // L* scaled by 100
+    int a;    // a* scaled by 100
+    int b;    // b* scaled by 100
+} LABi;
 
 typedef struct
 {
-    RGB  rgb;
-    YUV  yuv;
-    int  child[2];
-    int  color8;
-    int  color16;
+    RGB   rgb;
+    LABi  labi;
+    int   child[2];
+    int   color8;
+    int   color16;
 } PALETTE_ENTRY;
 extern PALETTE_ENTRY palette[];
 
-// 16-bit RGB --> Y'UV
+// sRGB to CIELAB conversion (D65 illuminant)
 //
-// Y' = min(abs( 2104R + 4310G +  802B + 4096 +  131072) >> 13, 235)
-// U  = min(abs(-1214R - 2384G + 3598B + 4096 + 1048576) >> 13, 240)
-// V  = min(abs( 3598R - 3013G -  585B + 4096 + 1048576) >> 13, 240)
-
-inline int mux_abs(int x)
+static inline double srgb_to_linear(int c)
 {
-    if (0 < x) return x;
-    else return -x;
+    double v = c / 255.0;
+    return (v <= 0.04045) ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
 }
 
-inline int mux_min(int x, int y)
+static inline double cie_f(double t)
 {
-    if (x < y) return x;
-    else return y;
+    return (t > 0.008856) ? cbrt(t) : 7.787 * t + 16.0 / 116.0;
 }
 
-inline void rgb2yuv16(RGB *rgb, YUV *yuv)
+inline void rgb2lab(RGB *rgb, LABi *labi)
 {
-    yuv->y = mux_min(mux_abs( 2104*rgb->r + 4310*rgb->g +  802*rgb->b + 4096 +  131072) >> 13, 235);
-    yuv->u = mux_min(mux_abs(-1214*rgb->r - 2384*rgb->g + 3598*rgb->b + 4096 + 1048576) >> 13, 240);
-    yuv->v = mux_min(mux_abs( 3598*rgb->r - 3013*rgb->g -  585*rgb->b + 4096 + 1048576) >> 13, 240);
-    yuv->y2 = yuv->y + (yuv->y/2);
+    double lr = srgb_to_linear(rgb->r);
+    double lg = srgb_to_linear(rgb->g);
+    double lb = srgb_to_linear(rgb->b);
+
+    double x = (lr * 0.4124564 + lg * 0.3575761 + lb * 0.1804375) / 0.95047;
+    double y = (lr * 0.2126729 + lg * 0.7151522 + lb * 0.0721750) / 1.00000;
+    double z = (lr * 0.0193339 + lg * 0.1191920 + lb * 0.9503041) / 1.08883;
+
+    double fx = cie_f(x), fy = cie_f(y), fz = cie_f(z);
+
+    double L = 116.0 * fy - 16.0;
+    double a = 500.0 * (fx - fy);
+    double b = 200.0 * (fy - fz);
+
+    labi->L = static_cast<int>(L * 100.0 + 0.5);
+    labi->a = static_cast<int>(a * 100.0 + (a >= 0 ? 0.5 : -0.5));
+    labi->b = static_cast<int>(b * 100.0 + (b >= 0 ? 0.5 : -0.5));
 }
 
 
@@ -6235,285 +6449,285 @@ inline ColorState rgb2cs(RGB *rgb)
 // However, if we are forced to map to the 16-color palette, the 16-color tree
 // is used.
 //
-#define PALETTE16_ROOT 9
-#define PALETTE256_ROOT 139
+#define PALETTE16_ROOT 2
+#define PALETTE256_ROOT 72
 #define PALETTE_SIZE (sizeof(palette)/sizeof(palette[0]))
 PALETTE_ENTRY palette[] =
 {
-    { {   0,   0,   0 }, {  16, 128, 128,  24 }, {  -1,  -1 },  0,  0},
-    { { 187,   0,   0 }, {  64, 100, 210,  96 }, {  -1,  -1 },  1,  1},
-    { {   0, 187,   0 }, { 114,  74,  59, 171 }, {   0,  -1 },  2,  2},
-    { { 187, 187,   0 }, { 162,  46, 141, 243 }, {  -1,  -1 },  3,  3},
-    { {   0,   0, 187 }, {  34, 210, 115,  51 }, {  -1,  -1 },  4,  4},
-    { { 187,   0, 187 }, {  82, 182, 197, 123 }, {  -1,  -1 },  5,  5},
-    { {   0, 187, 187 }, { 133, 156,  46, 199 }, {   8,  12 },  6,  6},
-    { { 187, 187, 187 }, { 181, 128, 128, 271 }, {  11,  15 },  7,  7},
-    { {  85,  85,  85 }, {  91, 128, 128, 136 }, {   2,   1 },  5,  8},
-    { { 255,  85,  85 }, { 135, 103, 203, 202 }, {   6,   7 },  3,  9},
-    { {  85, 255,  85 }, { 180,  79,  65, 270 }, {  -1,  -1 },  7, 10},
-    { { 255, 255,  85 }, { 224,  53, 140, 336 }, {  10,   3 },  3, 11},
-    { {  85,  85, 255 }, { 108, 203, 116, 162 }, {   4,   5 },  6, 12},
-    { { 255,  85, 255 }, { 151, 177, 191, 226 }, {  -1,  -1 },  7, 13},
-    { {  85, 255, 255 }, { 197, 153,  53, 295 }, {  -1,  -1 },  7, 14},
-    { { 255, 255, 255 }, { 235, 128, 128, 352 }, {  14,  13 },  7, 15},
-    { {   0,   0,   0 }, {  16, 128, 128,  24 }, {  -1,  -1 },  0,  0},
-    { {   0,   0,  95 }, {  25, 170, 121,  37 }, {  -1,  -1 },  4,  4},
-    { {   0,   0, 135 }, {  29, 187, 118,  43 }, {  -1,  -1 },  4,  4},
-    { {   0,   0, 175 }, {  33, 205, 116,  49 }, {  18,  -1 },  4,  4},
-    { {   0,   0, 215 }, {  37, 222, 113,  55 }, {  26,  19 },  4,  4},
-    { {   0,   0, 255 }, {  41, 240, 110,  61 }, {  -1,  -1 },  4,  4},
-    { {   0,  95,   0 }, {  66, 100,  93,  99 }, {  16,  28 },  2,  8},
-    { {   0,  95,  95 }, {  75, 142,  86, 112 }, { 244,  97 },  2,  8},
-    { {   0,  95, 135 }, {  79, 160,  83, 118 }, {  30,  60 },  6,  8},
-    { {   0,  95, 175 }, {  83, 177,  81, 124 }, {  -1,  -1 },  6, 12},
-    { {   0,  95, 215 }, {  87, 195,  78, 130 }, {  21,  27 },  6, 12},
-    { {   0,  95, 255 }, {  91, 212,  75, 136 }, {  -1,  -1 },  6, 12},
-    { {   0, 135,   0 }, {  87,  89,  78, 130 }, {  -1,  -1 },  2,  2},
-    { {   0, 135,  95 }, {  96, 130,  72, 144 }, {  -1,  -1 },  2,  8},
-    { {   0, 135, 133 }, { 100, 147,  69, 150 }, {  25,  31 },  6,  6},
-    { {   0, 135, 175 }, { 104, 166,  66, 156 }, {  -1,  -1 },  6,  6},
-    { {   0, 135, 215 }, { 108, 183,  63, 162 }, {  24,  20 },  6,  6},
-    { {   0, 135, 255 }, { 112, 201,  60, 168 }, {  -1,  -1 },  6, 12},
-    { {   0, 175,   0 }, { 108,  77,  64, 162 }, { 236,  35 },  2,  2},
-    { {   0, 175,  95 }, { 117, 119,  57, 175 }, {  70,  66 },  2,  2},
-    { {   0, 175, 135 }, { 121, 136,  54, 181 }, {  -1,  -1 },  6,  6},
-    { {   0, 175, 175 }, { 125, 154,  51, 187 }, {  -1,  -1 },  6,  6},
-    { {   0, 175, 215 }, { 129, 172,  48, 193 }, {  37,  43 },  6,  6},
-    { {   0, 175, 255 }, { 133, 189,  45, 199 }, {  33,  69 },  6,  6},
-    { {   0, 215,   0 }, { 129,  65,  49, 193 }, {  -1,  -1 },  2,  2},
-    { {   0, 215,  95 }, { 138, 107,  42, 207 }, {  40,  71 },  6,  6},
-    { {   0, 215, 135 }, { 142, 125,  39, 213 }, {  36,  72 },  6,  6},
-    { {   0, 215, 175 }, { 146, 142,  36, 219 }, {  -1,  -1 },  6,  6},
-    { {   0, 215, 215 }, { 150, 160,  34, 225 }, {  -1,  -1 },  6,  6},
-    { {   0, 215, 255 }, { 154, 177,  31, 231 }, {  44,  51 },  6,  6},
-    { {   0, 255,   0 }, { 150,  54,  34, 225 }, {  -1,  -1 },  2, 10},
-    { {   0, 255,  90 }, { 159,  93,  28, 238 }, {  76, 114 },  2, 10},
-    { {   0, 255, 135 }, { 163, 113,  25, 244 }, {  -1,  -1 },  6, 10},
-    { {   0, 255, 175 }, { 167, 131,  22, 250 }, {  -1,  -1 },  6, 14},
-    { {   0, 255, 215 }, { 171, 148,  19, 256 }, {  49,  80 },  6, 14},
-    { {   0, 255, 255 }, { 175, 166,  16, 262 }, {  -1,  -1 },  6, 14},
-    { {  95,   0,   0 }, {  40, 114, 170,  60 }, {  96, 197 },  1,  1},
-    { {  95,   0,  95 }, {  50, 156, 163,  75 }, {  -1,  -1 },  5,  5},
-    { {  95,   0, 135 }, {  54, 173, 160,  81 }, {  53,  90 },  5,  5},
-    { {  95,   0, 175 }, {  58, 191, 157,  87 }, {  -1,  -1 },  5,  5},
-    { {  95,   0, 215 }, {  61, 208, 154,  91 }, {  55,  57 },  4,  4},
-    { {  95,   0, 255 }, {  65, 226, 152,  97 }, {  -1,  -1 },  4,  4},
-    { {  95,  95,   0 }, {  90,  86, 135, 135 }, {  -1,  -1 },  2,  8},
-    { {  95,  95,  95 }, { 100, 128, 128, 150 }, { 240, 241 },  2,  8},
-    { {  95,  95, 135 }, { 104, 146, 125, 156 }, {  17,  61 },  5,  8},
-    { {  95,  95, 175 }, { 108, 163, 122, 162 }, {  -1,  -1 },  6, 12},
-    { {  95,  95, 215 }, { 111, 181, 119, 166 }, {  32,  98 },  6, 12},
-    { {  95,  95, 255 }, { 115, 198, 117, 172 }, {  39, 105 },  6, 12},
-    { {  95, 135,   0 }, { 111,  75, 120, 166 }, {  -1,  -1 },  2,  2},
-    { {  95, 135,  95 }, { 121, 116, 113, 181 }, {  64, 106 },  2,  8},
-    { {  95, 135, 135 }, { 125, 134, 110, 187 }, {  42, 243 },  6,  8},
-    { {  95, 135, 175 }, { 129, 151, 108, 193 }, {  -1,  -1 },  6, 12},
-    { {  95, 135, 215 }, { 132, 169, 105, 198 }, {  38, 103 },  6, 12},
-    { {  95, 135, 255 }, { 136, 187, 102, 204 }, {  -1,  -1 },  6, 12},
-    { {  95, 175,   0 }, { 132,  63, 105, 198 }, {  41,  65 },  2,  2},
-    { {  95, 175,  95 }, { 142, 105,  99, 213 }, {  -1,  -1 },  2,  2},
-    { {  95, 175, 135 }, { 146, 122,  96, 219 }, {  -1,  -1 },  7,  7},
-    { {  95, 175, 175 }, { 150, 140,  93, 225 }, {  -1,  -1 },  6,  6},
-    { {  95, 175, 215 }, { 154, 157,  90, 231 }, {  -1,  -1 },  6,  6},
-    { {  95, 175, 255 }, { 157, 175,  87, 235 }, {  45, 111 },  6,  6},
-    { {  95, 215,   0 }, { 154,  51,  91, 231 }, {  82, 113 },  3,  3},
-    { {  95, 215,  95 }, { 163,  93,  84, 244 }, {  48,  78 },  7, 10},
-    { {  95, 215, 135 }, { 167, 111,  81, 250 }, {  -1,  -1 },  7, 10},
-    { {  95, 215, 175 }, { 171, 128,  78, 256 }, {  50, 109 },  7,  7},
-    { {  95, 215, 215 }, { 175, 146,  75, 262 }, {  -1,  -1 },  7, 14},
-    { {  95, 215, 255 }, { 178, 163,  72, 267 }, { 110, 159 },  7, 14},
-    { {  95, 255,   0 }, { 175,  40,  76, 262 }, {  46,  83 },  3, 10},
-    { {  95, 255,  95 }, { 184,  81,  69, 276 }, {  -1,  -1 },  7, 10},
-    { {  95, 255, 135 }, { 188,  99,  66, 282 }, {  -1,  -1 },  7, 10},
-    { {  95, 255, 175 }, { 192, 117,  63, 288 }, { 148, 247 },  7, 14},
-    { {  95, 255, 215 }, { 196, 134,  61, 294 }, { 116, 122 },  7, 14},
-    { {  95, 255, 255 }, { 200, 152,  58, 300 }, { 117, 123 },  7, 14},
-    { { 135,   0,   0 }, {  51, 108, 187,  76 }, { 166,  52 },  1,  1},
-    { { 135,   0,  95 }, {  60, 150, 181,  90 }, {  54, 126 },  5,  5},
-    { { 135,   0, 135 }, {  64, 167, 178,  96 }, {  -1,  -1 },  5,  5},
-    { { 135,   0, 175 }, {  68, 185, 175, 102 }, {  89,  93 },  5,  5},
-    { { 135,   0, 215 }, {  72, 202, 172, 108 }, {  -1,  -1 },  5,  5},
-    { { 135,   0, 255 }, {  76, 220, 169, 114 }, {  56, 128 },  5,  5},
-    { { 135,  95,   0 }, { 101,  80, 152, 151 }, {  58, 130 },  1,  8},
-    { { 135,  95,  95 }, { 110, 122, 146, 165 }, {  -1,  -1 },  5,  8},
-    { { 135,  95, 135 }, { 114, 140, 143, 171 }, {  95, 131 },  5,  8},
-    { { 135,  95, 175 }, { 118, 157, 140, 177 }, {  62, 162 },  5,  8},
-    { { 135,  95, 215 }, { 122, 175, 137, 183 }, {  68,  63 },  5, 12},
-    { { 135,  95, 255 }, { 126, 192, 134, 189 }, {  -1,  -1 },  5, 12},
-    { { 135, 135,   0 }, { 122,  69, 138, 183 }, {  88, 138 },  3,  3},
-    { { 135, 135,  95 }, { 131, 110, 131, 196 }, {  -1,  -1 },  7,  8},
-    { { 135, 135, 135 }, { 135, 128, 128, 202 }, {  -1,  -1 },  7,  8},
-    { { 135, 135, 175 }, { 139, 146, 125, 208 }, {  67, 104 },  7,  7},
-    { { 135, 135, 215 }, { 143, 163, 122, 214 }, {  -1,  -1 },  7, 12},
-    { { 135, 135, 255 }, { 147, 181, 119, 220 }, {  99,  -1 },  7, 12},
-    { { 135, 175,   0 }, { 143,  57, 123, 214 }, {  -1,  -1 },  3,  3},
-    { { 135, 175,  95 }, { 152,  99, 116, 228 }, {  -1,  -1 },  7,  7},
-    { { 135, 175, 135 }, { 156, 116, 113, 234 }, { 107,  -1 },  7,  7},
-    { { 135, 175, 175 }, { 160, 134, 110, 240 }, {  73, 146 },  7,  7},
-    { { 135, 175, 215 }, { 164, 151, 108, 246 }, {  79,  75 },  7,  7},
-    { { 135, 175, 255 }, { 168, 169, 105, 252 }, {  74,  -1 },  7,  7},
-    { { 135, 215,   0 }, { 164,  45, 108, 246 }, {  -1,  -1 },  3,  3},
-    { { 135, 215,  90 }, { 173,  85, 102, 259 }, { 112, 149 },  7, 10},
-    { { 135, 215, 135 }, { 177, 105,  99, 265 }, {  77, 108 },  7,  7},
-    { { 135, 215, 175 }, { 181, 122,  96, 271 }, {  86, 158 },  7,  7},
-    { { 135, 215, 215 }, { 185, 140,  93, 277 }, {  -1,  -1 },  7,  7},
-    { { 135, 215, 255 }, { 189, 157,  90, 283 }, {  -1,  -1 },  7, 14},
-    { { 135, 255,   0 }, { 185,  34,  94, 277 }, {  47, 150 },  3, 10},
-    { { 135, 255,  95 }, { 194,  76,  87, 291 }, {  -1,  -1 },  7, 10},
-    { { 135, 255, 135 }, { 198,  93,  84, 297 }, { 119, 156 },  7, 10},
-    { { 135, 255, 175 }, { 202, 111,  81, 303 }, {  84, 157 },  7, 10},
-    { { 135, 255, 215 }, { 206, 128,  78, 309 }, {  -1,  -1 },  7, 14},
-    { { 135, 255, 255 }, { 210, 146,  75, 315 }, {  -1,  -1 },  7, 14},
-    { { 175,   0,   0 }, {  61, 102, 205,  91 }, {  -1,  -1 },  1,  1},
-    { { 175,   0,  95 }, {  70, 144, 198, 105 }, {  -1,  -1 },  5,  5},
-    { { 175,   0, 135 }, {  74, 161, 195, 111 }, { 125, 127 },  5,  5},
-    { { 175,   0, 175 }, {  78, 179, 192, 117 }, {  -1,  -1 },  5,  5},
-    { { 175,   0, 215 }, {  82, 196, 190, 123 }, {  92,  -1 },  5,  5},
-    { { 175,   0, 255 }, {  86, 214, 187, 129 }, {  -1,  -1 },  5,  5},
-    { { 175,  95,   0 }, { 111,  74, 170, 166 }, {  -1,  -1 },  1,  9},
-    { { 175,  95,  95 }, { 120, 116, 163, 180 }, {  -1,  -1 },  5,  9},
-    { { 175,  95, 135 }, { 124, 134, 160, 186 }, { 245, 204 },  5,  9},
-    { { 175,  95, 175 }, { 128, 151, 157, 192 }, {  -1,  -1 },  5, 13},
-    { { 175,  95, 215 }, { 132, 169, 155, 198 }, { 133, 170 },  5, 13},
-    { { 175,  95, 255 }, { 136, 186, 152, 204 }, {  -1,  -1 },  7, 13},
-    { { 175, 135,   0 }, { 132,  63, 155, 198 }, { 101, 137 },  3,  3},
-    { { 175, 135,  95 }, { 141, 105, 148, 211 }, {  -1,  -1 },  7,  9},
-    { { 175, 135, 135 }, { 145, 122, 146, 217 }, { 172, 132 },  7,  7},
-    { { 175, 135, 175 }, { 149, 140, 143, 223 }, {  23,  85 },  7,  7},
-    { { 175, 135, 215 }, { 153, 157, 140, 229 }, {  -1,  -1 },  7,  7},
-    { { 175, 135, 255 }, { 157, 175, 137, 235 }, { 140, 177 },  7, 13},
-    { { 175, 175,   0 }, { 153,  51, 140, 229 }, {  -1,  -1 },  3,  3},
-    { { 175, 175,  95 }, { 162,  93, 134, 243 }, { 178, 173 },  7,  7},
-    { { 175, 175, 135 }, { 166, 110, 131, 249 }, { 174, 180 },  7,  7},
-    { { 175, 175, 175 }, { 170, 128, 128, 255 }, { 248, 249 },  7,  7},
-    { { 175, 175, 215 }, { 174, 146, 125, 261 }, {  -1,  -1 },  7,  7},
-    { { 175, 175, 255 }, { 178, 163, 122, 267 }, {  -1,  -1 },  7,  7},
-    { { 175, 215,   0 }, { 174,  39, 126, 261 }, { 118, 216 },  3,  3},
-    { { 175, 215,  95 }, { 183,  81, 119, 274 }, {  -1,  -1 },  7,  7},
-    { { 175, 215, 135 }, { 187,  99, 116, 280 }, { 155, 151 },  7,  7},
-    { { 175, 215, 175 }, { 191, 116, 113, 286 }, { 121, 194 },  7,  7},
-    { { 175, 215, 215 }, { 195, 134, 110, 292 }, {  -1,  -1 },  7,  7},
-    { { 175, 215, 255 }, { 199, 151, 108, 298 }, {  87, 189 },  7,  7},
-    { { 175, 255,   0 }, { 195,  28, 111, 292 }, {  -1,  -1 },  3, 11},
-    { { 175, 255,  95 }, { 204,  70, 104, 306 }, { 120, 191 },  7, 11},
-    { { 175, 255, 135 }, { 208,  87, 101, 312 }, {  -1,  -1 },  7, 10},
-    { { 175, 255, 175 }, { 212, 105,  99, 318 }, {  -1,  -1 },  7, 15},
-    { { 175, 255, 215 }, { 216, 122,  96, 324 }, { 152, 195 },  7, 15},
-    { { 175, 255, 255 }, { 220, 140,  93, 330 }, { 115, 153 },  7, 15},
-    { { 215,   0,   0 }, {  71,  96, 222, 106 }, { 124, 196 },  1,  1},
-    { { 215,   0,  95 }, {  81, 138, 216, 121 }, {  -1,  -1 },  1,  1},
-    { { 215,   0, 135 }, {  84, 155, 213, 126 }, {  91, 171 },  5,  5},
-    { { 215,   0, 175 }, {  88, 173, 210, 132 }, {  -1,  -1 },  5,  5},
-    { { 215,   0, 215 }, {  92, 191, 207, 138 }, { 165, 201 },  5,  5},
-    { { 215,   0, 255 }, {  96, 208, 204, 144 }, { 129, 135 },  5,  5},
-    { { 215,  95,   0 }, { 121,  68, 187, 181 }, {  94, 160 },  3,  9},
-    { { 215,  95,  95 }, { 131, 110, 181, 196 }, {  -1,  -1 },  3,  9},
-    { { 215,  95, 135 }, { 134, 128, 178, 201 }, {  -1,  -1 },  7,  9},
-    { { 215,  95, 175 }, { 138, 145, 175, 207 }, { 134, 198 },  7, 13},
-    { { 215,  95, 215 }, { 142, 163, 172, 213 }, {  -1,  -1 },  7, 13},
-    { { 215,  95, 255 }, { 146, 180, 169, 219 }, { 169, 164 },  7, 13},
-    { { 215, 135,   0 }, { 142,  57, 173, 213 }, { 136, 202 },  3,  3},
-    { { 215, 135,  90 }, { 151,  96, 166, 226 }, { 144, 210 },  3,  9},
-    { { 215, 135, 135 }, { 155, 116, 163, 232 }, {  -1,  -1 },  7,  9},
-    { { 215, 135, 175 }, { 159, 134, 160, 238 }, { 145, 211 },  7,  7},
-    { { 215, 135, 215 }, { 163, 151, 157, 244 }, { 175, 213 },  7,  7},
-    { { 215, 135, 255 }, { 167, 169, 155, 250 }, {  -1,  -1 },  7, 13},
-    { { 215, 175,   0 }, { 163,  45, 158, 244 }, { 179, 214 },  3,  3},
-    { { 215, 175,  90 }, { 172,  85, 152, 258 }, { 142, 184 },  3,  3},
-    { { 215, 175, 135 }, { 177, 105, 148, 265 }, {  -1,  -1 },  7,  7},
-    { { 215, 175, 175 }, { 180, 122, 146, 270 }, { 176, 255 },  7,  7},
-    { { 215, 175, 215 }, { 184, 140, 143, 276 }, {  -1,  -1 },  7,  7},
-    { { 215, 175, 255 }, { 188, 157, 140, 282 }, { 182, 231 },  7,  7},
-    { { 215, 215,   0 }, { 184,  34, 143, 276 }, {  -1,  -1 },  3,  3},
-    { { 215, 215,  95 }, { 194,  75, 137, 291 }, {  -1,  -1 },  3, 11},
-    { { 215, 215, 135 }, { 198,  93, 134, 297 }, {  -1,  -1 },  7,  7},
-    { { 215, 215, 175 }, { 201, 110, 131, 301 }, { 186, 230 },  7,  7},
-    { { 215, 215, 215 }, { 205, 128, 128, 307 }, { 251, 224 },  7,  7},
-    { { 215, 215, 255 }, { 209, 146, 125, 313 }, { 147,  -1 },  7, 15},
-    { { 215, 255,   0 }, { 205,  22, 129, 307 }, { 185, 228 },  3, 11},
-    { { 215, 255,  95 }, { 215,  64, 122, 322 }, { 154, 192 },  7, 11},
-    { { 215, 255, 135 }, { 219,  81, 119, 328 }, {  -1,  -1 },  7, 11},
-    { { 215, 255, 175 }, { 223,  99, 116, 334 }, {  -1,  -1 },  7, 15},
-    { { 215, 255, 215 }, { 226, 116, 113, 339 }, { 193,  -1 },  7, 15},
-    { { 215, 255, 255 }, { 230, 134, 110, 345 }, {  -1,  -1 },  7, 15},
-    { { 255,   0,   0 }, {  81,  90, 240, 121 }, {  -1,  -1 },  1,  1},
-    { { 255,   0,  95 }, {  91, 132, 233, 136 }, { 161,  -1 },  1,  1},
-    { { 255,   0, 135 }, {  95, 150, 230, 142 }, { 163, 199 },  5,  5},
-    { { 255,   0, 175 }, {  99, 167, 228, 148 }, {  -1,  -1 },  5,  5},
-    { { 255,   0, 215 }, { 103, 185, 225, 154 }, {  -1,  -1 },  5,  5},
-    { { 255,   0, 255 }, { 106, 202, 222, 159 }, { 200,  -1 },  5,  5},
-    { { 255,  95,   0 }, { 131,  63, 205, 196 }, { 167, 203 },  3,  9},
-    { { 255,  95,  95 }, { 141, 104, 198, 211 }, {  -1,  -1 },  3,  9},
-    { { 255,  95, 135 }, { 145, 122, 195, 217 }, { 168,  -1 },  7,  9},
-    { { 255,  95, 175 }, { 149, 139, 193, 223 }, {  -1,  -1 },  7, 13},
-    { { 255,  95, 215 }, { 153, 157, 190, 229 }, {  -1,  -1 },  7, 13},
-    { { 255,  95, 255 }, { 156, 175, 187, 234 }, { 206,  -1 },  7, 13},
-    { { 255, 135,   0 }, { 153,  51, 190, 229 }, {  -1,  -1 },  3,  3},
-    { { 255, 135,  95 }, { 162,  93, 184, 243 }, {  -1,  -1 },  3,  9},
-    { { 255, 135, 135 }, { 166, 110, 181, 249 }, { 209,  -1 },  7,  9},
-    { { 255, 135, 175 }, { 170, 128, 178, 255 }, { 205, 212 },  7,  7},
-    { { 255, 135, 215 }, { 174, 145, 175, 261 }, {  -1,  -1 },  7, 13},
-    { { 255, 135, 255 }, { 177, 163, 172, 265 }, { 141, 207 },  7, 13},
-    { { 255, 175,   0 }, { 174,  39, 176, 261 }, { 208, 215 },  3,  3},
-    { { 255, 175,  95 }, { 183,  81, 169, 274 }, {  -1,  -1 },  3,  3},
-    { { 255, 175, 135 }, { 187,  99, 166, 280 }, { 143, 222 },  7,  7},
-    { { 255, 175, 175 }, { 191, 116, 163, 286 }, {  -1,  -1 },  7,  7},
-    { { 255, 175, 215 }, { 195, 134, 160, 292 }, {  -1,  -1 },  7,  7},
-    { { 255, 175, 255 }, { 199, 151, 157, 298 }, { 218,  -1 },  7,  7},
-    { { 255, 215,   0 }, { 195,  28, 161, 292 }, {  -1,  -1 },  3, 11},
-    { { 255, 215,  95 }, { 204,  69, 154, 306 }, { 220, 226 },  3, 11},
-    { { 255, 215, 135 }, { 208,  87, 151, 312 }, { 227, 229 },  7, 11},
-    { { 255, 215, 175 }, { 212, 105, 148, 318 }, { 217,  -1 },  7, 15},
-    { { 255, 215, 215 }, { 216, 122, 146, 324 }, { 253, 254 },  7, 15},
-    { { 255, 215, 255 }, { 220, 140, 143, 330 }, { 183, 219 },  7, 15},
-    { { 255, 255,   0 }, { 216,  16, 146, 324 }, {  -1,  -1 },  3, 11},
-    { { 255, 255,  95 }, { 225,  58, 139, 337 }, { 190, 221 },  3, 11},
-    { { 255, 255, 135 }, { 229,  75, 137, 343 }, {  -1,  -1 },  7, 11},
-    { { 255, 255, 175 }, { 233,  93, 134, 349 }, { 187, 223 },  7, 15},
-    { { 255, 255, 215 }, { 235, 110, 131, 352 }, {  -1,  -1 },  7, 15},
-    { { 255, 255, 255 }, { 235, 128, 128, 352 }, {  -1,  -1 },  7, 15},
-    { {   8,   8,   8 }, {  23, 128, 128,  34 }, {  22, 234 },  0,  0},
-    { {  18,  18,  18 }, {  32, 128, 128,  48 }, {  -1,  -1 },  0,  0},
-    { {  28,  28,  28 }, {  41, 128, 128,  61 }, { 233, 235 },  0,  0},
-    { {  38,  38,  38 }, {  49, 128, 128,  73 }, {  -1,  -1 },  0,  0},
-    { {  48,  48,  48 }, {  58, 128, 128,  87 }, { 232, 239 },  0,  8},
-    { {  58,  58,  58 }, {  67, 128, 128, 100 }, {  -1,  -1 },  0,  8},
-    { {  68,  68,  68 }, {  76, 128, 128, 114 }, { 237,  29 },  5,  8},
-    { {  78,  78,  78 }, {  85, 128, 128, 127 }, { 238,  59 },  5,  8},
-    { {  88,  88,  88 }, {  94, 128, 128, 141 }, {  -1,  -1 },  5,  8},
-    { {  98,  98,  98 }, { 102, 128, 128, 153 }, {  -1,  -1 },  2,  8},
-    { { 108, 108, 108 }, { 111, 128, 128, 166 }, {  -1,  -1 },  2,  8},
-    { { 118, 118, 118 }, { 120, 128, 128, 180 }, { 242,  -1 },  2,  8},
-    { { 128, 128, 128 }, { 129, 128, 128, 193 }, {  34, 100 },  7,  8},
-    { { 138, 138, 138 }, { 138, 128, 128, 207 }, { 102, 246 },  7,  7},
-    { { 148, 148, 148 }, { 146, 128, 128, 219 }, {  -1,  -1 },  7,  7},
-    { { 158, 158, 158 }, { 155, 128, 128, 232 }, {  81, 181 },  7,  7},
-    { { 168, 168, 168 }, { 164, 128, 128, 246 }, {  -1,  -1 },  7,  7},
-    { { 178, 178, 178 }, { 173, 128, 128, 259 }, {  -1,  -1 },  7,  7},
-    { { 188, 188, 188 }, { 182, 128, 128, 273 }, {  -1,  -1 },  7,  7},
-    { { 198, 198, 198 }, { 190, 128, 128, 285 }, { 250, 252 },  7,  7},
-    { { 208, 208, 208 }, { 199, 128, 128, 298 }, {  -1,  -1 },  7,  7},
-    { { 218, 218, 218 }, { 208, 128, 128, 312 }, {  -1,  -1 },  7, 15},
-    { { 228, 228, 228 }, { 217, 128, 128, 325 }, {  -1,  -1 },  7, 15},
-    { { 238, 238, 238 }, { 226, 128, 128, 339 }, { 188, 225 },  7, 15},
+    { {   0,   0,   0 }, {     0,      0,      0 }, {  12,   8 },  0,  0},
+    { { 187,   0,   0 }, {  3884,   6344,   5323 }, {   0,   5 },  1,  1},
+    { {   0, 187,   0 }, {  6617,  -6826,   6588 }, {   1,  11 },  2,  2},
+    { { 187, 187,   0 }, {  7361,  -1707,   7483 }, {  -1,  -1 },  3,  3},
+    { {   0,   0, 187 }, {  2225,   6272,  -8543 }, {  -1,  -1 },  4,  4},
+    { { 187,   0, 187 }, {  4445,   7781,  -4818 }, {  13,   9 },  5,  5},
+    { {   0, 187, 187 }, {  6884,  -3809,  -1119 }, {  14,  10 },  6,  6},
+    { { 187, 187, 187 }, {  7588,      0,      0 }, {  -1,  -1 },  7,  7},
+    { {  85,  85,  85 }, {  3615,      0,      0 }, {  -1,  -1 },  0,  8},
+    { { 255,  85,  85 }, {  6027,   6421,   3655 }, {  -1,  -1 },  1,  9},
+    { {  85, 255,  85 }, {  8897,  -7423,   6593 }, {  -1,  -1 },  2, 10},
+    { { 255, 255,  85 }, {  9741,  -1942,   7731 }, {   6,  15 },  3, 11},
+    { {  85,  85, 255 }, {  4651,   5110,  -8420 }, {   4,  -1 },  4, 12},
+    { { 255,  85, 255 }, {  6573,   8258,  -5221 }, {  -1,  -1 },  5, 13},
+    { {  85, 255, 255 }, {  9198,  -4245,  -1274 }, {  -1,  -1 },  6, 14},
+    { { 255, 255, 255 }, { 10000,      0,      0 }, {   7,   3 },  7, 15},
+    { {   0,   0,   0 }, {     0,      0,      0 }, {  -1,  -1 },  0,  0},
+    { {   0,   0,  95 }, {   746,   3839,  -5234 }, {  -1,  -1 },  4,  4},
+    { {   0,   0, 135 }, {  1411,   4937,  -6724 }, {  20,  54 },  4,  4},
+    { {   0,   0, 175 }, {  2042,   5971,  -8133 }, {  -1,  -1 },  4,  4},
+    { {   0,   0, 215 }, {  2646,   6962,  -9483 }, {  19,  55 },  4,  4},
+    { {   0,   0, 255 }, {  3230,   7919, -10786 }, {  -1,  -1 },  4,  4},
+    { {   0,  95,   0 }, {  3436,  -4184,   4038 }, {  -1,  -1 },  2,  2},
+    { {   0,  95,  95 }, {  3600,  -2335,   -686 }, {  16,  24 },  6,  8},
+    { {   0,  95, 135 }, {  3772,   -828,  -2884 }, {  -1,  -1 },  6,  8},
+    { {   0,  95, 175 }, {  4004,    805,  -4908 }, {  -1,  -1 },  7,  8},
+    { {   0,  95, 215 }, {  4290,   2423,  -6767 }, {  -1,  -1 },  4, 12},
+    { {   0,  95, 255 }, {  4618,   3961,  -8484 }, {  56, 170 },  4, 12},
+    { {   0, 135,   0 }, {  4867,  -5373,   5185 }, {  -1,  -1 },  2,  2},
+    { {   0, 135,  95 }, {  4968,  -4147,   1287 }, {  22,  65 },  6,  6},
+    { {   0, 135, 135 }, {  5078,  -2998,   -881 }, {  -1,  -1 },  6,  6},
+    { {   0, 135, 175 }, {  5231,  -1609,  -2967 }, {  -1,  -1 },  6,  6},
+    { {   0, 135, 215 }, {  5427,    -98,  -4935 }, {  31,  67 },  7,  8},
+    { {   0, 135, 255 }, {  5663,   1444,  -6783 }, {  -1,  -1 },  4, 12},
+    { {   0, 175,   0 }, {  6222,  -6498,   6272 }, {  -1,  -1 },  2,  2},
+    { {   0, 175,  95 }, {  6291,  -5627,   3055 }, { 245,  70 },  2,  2},
+    { {   0, 175, 135 }, {  6368,  -4753,    999 }, {  -1,  -1 },  6,  6},
+    { {   0, 175, 175 }, {  6477,  -3626,  -1066 }, {  -1,  -1 },  6,  6},
+    { {   0, 175, 215 }, {  6618,  -2318,  -3066 }, {  -1,  -1 },  6,  6},
+    { {   0, 175, 255 }, {  6793,   -902,  -4979 }, {  -1,  -1 },  6,  6},
+    { {   0, 215,   0 }, {  7520,  -7577,   7313 }, {  77, 112 },  2,  2},
+    { {   0, 215,  95 }, {  7571,  -6924,   4642 }, {  -1,  -1 },  2,  2},
+    { {   0, 215, 135 }, {  7628,  -6244,   2736 }, {  -1,  -1 },  2,  2},
+    { {   0, 215, 175 }, {  7710,  -5332,    741 }, {  -1,  -1 },  6,  6},
+    { {   0, 215, 215 }, {  7817,  -4228,  -1242 }, {  43,  80 },  6,  6},
+    { {   0, 215, 255 }, {  7951,  -2980,  -3174 }, {  38,  81 },  6,  6},
+    { {   0, 255,   0 }, {  8773,  -8618,   8318 }, {  -1,  -1 },  2, 10},
+    { {   0, 255,  95 }, {  8813,  -8108,   6078 }, {  -1,  -1 },  2, 10},
+    { {   0, 255, 135 }, {  8857,  -7565,   4337 }, { 113, 155 },  2, 10},
+    { {   0, 255, 175 }, {  8921,  -6819,   2441 }, {  -1,  -1 },  2, 10},
+    { {   0, 255, 215 }, {  9005,  -5890,    505 }, {  -1,  -1 },  6, 14},
+    { {   0, 255, 255 }, {  9111,  -4809,  -1413 }, {  50,  86 },  6, 14},
+    { {  95,   0,   0 }, {  1762,   3888,   2721 }, {  -1,  -1 },  1,  1},
+    { {  95,   0,  95 }, {  2106,   4769,  -2953 }, {  -1,  -1 },  5,  5},
+    { {  95,   0, 135 }, {  2427,   5511,  -5011 }, {  17,  91 },  5,  5},
+    { {  95,   0, 175 }, {  2819,   6350,  -6819 }, {  -1,  -1 },  4,  4},
+    { {  95,   0, 215 }, {  3257,   7228,  -8450 }, {  18,  92 },  4,  4},
+    { {  95,   0, 255 }, {  3721,   8116,  -9954 }, {  21,  93 },  4,  4},
+    { {  95,  95,   0 }, {  3893,  -1046,   4587 }, {  29,  64 },  3,  3},
+    { {  95,  95,  95 }, {  4032,      0,      0 }, {  61, 101 },  7,  8},
+    { {  95,  95, 135 }, {  4179,    972,  -2218 }, {  25,  26 },  7,  8},
+    { {  95,  95, 175 }, {  4382,   2136,  -4283 }, { 236,  68 },  5,  8},
+    { {  95,  95, 215 }, {  4634,   3391,  -6192 }, {  99, 134 },  4, 12},
+    { {  95,  95, 255 }, {  4930,   4665,  -7961 }, {  -1,  -1 },  4, 12},
+    { {  95, 135,   0 }, {  5157,  -3111,   5536 }, {  28, 100 },  3,  3},
+    { {  95, 135,  95 }, {  5249,  -2237,   1719 }, {  -1,  -1 },  6,  8},
+    { {  95, 135, 135 }, {  5350,  -1376,   -446 }, {  30,  37 },  7,  8},
+    { {  95, 135, 175 }, {  5492,   -286,  -2541 }, {  -1,  -1 },  7,  8},
+    { {  95, 135, 215 }, {  5675,    952,  -4526 }, { 103, 104 },  7,  7},
+    { {  95, 135, 255 }, {  5895,   2267,  -6396 }, {  33, 105 },  4, 12},
+    { {  95, 175,   0 }, {  6424,  -4820,   6517 }, {  34,  71 },  2,  2},
+    { {  95, 175,  95 }, {  6490,  -4117,   3349 }, {  -1,  -1 },  2,  2},
+    { {  95, 175, 135 }, {  6562,  -3396,   1301 }, { 140, 228 },  6,  6},
+    { {  95, 175, 175 }, {  6666,  -2446,   -763 }, {  -1,  -1 },  6,  6},
+    { {  95, 175, 215 }, {  6802,  -1319,  -2768 }, {  39,  75 },  6,  6},
+    { {  95, 175, 255 }, {  6969,    -71,  -4690 }, {  -1,  -1 },  7,  7},
+    { {  95, 215,   0 }, {  7670,  -6288,   7495 }, {  -1,  -1 },  2,  2},
+    { {  95, 215,  95 }, {  7720,  -5722,   4854 }, {  41,  47 },  2,  2},
+    { {  95, 215, 135 }, {  7774,  -5127,   2957 }, {  42, 114 },  2,  2},
+    { {  95, 215, 175 }, {  7853,  -4321,    966 }, {  44,  78 },  6,  6},
+    { {  95, 215, 215 }, {  7958,  -3332,  -1018 }, {  -1,  -1 },  6,  6},
+    { {  95, 215, 255 }, {  8088,  -2201,  -2952 }, {  -1,  -1 },  6,  6},
+    { {  95, 255,   0 }, {  8890,  -7597,   8460 }, {  -1,  -1 },  2, 10},
+    { {  95, 255,  95 }, {  8929,  -7135,   6239 }, {  -1,  -1 },  2, 10},
+    { {  95, 255, 135 }, {  8972,  -6642,   4506 }, {  83, 120 },  2, 10},
+    { {  95, 255, 175 }, {  9034,  -5961,   2614 }, {  49, 121 },  2, 10},
+    { {  95, 255, 215 }, {  9117,  -5106,    680 }, {  -1,  -1 },  6, 14},
+    { {  95, 255, 255 }, {  9221,  -4104,  -1238 }, { 122, 194 },  6, 14},
+    { { 135,   0,   0 }, {  2717,   4993,   4014 }, {  52, 131 },  1,  1},
+    { { 135,   0,  95 }, {  2936,   5573,  -1590 }, {  53,  97 },  5,  5},
+    { { 135,   0, 135 }, {  3158,   6124,  -3792 }, {  27, 133 },  5,  5},
+    { { 135,   0, 175 }, {  3449,   6804,  -5761 }, {  -1,  -1 },  5,  5},
+    { { 135,   0, 215 }, {  3795,   7565,  -7543 }, {  57, 128 },  4,  4},
+    { { 135,   0, 255 }, {  4180,   8371,  -9179 }, {  -1,  -1 },  4,  4},
+    { { 135,  95,   0 }, {  4327,    913,   5093 }, {  -1,  -1 },  3,  3},
+    { { 135,  95,  95 }, {  4447,   1631,    651 }, { 243, 130 },  7,  8},
+    { { 135,  95, 135 }, {  4575,   2337,  -1577 }, {  -1,  -1 },  7,  8},
+    { { 135,  95, 175 }, {  4753,   3230,  -3670 }, {  -1,  -1 },  5,  5},
+    { { 135,  95, 215 }, {  4979,   4244,  -5618 }, {  -1,  -1 },  5, 12},
+    { { 135,  95, 255 }, {  5246,   5322,  -7432 }, {  63, 135 },  4, 12},
+    { { 135, 135,   0 }, {  5453,  -1344,   5890 }, {  -1,  -1 },  3,  3},
+    { { 135, 135,  95 }, {  5539,   -677,   2158 }, { 241, 246 },  7,  8},
+    { { 135, 135, 135 }, {  5632,      0,      0 }, {  -1,  -1 },  7,  7},
+    { { 135, 135, 175 }, {  5763,    883,  -2102 }, {  32,  66 },  7,  7},
+    { { 135, 135, 215 }, {  5933,   1918,  -4102 }, {  69, 139 },  7,  7},
+    { { 135, 135, 255 }, {  6139,   3051,  -5992 }, {  -1,  -1 },  5, 12},
+    { { 135, 175,   0 }, {  6637,  -3334,   6775 }, {  -1,  -1 },  3,  3},
+    { { 135, 175,  95 }, {  6700,  -2753,   3658 }, { 106, 149 },  3,  3},
+    { { 135, 175, 135 }, {  6769,  -2148,   1621 }, {  73,  -1 },  7,  7},
+    { { 135, 175, 175 }, {  6868,  -1338,   -441 }, {  -1,  -1 },  7,  7},
+    { { 135, 175, 215 }, {  6998,   -359,  -2451 }, {  74, 248 },  7,  7},
+    { { 135, 175, 255 }, {  7157,    745,  -4381 }, { 110, 212 },  7,  7},
+    { { 135, 215,   0 }, {  7832,  -5059,   7691 }, {  76,  46 },  2,  2},
+    { { 135, 215,  95 }, {  7880,  -4565,   5082 }, {  40, 142 },  2,  2},
+    { { 135, 215, 135 }, {  7933,  -4042,   3195 }, {  -1,  -1 },  6,  6},
+    { { 135, 215, 175 }, {  8009,  -3327,   1209 }, {  79, 116 },  6,  6},
+    { { 135, 215, 215 }, {  8110,  -2441,   -775 }, {  45, 108 },  6,  6},
+    { { 135, 215, 255 }, {  8236,  -1415,  -2712 }, { 146, 153 },  7,  7},
+    { { 135, 255,   0 }, {  9017,  -6577,   8614 }, {  82, 154 },  2, 10},
+    { { 135, 255,  95 }, {  9055,  -6160,   6414 }, {  84, 118 },  2, 10},
+    { { 135, 255, 135 }, {  9097,  -5712,   4689 }, {  -1,  -1 },  2, 10},
+    { { 135, 255, 175 }, {  9158,  -5090,   2803 }, {  -1,  -1 },  6, 14},
+    { { 135, 255, 215 }, {  9239,  -4305,    871 }, {  51,  85 },  6, 14},
+    { { 135, 255, 255 }, {  9340,  -3378,  -1048 }, {  -1,  -1 },  6, 14},
+    { { 175,   0,   0 }, {  3621,   6039,   5057 }, { 132, 125 },  1,  1},
+    { { 175,   0,  95 }, {  3774,   6450,   -244 }, { 162, 161 },  5,  9},
+    { { 175,   0, 135 }, {  3935,   6865,  -2513 }, {  -1,  -1 },  5,  5},
+    { { 175,   0, 175 }, {  4155,   7407,  -4586 }, {  -1,  -1 },  5,  5},
+    { { 175,   0, 215 }, {  4426,   8046,  -6485 }, { 127,  -1 },  5,  5},
+    { { 175,   0, 255 }, {  4741,   8752,  -8236 }, {  -1,  -1 },  4,  4},
+    { { 175,  95,   0 }, {  4864,   2733,   5703 }, {  94,  -1 },  1,  1},
+    { { 175,  95,  95 }, {  4965,   3235,   1454 }, {  -1,  -1 },  7,  8},
+    { { 175,  95, 135 }, {  5075,   3748,   -774 }, {  89,  88 },  7,  8},
+    { { 175,  95, 175 }, {  5228,   4425,  -2893 }, { 124, 204 },  5,  5},
+    { { 175,  95, 215 }, {  5424,   5228,  -4881 }, {  98, 141 },  5,  5},
+    { { 175,  95, 255 }, {  5660,   6118,  -6741 }, {  -1,  -1 },  5, 12},
+    { { 175, 135,   0 }, {  5846,    507,   6350 }, {  -1,  -1 },  3,  3},
+    { { 175, 135,  95 }, {  5922,   1007,   2735 }, {  -1,  -1 },  7,  7},
+    { { 175, 135, 135 }, {  6006,   1527,    589 }, { 137, 247 },  7,  7},
+    { { 175, 135, 175 }, {  6125,   2223,  -1518 }, {  96,  -1 },  7,  7},
+    { { 175, 135, 215 }, {  6280,   3063,  -3534 }, {  59,  90 },  7,  7},
+    { { 175, 135, 255 }, {  6469,   4011,  -5447 }, {  -1,  -1 },  5, 12},
+    { { 175, 175,   0 }, {  6931,  -1625,   7124 }, { 107, 184 },  3,  3},
+    { { 175, 175,  95 }, {  6990,  -1160,   4080 }, {  -1,  -1 },  3,  3},
+    { { 175, 175, 135 }, {  7054,   -669,   2058 }, {  -1,  -1 },  7,  7},
+    { { 175, 175, 175 }, {  7147,      0,      0 }, {  -1,  -1 },  7,  7},
+    { { 175, 175, 215 }, {  7268,    824,  -2014 }, {  -1,  -1 },  7,  7},
+    { { 175, 175, 255 }, {  7418,   1772,  -3954 }, { 189, 182 },  7,  7},
+    { { 175, 215,   0 }, {  8058,  -3551,   7963 }, {  -1,  -1 },  3,  3},
+    { { 175, 215,  95 }, {  8104,  -3135,   5399 }, {  -1,  -1 },  3,  3},
+    { { 175, 215, 135 }, {  8155,  -2689,   3528 }, { 151,  48 },  3,  3},
+    { { 175, 215, 175 }, {  8228,  -2074,   1548 }, { 115,  87 },  7,  7},
+    { { 175, 215, 215 }, {  8324,  -1303,   -434 }, { 250, 195 },  7,  7},
+    { { 175, 215, 255 }, {  8445,   -399,  -2375 }, {  -1,  -1 },  7,  7},
+    { { 175, 255,   0 }, {  9197,  -5270,   8831 }, {  -1,  -1 },  2, 10},
+    { { 175, 255,  95 }, {  9234,  -4904,   6661 }, { 119, 227 },  2, 10},
+    { { 175, 255, 135 }, {  9274,  -4508,   4948 }, {  -1,  -1 },  2, 10},
+    { { 175, 255, 175 }, {  9333,  -3956,   3070 }, {  -1,  -1 },  6, 14},
+    { { 175, 255, 215 }, {  9411,  -3254,   1142 }, { 123, 159 },  6, 14},
+    { { 175, 255, 255 }, {  9510,  -2417,   -777 }, {  -1,  -1 },  6, 14},
+    { { 215,   0,   0 }, {  4487,   7041,   5908 }, {  -1,  -1 },  1,  1},
+    { { 215,   0,  95 }, {  4601,   7349,   1053 }, { 160,  -1 },  1,  9},
+    { { 215,   0, 135 }, {  4724,   7671,  -1235 }, { 126, 163 },  5,  5},
+    { { 215,   0, 175 }, {  4894,   8105,  -3368 }, {  -1,  -1 },  5,  5},
+    { { 215,   0, 215 }, {  5110,   8636,  -5348 }, {  -1,  -1 },  5,  5},
+    { { 215,   0, 255 }, {  5367,   9245,  -7188 }, { 129, 201 },  5, 13},
+    { { 215,  95,   0 }, {  5470,   4355,   6373 }, {  -1,  -1 },  1,  1},
+    { { 215,  95,  95 }, {  5554,   4720,   2349 }, { 169, 202 },  1,  9},
+    { { 215,  95, 135 }, {  5647,   5103,    135 }, {  -1,  -1 },  7,  9},
+    { { 215,  95, 175 }, {  5778,   5623,  -2000 }, { 168, 174 },  5,  5},
+    { { 215,  95, 215 }, {  5947,   6260,  -4020 }, {  62, 171 },  5,  5},
+    { { 215,  95, 255 }, {  6153,   6990,  -5924 }, { 165, 200 },  5, 13},
+    { { 215, 135,   0 }, {  6316,   2286,   6890 }, { 136,  -1 },  3,  3},
+    { { 215, 135,  95 }, {  6384,   2663,   3419 }, { 138, 172 },  7,  9},
+    { { 215, 135, 135 }, {  6459,   3063,   1294 }, {  -1,  -1 },  7,  7},
+    { { 215, 135, 175 }, {  6565,   3610,   -813 }, {  -1,  -1 },  7,  7},
+    { { 215, 135, 215 }, {  6704,   4286,  -2843 }, { 207, 177 },  5,  5},
+    { { 215, 135, 255 }, {  6875,   5069,  -4779 }, {  -1,  -1 },  5, 13},
+    { { 215, 175,   0 }, {  7296,    143,   7553 }, { 143, 179 },  3,  3},
+    { { 215, 175,  95 }, {  7350,    512,   4600 }, {  -1,  -1 },  3,  3},
+    { { 215, 175, 135 }, {  7410,    906,   2601 }, { 181, 178 },  7,  7},
+    { { 215, 175, 175 }, {  7495,   1450,    549 }, { 144, 252 },  7,  7},
+    { { 215, 175, 215 }, {  7608,   2132,  -1468 }, { 183, 225 },  7,  7},
+    { { 215, 175, 255 }, {  7748,   2932,  -3418 }, { 213, 219 },  7,  7},
+    { { 215, 215,   0 }, {  8347,  -1895,   8306 }, { 148,  -1 },  3,  3},
+    { { 215, 215,  95 }, {  8390,  -1549,   5801 }, { 214, 254 },  3,  3},
+    { { 215, 215, 135 }, {  8438,  -1177,   3949 }, {  -1,  -1 },  3,  3},
+    { { 215, 215, 175 }, {  8507,   -658,   1980 }, { 253, 220 },  7,  7},
+    { { 215, 215, 215 }, {  8598,      0,      0 }, {  -1,  -1 },  7,  7},
+    { { 215, 215, 255 }, {  8713,    781,  -1944 }, { 117, 152 },  7,  7},
+    { { 215, 255,   0 }, {  9430,  -3767,   9110 }, {  -1,  -1 },  3, 11},
+    { { 215, 255,  95 }, {  9465,  -3451,   6978 }, { 156, 192 },  3, 11},
+    { { 215, 255, 135 }, {  9504,  -3109,   5283 }, {  -1,  -1 },  3, 11},
+    { { 215, 255, 175 }, {  9561,  -2628,   3414 }, { 157,  -1 },  3, 15},
+    { { 215, 255, 215 }, {  9636,  -2012,   1491 }, { 158, 193 },  7, 15},
+    { { 215, 255, 255 }, {  9730,  -1272,   -427 }, {  -1,  -1 },  7, 15},
+    { { 255,   0,   0 }, {  5324,   8009,   6720 }, {  -1,  -1 },  1,  1},
+    { { 255,   0,  95 }, {  5413,   8249,   2291 }, { 196,  -1 },  1,  9},
+    { { 255,   0, 135 }, {  5509,   8505,     17 }, { 205, 197 },  5,  9},
+    { { 255,   0, 175 }, {  5645,   8859,  -2145 }, {  -1,  -1 },  5,  5},
+    { { 255,   0, 215 }, {  5820,   9303,  -4177 }, { 164,  -1 },  5, 13},
+    { { 255,   0, 255 }, {  6032,   9823,  -6082 }, {  -1,  -1 },  5, 13},
+    { { 255,  95,   0 }, {  6118,   5801,   7073 }, { 166, 203 },  1,  1},
+    { { 255,  95,  95 }, {  6189,   6077,   3294 }, {  -1,  -1 },  1,  9},
+    { { 255,  95, 135 }, {  6268,   6372,   1106 }, { 167, 198 },  1,  9},
+    { { 255,  95, 175 }, {  6379,   6781,  -1033 }, { 199, 206 },  5,  5},
+    { { 255,  95, 215 }, {  6524,   7293,  -3077 }, {  -1,  -1 },  5, 13},
+    { { 255,  95, 255 }, {  6703,   7895,  -5017 }, {  -1,  -1 },  5, 13},
+    { { 255, 135,   0 }, {  6846,   3935,   7486 }, {  -1,  -1 },  1,  1},
+    { { 255, 135,  95 }, {  6905,   4226,   4178 }, { 216, 215 },  1,  9},
+    { { 255, 135, 135 }, {  6971,   4538,   2083 }, {  -1,  -1 },  1,  9},
+    { { 255, 135, 175 }, {  7066,   4971,    -18 }, { 175,  -1 },  7,  9},
+    { { 255, 135, 215 }, {  7189,   5518,  -2058 }, { 176, 211 },  5, 13},
+    { { 255, 135, 255 }, {  7342,   6164,  -4013 }, {  -1,  -1 },  5, 13},
+    { { 255, 175,   0 }, {  7724,   1872,   8047 }, { 180, 209 },  3,  3},
+    { { 255, 175,  95 }, {  7773,   2165,   5200 }, { 208,  -1 },  3,  3},
+    { { 255, 175, 135 }, {  7827,   2482,   3230 }, { 210, 217 },  7,  7},
+    { { 255, 175, 175 }, {  7905,   2924,   1190 }, {  -1,  -1 },  7,  7},
+    { { 255, 175, 215 }, {  8008,   3486,   -827 }, {  -1,  -1 },  7,  7},
+    { { 255, 175, 255 }, {  8137,   4155,  -2786 }, {  -1,  -1 },  7, 13},
+    { { 255, 215,   0 }, {  8693,   -192,   8713 }, { 186, 229 },  3, 11},
+    { { 255, 215,  95 }, {  8733,     93,   6278 }, {  -1,  -1 },  3,  3},
+    { { 255, 215, 135 }, {  8778,    402,   4451 }, { 221,  -1 },  3,  3},
+    { { 255, 215, 175 }, {  8843,    836,   2496 }, { 255, 222 },  7, 15},
+    { { 255, 215, 215 }, {  8928,   1392,    520 }, {  -1,  -1 },  7, 15},
+    { { 255, 215, 255 }, {  9036,   2059,  -1425 }, { 218,  -1 },  7, 15},
+    { { 255, 255,   0 }, {  9714,  -2155,   9448 }, { 190,  -1 },  3, 11},
+    { { 255, 255,  95 }, {  9747,  -1887,   7362 }, { 191, 226 },  3, 11},
+    { { 255, 255, 135 }, {  9785,  -1594,   5688 }, { 150, 251 },  3, 11},
+    { { 255, 255, 175 }, {  9838,  -1180,   3833 }, {  -1,  -1 },  3, 11},
+    { { 255, 255, 215 }, {  9910,   -647,   1916 }, {  -1,  -1 },  7, 15},
+    { { 255, 255, 255 }, { 10000,      0,      0 }, {  -1,  -1 },  7, 15},
+    { {   8,   8,   8 }, {   219,      0,      0 }, {  23, 234 },  0,  0},
+    { {  18,  18,  18 }, {   546,      0,      0 }, {  -1,  -1 },  0,  0},
+    { {  28,  28,  28 }, {  1027,      0,      0 }, { 233, 235 },  0,  0},
+    { {  38,  38,  38 }, {  1516,      0,      0 }, {  -1,  -1 },  0,  0},
+    { {  48,  48,  48 }, {  1987,      0,      0 }, { 232, 237 },  0,  8},
+    { {  58,  58,  58 }, {  2442,      0,      0 }, {  60, 239 },  0,  8},
+    { {  68,  68,  68 }, {  2885,      0,      0 }, {  -1,  -1 },  0,  8},
+    { {  78,  78,  78 }, {  3318,      0,      0 }, { 238, 240 },  0,  8},
+    { {  88,  88,  88 }, {  3741,      0,      0 }, {  -1,  -1 },  0,  8},
+    { {  98,  98,  98 }, {  4155,      0,      0 }, {  58,  95 },  7,  8},
+    { { 108, 108, 108 }, {  4563,      0,      0 }, {  -1,  -1 },  7,  8},
+    { { 118, 118, 118 }, {  4964,      0,      0 }, { 242, 244 },  7,  8},
+    { { 128, 128, 128 }, {  5359,      0,      0 }, {  -1,  -1 },  7,  8},
+    { { 138, 138, 138 }, {  5748,      0,      0 }, { 102,  36 },  7,  7},
+    { { 148, 148, 148 }, {  6132,      0,      0 }, {  35, 173 },  7,  7},
+    { { 158, 158, 158 }, {  6511,      0,      0 }, {  -1,  -1 },  7,  7},
+    { { 168, 168, 168 }, {  6887,      0,      0 }, { 109, 145 },  7,  7},
+    { { 178, 178, 178 }, {  7257,      0,      0 }, { 111, 147 },  7,  7},
+    { { 188, 188, 188 }, {  7625,      0,      0 }, {  -1,  -1 },  7,  7},
+    { { 198, 198, 198 }, {  7988,      0,      0 }, { 249, 185 },  7,  7},
+    { { 208, 208, 208 }, {  8348,      0,      0 }, {  -1,  -1 },  7,  7},
+    { { 218, 218, 218 }, {  8705,      0,      0 }, { 188, 230 },  7,  7},
+    { { 228, 228, 228 }, {  9059,      0,      0 }, { 187, 223 },  7, 15},
+    { { 238, 238, 238 }, {  9410,      0,      0 }, { 224, 231 },  7, 15},
 };
 
-INT64 diff(const YUV &yuv1, const YUV &yuv2)
+// CIE76 color difference: squared Euclidean distance in CIELAB.
+//
+INT64 diff(const LABi &lab1, const LABi &lab2)
 {
-    // The human eye is twice as sensitive to changes in Y.  We use 1.5 times.
-    //
-    INT64 dy = yuv1.y2-yuv2.y2;
-    INT64 du = yuv1.u-yuv2.u;
-    INT64 dv = yuv1.v-yuv2.v;
+    INT64 dL = lab1.L - lab2.L;
+    INT64 da = lab1.a - lab2.a;
+    INT64 db = lab1.b - lab2.b;
 
-    INT64 r = dy*dy + du*du + dv*dv;
+    INT64 r = dL*dL + da*da + db*db;
     return r;
 }
 
-void NearestIndex_tree_u(int iHere, const YUV &yuv, int &iBest, INT64 &rBest);
-void NearestIndex_tree_v(int iHere, const YUV &yuv, int &iBest, INT64 &rBest);
+void NearestIndex_tree_a(int iHere, const LABi &labi, int &iBest, INT64 &rBest);
+void NearestIndex_tree_b(int iHere, const LABi &labi, int &iBest, INT64 &rBest);
 
-void NearestIndex_tree_y(int iHere, const YUV &yuv, int &iBest, INT64 &rBest)
+void NearestIndex_tree_L(int iHere, const LABi &labi, int &iBest, INT64 &rBest)
 {
     if (-1 == iHere)
     {
@@ -6523,28 +6737,28 @@ void NearestIndex_tree_y(int iHere, const YUV &yuv, int &iBest, INT64 &rBest)
     if (-1 == iBest)
     {
         iBest = iHere;
-        rBest = diff(yuv, palette[iBest].yuv);
+        rBest = diff(labi, palette[iBest].labi);
     }
 
-    INT64 rHere = diff(yuv, palette[iHere].yuv);
+    INT64 rHere = diff(labi, palette[iHere].labi);
     if (rHere < rBest)
     {
         iBest = iHere;
         rBest = rHere;
     }
 
-    INT64 d = yuv.y2 - palette[iHere].yuv.y2;
+    INT64 d = labi.L - palette[iHere].labi.L;
     int iNearChild = (d < 0)?0:1;
-    NearestIndex_tree_u(palette[iHere].child[iNearChild], yuv, iBest, rBest);
+    NearestIndex_tree_a(palette[iHere].child[iNearChild], labi, iBest, rBest);
 
     INT64 rAxis = d*d;
     if (rAxis < rBest)
     {
-        NearestIndex_tree_u(palette[iHere].child[1-iNearChild], yuv, iBest, rBest);
+        NearestIndex_tree_a(palette[iHere].child[1-iNearChild], labi, iBest, rBest);
     }
 }
 
-void NearestIndex_tree_u(int iHere, const YUV &yuv, int &iBest, INT64 &rBest)
+void NearestIndex_tree_a(int iHere, const LABi &labi, int &iBest, INT64 &rBest)
 {
     if (-1 == iHere)
     {
@@ -6554,28 +6768,28 @@ void NearestIndex_tree_u(int iHere, const YUV &yuv, int &iBest, INT64 &rBest)
     if (-1 == iBest)
     {
         iBest = iHere;
-        rBest = diff(yuv, palette[iBest].yuv);
+        rBest = diff(labi, palette[iBest].labi);
     }
 
-    INT64 rHere = diff(yuv, palette[iHere].yuv);
+    INT64 rHere = diff(labi, palette[iHere].labi);
     if (rHere < rBest)
     {
         iBest = iHere;
         rBest = rHere;
     }
 
-    INT64 d = yuv.u - palette[iHere].yuv.u;
+    INT64 d = labi.a - palette[iHere].labi.a;
     int iNearChild = (d < 0)?0:1;
-    NearestIndex_tree_v(palette[iHere].child[iNearChild], yuv, iBest, rBest);
+    NearestIndex_tree_b(palette[iHere].child[iNearChild], labi, iBest, rBest);
 
     INT64 rAxis = d*d;
     if (rAxis < rBest)
     {
-        NearestIndex_tree_v(palette[iHere].child[1-iNearChild], yuv, iBest, rBest);
+        NearestIndex_tree_b(palette[iHere].child[1-iNearChild], labi, iBest, rBest);
     }
 }
 
-void NearestIndex_tree_v(int iHere, const YUV &yuv, int &iBest, INT64 &rBest)
+void NearestIndex_tree_b(int iHere, const LABi &labi, int &iBest, INT64 &rBest)
 {
     if (-1 == iHere)
     {
@@ -6585,49 +6799,332 @@ void NearestIndex_tree_v(int iHere, const YUV &yuv, int &iBest, INT64 &rBest)
     if (-1 == iBest)
     {
         iBest = iHere;
-        rBest = diff(yuv, palette[iBest].yuv);
+        rBest = diff(labi, palette[iBest].labi);
     }
 
-    INT64 rHere = diff(yuv, palette[iHere].yuv);
+    INT64 rHere = diff(labi, palette[iHere].labi);
     if (rHere < rBest)
     {
         iBest = iHere;
         rBest = rHere;
     }
 
-    INT64 d = yuv.v - palette[iHere].yuv.v;
+    INT64 d = labi.b - palette[iHere].labi.b;
     int iNearChild = (d < 0)?0:1;
-    NearestIndex_tree_y(palette[iHere].child[iNearChild], yuv, iBest, rBest);
+    NearestIndex_tree_L(palette[iHere].child[iNearChild], labi, iBest, rBest);
 
     INT64 rAxis = d*d;
     if (rAxis < rBest)
     {
-        NearestIndex_tree_y(palette[iHere].child[1-iNearChild], yuv, iBest, rBest);
+        NearestIndex_tree_L(palette[iHere].child[1-iNearChild], labi, iBest, rBest);
+    }
+}
+
+// --------------------------------------------------------------------------
+// 24-bit PUA color form migration.
+//
+// Two on-disk encodings of 24-bit color have shipped:
+//
+//   v4 (<=2.13): a BMP indexed base (EF 98-9F xx) followed by per-channel
+//                deltas, F3 B0 (80-97) xx, one per channel that differs from
+//                the palette base.  Variable length, 7-15 bytes per layer.
+//   v5 (2.14+):  a BMP indexed base followed by a fixed two-code-point pair,
+//                F3 (B0-B3) xx xx, CP1 = (R hi nibble << 8)|G, CP2 =
+//                (R lo nibble << 8)|B.  Always 11 bytes per layer.
+//
+// Both ranges overlap (F3 B0 8x), so they cannot be distinguished without
+// version context.  The converter keeps color in v5 form internally; these
+// routines translate at the v4<->v5 boundary.  ColorV4toV5 is a direct port
+// of the server's db_read() migration (db_rw.cpp); ColorV5toV4 is its inverse.
+//
+// Each returns true and fills pNew when it rewrote at least one color; false
+// (output untouched) when there was nothing to do or the result would not fit.
+//
+static bool ColorV4toV5(const UTF8 *pOld, UTF8 *pNew, size_t nBufSize, size_t *pnNew)
+{
+    const UTF8 *p = pOld;
+    UTF8 *q = pNew;
+    const UTF8 *qEnd = pNew + nBufSize - 9;     // room for 8 bytes + NUL
+    bool bChanged = false;
+
+    int lastFGIdx = -1;
+    int lastBGIdx = -1;
+
+    while ('\0' != *p)
+    {
+        if (q >= qEnd)
+        {
+            return false;
+        }
+
+        // Track BMP PUA indexed FG/BG bases as they pass through.
+        //
+        if (  0xEF == p[0]
+           && p[1] >= 0x98 && p[1] <= 0x9F
+           && p[2] >= 0x80 && p[2] <= 0xBF)
+        {
+            if (p[1] <= 0x9B)
+            {
+                lastFGIdx = ((int)(p[1] - 0x98) << 6) | (int)(p[2] - 0x80);
+            }
+            else
+            {
+                lastBGIdx = ((int)(p[1] - 0x9C) << 6) | (int)(p[2] - 0x80);
+            }
+            *q++ = *p++;
+            *q++ = *p++;
+            *q++ = *p++;
+            continue;
+        }
+
+        // Old per-channel delta: F3 B0 (80-97) xx
+        //
+        if (  0xF3 == p[0]
+           && 0xB0 == p[1]
+           && p[2] >= 0x80 && p[2] <= 0x97
+           && p[3] >= 0x80 && p[3] <= 0xBF)
+        {
+            unsigned int offset  = ((unsigned int)(p[2] - 0x80) << 6) | (unsigned int)(p[3] - 0x80);
+            unsigned int channel = offset / 256;
+            unsigned char value  = (unsigned char)(offset % 256);
+            bool bFG = (channel < 3);
+
+            int palIdx = bFG ? lastFGIdx : lastBGIdx;
+            unsigned char r, g, b;
+            if (0 <= palIdx && palIdx < 256)
+            {
+                r = (unsigned char)palette[palIdx].rgb.r;
+                g = (unsigned char)palette[palIdx].rgb.g;
+                b = (unsigned char)palette[palIdx].rgb.b;
+            }
+            else
+            {
+                r = 0; g = 0; b = 0;
+            }
+
+            unsigned int ch = bFG ? channel : channel - 3;
+            if      (0 == ch) { r = value; }
+            else if (1 == ch) { g = value; }
+            else              { b = value; }
+            p += 4;
+
+            // Absorb any further channel deltas in the same layer.
+            //
+            while (  0xF3 == p[0]
+                  && 0xB0 == p[1]
+                  && p[2] >= 0x80 && p[2] <= 0x97
+                  && p[3] >= 0x80 && p[3] <= 0xBF)
+            {
+                unsigned int next_offset  = ((unsigned int)(p[2] - 0x80) << 6) | (unsigned int)(p[3] - 0x80);
+                unsigned int next_channel = next_offset / 256;
+                unsigned char next_value  = (unsigned char)(next_offset % 256);
+                if ((next_channel < 3) != bFG)
+                {
+                    break;
+                }
+                unsigned int next_ch = bFG ? next_channel : next_channel - 3;
+                if      (0 == next_ch) { r = next_value; }
+                else if (1 == next_ch) { g = next_value; }
+                else                   { b = next_value; }
+                p += 4;
+            }
+
+            unsigned int base_block  = bFG ? 0 : 2;
+            unsigned int cp1_payload = ((unsigned int)(r >> 4) << 8) | g;
+            unsigned int cp2_payload = ((unsigned int)(r & 0xF) << 8) | b;
+
+            q[0] = 0xF3;
+            q[1] = (UTF8)(0xB0 + base_block);
+            q[2] = (UTF8)(0x80 | ((cp1_payload >> 6) & 0x3F));
+            q[3] = (UTF8)(0x80 | (cp1_payload & 0x3F));
+            q += 4;
+
+            q[0] = 0xF3;
+            q[1] = (UTF8)(0xB0 + base_block + 1);
+            q[2] = (UTF8)(0x80 | ((cp2_payload >> 6) & 0x3F));
+            q[3] = (UTF8)(0x80 | (cp2_payload & 0x3F));
+            q += 4;
+
+            bChanged = true;
+        }
+        else
+        {
+            *q++ = *p++;
+        }
+    }
+    *q = '\0';
+    *pnNew = (size_t)(q - pNew);
+    return bChanged;
+}
+
+static bool ColorV5toV4(const UTF8 *pOld, UTF8 *pNew, size_t nBufSize, size_t *pnNew)
+{
+    const UTF8 *p = pOld;
+    UTF8 *q = pNew;
+    const UTF8 *qEnd = pNew + nBufSize - 13;    // room for 3 deltas + NUL
+    bool bChanged = false;
+
+    int lastFGIdx = -1;
+    int lastBGIdx = -1;
+
+    while ('\0' != *p)
+    {
+        if (q >= qEnd)
+        {
+            return false;
+        }
+
+        // Track BMP PUA indexed FG/BG bases as they pass through.
+        //
+        if (  0xEF == p[0]
+           && p[1] >= 0x98 && p[1] <= 0x9F
+           && p[2] >= 0x80 && p[2] <= 0xBF)
+        {
+            if (p[1] <= 0x9B)
+            {
+                lastFGIdx = ((int)(p[1] - 0x98) << 6) | (int)(p[2] - 0x80);
+            }
+            else
+            {
+                lastBGIdx = ((int)(p[1] - 0x9C) << 6) | (int)(p[2] - 0x80);
+            }
+            *q++ = *p++;
+            *q++ = *p++;
+            *q++ = *p++;
+            continue;
+        }
+
+        // v5 two-code-point pair: CP1 (F3 B0 or F3 B2) immediately followed by
+        // the matching CP2 (F3 B1 or F3 B3).
+        //
+        if (  0xF3 == p[0]
+           && (0xB0 == p[1] || 0xB2 == p[1])
+           && p[2] >= 0x80 && p[2] <= 0xBF
+           && p[3] >= 0x80 && p[3] <= 0xBF
+           && 0xF3 == p[4]
+           && p[5] == p[1] + 1
+           && p[6] >= 0x80 && p[6] <= 0xBF
+           && p[7] >= 0x80 && p[7] <= 0xBF)
+        {
+            bool bFG = (0xB0 == p[1]);
+            unsigned int cp1 = ((unsigned int)(p[2] - 0x80) << 6) | (unsigned int)(p[3] - 0x80);
+            unsigned int cp2 = ((unsigned int)(p[6] - 0x80) << 6) | (unsigned int)(p[7] - 0x80);
+            unsigned char r = (unsigned char)((((cp1 >> 8) & 0xF) << 4) | ((cp2 >> 8) & 0xF));
+            unsigned char g = (unsigned char)(cp1 & 0xFF);
+            unsigned char b = (unsigned char)(cp2 & 0xFF);
+            p += 8;
+
+            int palIdx = bFG ? lastFGIdx : lastBGIdx;
+            bool haveBase = (0 <= palIdx && palIdx < 256);
+            unsigned char br = 0, bg = 0, bb = 0;
+            if (haveBase)
+            {
+                br = (unsigned char)palette[palIdx].rgb.r;
+                bg = (unsigned char)palette[palIdx].rgb.g;
+                bb = (unsigned char)palette[palIdx].rgb.b;
+            }
+
+            // Emit a per-channel delta for each channel that differs from the
+            // palette base (all three when there is no base to diff against).
+            //
+            unsigned int chBase = bFG ? 0 : 3;
+            unsigned char vals[3]  = { r, g, b };
+            unsigned char bases[3] = { br, bg, bb };
+            for (int c = 0; c < 3; c++)
+            {
+                if (!haveBase || vals[c] != bases[c])
+                {
+                    unsigned int offset = (chBase + (unsigned int)c) * 256 + vals[c];
+                    q[0] = 0xF3;
+                    q[1] = 0xB0;
+                    q[2] = (UTF8)(0x80 | ((offset >> 6) & 0x3F));
+                    q[3] = (UTF8)(0x80 | (offset & 0x3F));
+                    q += 4;
+                }
+            }
+
+            bChanged = true;
+        }
+        else
+        {
+            *q++ = *p++;
+        }
+    }
+    *q = '\0';
+    *pnNew = (size_t)(q - pNew);
+    return bChanged;
+}
+
+// Rewrite every attribute value (and object name) between the v4 and v5 PUA
+// color forms.  fToV5 == true migrates delta -> two-code-point (used on load
+// of a <=v4 flatfile); false migrates the other way (used before writing a
+// v3/v4 flatfile).  Callers run Pass2()/Validate() afterward.
+//
+void T5X_GAME::MigrateColor(bool fToV5)
+{
+    static UTF8 aBuffer[2 * LBUF_SIZE];
+    for (map<int, T5X_OBJECTINFO *, lti>::iterator it = m_mObjects.begin(); it != m_mObjects.end(); ++it)
+    {
+        T5X_OBJECTINFO *poi = it->second;
+
+        if (NULL != poi->m_pName)
+        {
+            size_t nNew;
+            bool ok = fToV5
+                    ? ColorV4toV5((const UTF8 *)poi->m_pName, aBuffer, sizeof(aBuffer), &nNew)
+                    : ColorV5toV4((const UTF8 *)poi->m_pName, aBuffer, sizeof(aBuffer), &nNew);
+            if (ok)
+            {
+                free(poi->m_pName);
+                poi->m_pName = StringClone((char *)aBuffer);
+            }
+        }
+
+        if (NULL != poi->m_pvai)
+        {
+            for (vector<T5X_ATTRINFO *>::iterator ita = poi->m_pvai->begin(); ita != poi->m_pvai->end(); ++ita)
+            {
+                T5X_ATTRINFO *pai = *ita;
+                const char *pv = pai->m_pValueUnencoded;
+                if (NULL == pv)
+                {
+                    continue;
+                }
+                size_t nNew;
+                bool ok = fToV5
+                        ? ColorV4toV5((const UTF8 *)pv, aBuffer, sizeof(aBuffer), &nNew)
+                        : ColorV5toV4((const UTF8 *)pv, aBuffer, sizeof(aBuffer), &nNew);
+                if (ok)
+                {
+                    pai->SetNumOwnerFlagsAndValue(pai->m_iNum, pai->m_dbOwner, pai->m_iFlags, StringClone((char *)aBuffer));
+                }
+            }
+        }
     }
 }
 
 int FindNearestPaletteEntry(RGB &rgb)
 {
-    YUV yuv16;
-    rgb2yuv16(&rgb, &yuv16);
+    LABi labi;
+    rgb2lab(&rgb, &labi);
 
     INT64 d;
     int j = -1;
-    NearestIndex_tree_y(PALETTE16_ROOT, yuv16, j, d);
+    NearestIndex_tree_L(PALETTE16_ROOT, labi, j, d);
     return j;
 }
 
 int FindNearestPalette8Entry(RGB &rgb)
 {
-    YUV yuv16;
-    rgb2yuv16(&rgb, &yuv16);
+    LABi labi;
+    rgb2lab(&rgb, &labi);
 
     int iNearest = 0;
-    INT64 rNearest = diff(yuv16, palette[0].yuv);
+    INT64 rNearest = diff(labi, palette[0].labi);
 
     for (int i = 1; i < 8; i++)
     {
-        INT64 r = diff(yuv16, palette[i].yuv);
+        INT64 r = diff(labi, palette[i].labi);
         if (r < rNearest)
         {
             rNearest = r;
@@ -6637,52 +7134,61 @@ int FindNearestPalette8Entry(RGB &rgb)
     return iNearest;
 }
 
-ColorState UpdateColorState(ColorState cs, int iColorCode)
+ColorState UpdateColorState(ColorState cs, int iColorCode, const UTF8 *pRaw = NULL)
 {
-    if (COLOR_INDEX_FG_24 <= iColorCode)
+    if (COLOR_INDEX_FG_24_CP1 <= iColorCode)
     {
-        // In order to apply an RGB 24-bit modification, we need to translate
-        // any indexed color to a value color.
+        // 24-bit color: 2-code-point encoding.
+        // CP1 carries R high nibble + G, CP2 carries R low nibble + B.
+        // pRaw points to the 4-byte UTF-8 sequence: F3 Bx xx xx.
         //
-        if (iColorCode < COLOR_INDEX_BG_24)
+        unsigned int payload = mux_color_smp_payload(pRaw);
+        unsigned int hi = payload >> 8;   // 4-bit nibble (CP1) or nibble (CP2)
+        unsigned int lo = payload & 0xFF; // G (CP1) or B (CP2)
+
+        switch (iColorCode)
         {
+        case COLOR_INDEX_FG_24_CP1:
             if (CS_FG_INDEXED & cs)
             {
-                cs = (cs & ~CS_FOREGROUND) | rgb2cs(&palette[CS_FG_FIELD(cs)].rgb);
+                cs = (cs & ~CS_FOREGROUND) | rgb2cs(&palette[CS_FG_FIELD(cs) & 0xFF].rgb);
             }
+            cs = (cs & ~CS_FOREGROUND_RED) | (static_cast<ColorState>(hi << 4) << 16);
+            cs = (cs & ~CS_FOREGROUND_GREEN) | (static_cast<ColorState>(lo) << 8);
+            break;
 
-            if (iColorCode < COLOR_INDEX_FG_24_GREEN)
+        case COLOR_INDEX_FG_24_CP2:
+            if (CS_FG_INDEXED & cs)
             {
-                cs = (cs & ~CS_FOREGROUND_RED) | (static_cast<ColorState>(iColorCode - COLOR_INDEX_FG_24_RED) << 16);
+                cs = (cs & ~CS_FOREGROUND) | rgb2cs(&palette[CS_FG_FIELD(cs) & 0xFF].rgb);
             }
-            else if (iColorCode < COLOR_INDEX_FG_24_BLUE)
             {
-                cs = (cs & ~CS_FOREGROUND_GREEN) | (static_cast<ColorState>(iColorCode - COLOR_INDEX_FG_24_GREEN) << 8);
+                ColorState red = (cs >> 16) & 0xF0;
+                cs = (cs & ~CS_FOREGROUND_RED) | ((red | hi) << 16);
             }
-            else
-            {
-                cs = (cs & ~CS_FOREGROUND_BLUE) | static_cast<ColorState>(iColorCode - COLOR_INDEX_FG_24_BLUE);
-            }
-        }
-        else
-        {
+            cs = (cs & ~CS_FOREGROUND_BLUE) | static_cast<ColorState>(lo);
+            break;
+
+        case COLOR_INDEX_BG_24_CP1:
             if (CS_BG_INDEXED & cs)
             {
-                cs = (cs & ~CS_BACKGROUND) | (rgb2cs(&palette[CS_BG_FIELD(cs)].rgb) << 32);
+                cs = (cs & ~CS_BACKGROUND) | (rgb2cs(&palette[CS_BG_FIELD(cs) & 0xFF].rgb) << 32);
             }
+            cs = (cs & ~CS_BACKGROUND_RED) | (static_cast<ColorState>(hi << 4) << 48);
+            cs = (cs & ~CS_BACKGROUND_GREEN) | (static_cast<ColorState>(lo) << 40);
+            break;
 
-            if (iColorCode < COLOR_INDEX_BG_24_GREEN)
+        case COLOR_INDEX_BG_24_CP2:
+            if (CS_BG_INDEXED & cs)
             {
-                cs = (cs & ~CS_BACKGROUND_RED) | (static_cast<ColorState>(iColorCode - COLOR_INDEX_BG_24_RED) << 48);
+                cs = (cs & ~CS_BACKGROUND) | (rgb2cs(&palette[CS_BG_FIELD(cs) & 0xFF].rgb) << 32);
             }
-            else if (iColorCode < COLOR_INDEX_BG_24_BLUE)
             {
-                cs = (cs & ~CS_BACKGROUND_GREEN) | (static_cast<ColorState>(iColorCode - COLOR_INDEX_BG_24_GREEN) << 40);
+                ColorState red = (cs >> 48) & 0xF0;
+                cs = (cs & ~CS_BACKGROUND_RED) | ((red | hi) << 48);
             }
-            else
-            {
-                cs = (cs & ~CS_BACKGROUND_BLUE) | (static_cast<ColorState>(iColorCode - COLOR_INDEX_BG_24_BLUE) << 32);
-            }
+            cs = (cs & ~CS_BACKGROUND_BLUE) | (static_cast<ColorState>(lo) << 32);
+            break;
         }
         return cs;
     }
@@ -6849,19 +7355,621 @@ const UTF8 *ConvertColorToRhostSoftcode(const UTF8 *pString)
         }
         else
         {
-            csNext = UpdateColorState(csNext, iCode);
+            csNext = UpdateColorState(csNext, iCode, pString);
         }
         pString = utf8_NextCodePoint(pString);
     }
 
     // Reset at end if we're not in normal state.
     //
-    if (csNext != CS_NORMAL)
+    if (csCurrent != CS_NORMAL)
     {
         memcpy(pBuffer, "%cn", 3);
         pBuffer += 3;
     }
     *pBuffer = '\0';
+    return aBuffer;
+}
+
+// Emit one PennMUSH color markup tag: TAG_START(0x02) 'c' <payload> TAG_END(0x03).
+//
+static UTF8 *EmitPennCode(UTF8 *q, const char *payload)
+{
+    *q++ = 0x02;
+    *q++ = 'c';
+    while ('\0' != *payload)
+    {
+        *q++ = (UTF8)*payload++;
+    }
+    *q++ = 0x03;
+    return q;
+}
+
+// ConvertColorToPennMarkup: inverse of ConvertColorFromPennMarkup.  Decode the
+// inline PUA color in pString and emit PennMUSH markup tags (the structure
+// mirrors ConvertColorToRhostSoftcode); 24-bit color is preserved as #RRGGBB.
+//
+const UTF8 *ConvertColorToPennMarkup(const UTF8 *pString)
+{
+    static const char color_letters[8] = { 'x', 'r', 'g', 'y', 'b', 'm', 'c', 'w' };
+    static UTF8 aBuffer[2*LBUF_SIZE];
+    UTF8 *pBuffer = aBuffer;
+    ColorState csCurrent = CS_NORMAL;
+    ColorState csNext = CS_NORMAL;
+    char tmp[24];
+
+    while (  '\0' != *pString
+          && pBuffer < aBuffer + sizeof(aBuffer) - 64)
+    {
+        unsigned int iCode = mux_color(pString);
+        if (COLOR_NOTCOLOR == iCode)
+        {
+            if (csCurrent != csNext)
+            {
+                if (  ((csCurrent & ~csNext) & CS_ATTRS)
+                   || (  (csNext & CS_BACKGROUND) == CS_BG_DEFAULT
+                      && (csCurrent & CS_BACKGROUND) != CS_BG_DEFAULT)
+                   || (  (csNext & CS_FOREGROUND) == CS_FG_DEFAULT
+                      && (csCurrent & CS_FOREGROUND) != CS_FG_DEFAULT))
+                {
+                    pBuffer = EmitPennCode(pBuffer, "n");
+                    csCurrent = CS_NORMAL;
+                }
+
+                ColorState tmp2 = csCurrent ^ csNext;
+
+                if (CS_ATTRS & tmp2)
+                {
+                    if (CS_INTENSE   & tmp2 & csNext) pBuffer = EmitPennCode(pBuffer, "h");
+                    if (CS_UNDERLINE & tmp2 & csNext) pBuffer = EmitPennCode(pBuffer, "u");
+                    if (CS_BLINK     & tmp2 & csNext) pBuffer = EmitPennCode(pBuffer, "f");
+                    if (CS_INVERSE   & tmp2 & csNext) pBuffer = EmitPennCode(pBuffer, "i");
+                }
+
+                if (  (CS_FOREGROUND & tmp2)
+                   && (csNext & CS_FOREGROUND) != CS_FG_DEFAULT)
+                {
+                    if (CS_FG_INDEXED & csNext)
+                    {
+                        unsigned int idx = static_cast<unsigned int>(CS_FG_FIELD(csNext)) & 0xFF;
+                        if (idx < 8)
+                        {
+                            tmp[0] = color_letters[idx]; tmp[1] = '\0';
+                            pBuffer = EmitPennCode(pBuffer, tmp);
+                        }
+                        else if (idx < 16)
+                        {
+                            pBuffer = EmitPennCode(pBuffer, "h");
+                            tmp[0] = color_letters[idx - 8]; tmp[1] = '\0';
+                            pBuffer = EmitPennCode(pBuffer, tmp);
+                        }
+                        else
+                        {
+                            sprintf(tmp, "+xterm%u", idx);
+                            pBuffer = EmitPennCode(pBuffer, tmp);
+                        }
+                    }
+                    else
+                    {
+                        RGB rgb;
+                        cs2rgb(CS_FG_FIELD(csNext), &rgb);
+                        sprintf(tmp, "#%02X%02X%02X", rgb.r, rgb.g, rgb.b);
+                        pBuffer = EmitPennCode(pBuffer, tmp);
+                    }
+                }
+
+                if (  (CS_BACKGROUND & tmp2)
+                   && (csNext & CS_BACKGROUND) != CS_BG_DEFAULT)
+                {
+                    if (CS_BG_INDEXED & csNext)
+                    {
+                        unsigned int idx = static_cast<unsigned int>(CS_BG_FIELD(csNext)) & 0xFF;
+                        if (idx < 8)
+                        {
+                            tmp[0] = (char)toupper(color_letters[idx]); tmp[1] = '\0';
+                            pBuffer = EmitPennCode(pBuffer, tmp);
+                        }
+                        else
+                        {
+                            sprintf(tmp, "!+xterm%u", idx);
+                            pBuffer = EmitPennCode(pBuffer, tmp);
+                        }
+                    }
+                    else
+                    {
+                        RGB rgb;
+                        cs2rgb(CS_BG_FIELD(csNext), &rgb);
+                        sprintf(tmp, "!#%02X%02X%02X", rgb.r, rgb.g, rgb.b);
+                        pBuffer = EmitPennCode(pBuffer, tmp);
+                    }
+                }
+
+                csCurrent = csNext;
+            }
+            utf8_safe_chr(pString, aBuffer, &pBuffer);
+        }
+        else
+        {
+            csNext = UpdateColorState(csNext, iCode, pString);
+        }
+        pString = utf8_NextCodePoint(pString);
+    }
+
+    if (csCurrent != CS_NORMAL)
+    {
+        pBuffer = EmitPennCode(pBuffer, "n");
+    }
+    *pBuffer = '\0';
+    return aBuffer;
+}
+
+// ConvertColorToANSI24: decode inline PUA color and emit raw ANSI SGR escapes,
+// preserving xterm-256 (38;5;N / 48;5;N) and 24-bit (38;2;R;G;B / 48;2;R;G;B).
+// Used for TinyMUSH output, which stores raw ANSI escapes and (in 4.0) renders
+// 24-bit.  Structure mirrors ConvertColorToRhostSoftcode; unlike
+// ConvertColorToANSI it does NOT reduce to 16 colors.
+//
+const UTF8 *ConvertColorToANSI24(const UTF8 *pString)
+{
+    static UTF8 aBuffer[2*LBUF_SIZE];
+    UTF8 *pBuffer = aBuffer;
+    ColorState csCurrent = CS_NORMAL;
+    ColorState csNext = CS_NORMAL;
+    char tmp[32];
+
+    while (  '\0' != *pString
+          && pBuffer < aBuffer + sizeof(aBuffer) - 64)
+    {
+        unsigned int iCode = mux_color(pString);
+        if (COLOR_NOTCOLOR == iCode)
+        {
+            if (csCurrent != csNext)
+            {
+                if (  ((csCurrent & ~csNext) & CS_ATTRS)
+                   || (  (csNext & CS_BACKGROUND) == CS_BG_DEFAULT
+                      && (csCurrent & CS_BACKGROUND) != CS_BG_DEFAULT)
+                   || (  (csNext & CS_FOREGROUND) == CS_FG_DEFAULT
+                      && (csCurrent & CS_FOREGROUND) != CS_FG_DEFAULT))
+                {
+                    memcpy(pBuffer, "\x1B[0m", 4);
+                    pBuffer += 4;
+                    csCurrent = CS_NORMAL;
+                }
+
+                ColorState tmp2 = csCurrent ^ csNext;
+
+                if (CS_ATTRS & tmp2)
+                {
+                    if (CS_INTENSE   & tmp2 & csNext) { memcpy(pBuffer, "\x1B[1m", 4); pBuffer += 4; }
+                    if (CS_UNDERLINE & tmp2 & csNext) { memcpy(pBuffer, "\x1B[4m", 4); pBuffer += 4; }
+                    if (CS_BLINK     & tmp2 & csNext) { memcpy(pBuffer, "\x1B[5m", 4); pBuffer += 4; }
+                    if (CS_INVERSE   & tmp2 & csNext) { memcpy(pBuffer, "\x1B[7m", 4); pBuffer += 4; }
+                }
+
+                if (  (CS_FOREGROUND & tmp2)
+                   && (csNext & CS_FOREGROUND) != CS_FG_DEFAULT)
+                {
+                    if (CS_FG_INDEXED & csNext)
+                    {
+                        unsigned int idx = static_cast<unsigned int>(CS_FG_FIELD(csNext)) & 0xFF;
+                        if (idx < 8)        sprintf(tmp, "\x1B[%um", 30 + idx);
+                        else if (idx < 16)  sprintf(tmp, "\x1B[%um", 90 + (idx - 8));
+                        else                sprintf(tmp, "\x1B[38;5;%um", idx);
+                        memcpy(pBuffer, tmp, strlen(tmp)); pBuffer += strlen(tmp);
+                    }
+                    else
+                    {
+                        RGB rgb;
+                        cs2rgb(CS_FG_FIELD(csNext), &rgb);
+                        sprintf(tmp, "\x1B[38;2;%u;%u;%um", (unsigned)rgb.r, (unsigned)rgb.g, (unsigned)rgb.b);
+                        memcpy(pBuffer, tmp, strlen(tmp)); pBuffer += strlen(tmp);
+                    }
+                }
+
+                if (  (CS_BACKGROUND & tmp2)
+                   && (csNext & CS_BACKGROUND) != CS_BG_DEFAULT)
+                {
+                    if (CS_BG_INDEXED & csNext)
+                    {
+                        unsigned int idx = static_cast<unsigned int>(CS_BG_FIELD(csNext)) & 0xFF;
+                        if (idx < 8)        sprintf(tmp, "\x1B[%um", 40 + idx);
+                        else if (idx < 16)  sprintf(tmp, "\x1B[%um", 100 + (idx - 8));
+                        else                sprintf(tmp, "\x1B[48;5;%um", idx);
+                        memcpy(pBuffer, tmp, strlen(tmp)); pBuffer += strlen(tmp);
+                    }
+                    else
+                    {
+                        RGB rgb;
+                        cs2rgb(CS_BG_FIELD(csNext), &rgb);
+                        sprintf(tmp, "\x1B[48;2;%u;%u;%um", (unsigned)rgb.r, (unsigned)rgb.g, (unsigned)rgb.b);
+                        memcpy(pBuffer, tmp, strlen(tmp)); pBuffer += strlen(tmp);
+                    }
+                }
+
+                csCurrent = csNext;
+            }
+            utf8_safe_chr(pString, aBuffer, &pBuffer);
+        }
+        else
+        {
+            csNext = UpdateColorState(csNext, iCode, pString);
+        }
+        pString = utf8_NextCodePoint(pString);
+    }
+
+    if (csCurrent != CS_NORMAL)
+    {
+        memcpy(pBuffer, "\x1B[0m", 4);
+        pBuffer += 4;
+    }
+    *pBuffer = '\0';
+    return aBuffer;
+}
+
+// Nearest xterm-256 palette index for an RGB.  Used as the indexed base that
+// precedes a 24-bit PUA color so 256-color clients still get a fallback.
+//
+static int FindNearestPalette256Entry(RGB &rgb)
+{
+    LABi labi;
+    rgb2lab(&rgb, &labi);
+
+    INT64 d;
+    int j = -1;
+    NearestIndex_tree_L(PALETTE256_ROOT, labi, j, d);
+    return j;
+}
+
+// Map a RhostMUSH basic-color letter (either case) to a palette index 0-7, or
+// -1 if it is not a color letter.
+//
+static int RhostColorLetter(char ch)
+{
+    switch (ch)
+    {
+    case 'x': case 'X': return 0;
+    case 'r': case 'R': return 1;
+    case 'g': case 'G': return 2;
+    case 'y': case 'Y': return 3;
+    case 'b': case 'B': return 4;
+    case 'm': case 'M': return 5;
+    case 'c': case 'C': return 6;
+    case 'w': case 'W': return 7;
+    }
+    return -1;
+}
+
+static int RhostHexVal(char ch)
+{
+    if ('0' <= ch && ch <= '9') return ch - '0';
+    if ('a' <= ch && ch <= 'f') return ch - 'a' + 10;
+    if ('A' <= ch && ch <= 'F') return ch - 'A' + 10;
+    return 0;
+}
+
+static int RhostHex2(const char *p)
+{
+    return (RhostHexVal(p[0]) << 4) | RhostHexVal(p[1]);
+}
+
+// --------------------------------------------------------------------------
+// ConvertColorFromRhostSoftcode: inverse of ConvertColorToRhostSoftcode.
+//
+// RhostMUSH stores color in attribute text as in-band percent-codes:
+//   %cn reset, %ch hilite, %cu underline, %cf flash, %ci inverse;
+//   %c<letter> FG / %c<UPPER-letter> BG basic (x r g y b m c w);
+//   %c0xHH FG / %c0XHH BG xterm-256;
+//   %c<#RRGGBB> or %c<R G B> FG and %C<#RRGGBB> or %C<R G B> BG 24-bit.
+// Translate those to TinyMUX inline PUA color (matching what mux_color/
+// UpdateColorState decode); pass every other byte through unchanged.
+//
+static const UTF8 *ConvertColorFromRhostSoftcode(const char *pString)
+{
+    static UTF8 aBuffer[2*LBUF_SIZE];
+    UTF8 *q = aBuffer;
+    UTF8 *qEnd = aBuffer + sizeof(aBuffer) - 16;    // room for one color sequence
+    const char *p = pString;
+
+    while (  '\0' != *p
+          && q < qEnd)
+    {
+        if (  '%' != p[0]
+           || ('c' != p[1] && 'C' != p[1]))
+        {
+            *q++ = (UTF8)*p++;
+            continue;
+        }
+
+        bool fUpperPrefix = ('C' == p[1]);
+        const char *spec = p + 2;
+
+        // 24-bit: %c<#RRGGBB> / %c<R G B> (FG); %C<...> (BG).
+        //
+        if ('<' == spec[0])
+        {
+            const char *s = spec + 1;
+            int r = -1, g = -1, b = -1;
+            const char *pClose = NULL;
+            if (  '#' == s[0]
+               && isxdigit((unsigned char)s[1]) && isxdigit((unsigned char)s[2])
+               && isxdigit((unsigned char)s[3]) && isxdigit((unsigned char)s[4])
+               && isxdigit((unsigned char)s[5]) && isxdigit((unsigned char)s[6])
+               && '>' == s[7])
+            {
+                r = RhostHex2(s + 1);
+                g = RhostHex2(s + 3);
+                b = RhostHex2(s + 5);
+                pClose = s + 8;
+            }
+            else
+            {
+                char *endp;
+                long lr = strtol(s, &endp, 10);
+                if (endp != s && ' ' == *endp)
+                {
+                    long lg = strtol(endp, &endp, 10);
+                    if (' ' == *endp)
+                    {
+                        long lb = strtol(endp, &endp, 10);
+                        if (  '>' == *endp
+                           && 0 <= lr && lr <= 255
+                           && 0 <= lg && lg <= 255
+                           && 0 <= lb && lb <= 255)
+                        {
+                            r = (int)lr; g = (int)lg; b = (int)lb;
+                            pClose = endp + 1;
+                        }
+                    }
+                }
+            }
+            if (NULL != pClose)
+            {
+                RGB rgb;
+                rgb.r = r; rgb.g = g; rgb.b = b;
+                int base = FindNearestPalette256Entry(rgb);
+                unsigned int cidx = (fUpperPrefix ? COLOR_INDEX_BG : COLOR_INDEX_FG) + base;
+                unsigned int blk  = fUpperPrefix ? 2 : 0;
+                unsigned int cp1 = (((unsigned int)r >> 4) << 8) | (unsigned int)g;
+                unsigned int cp2 = (((unsigned int)r & 0xF) << 8) | (unsigned int)b;
+                memcpy(q, aColors[cidx].pUTF, aColors[cidx].nUTF);
+                q += aColors[cidx].nUTF;
+                q[0] = 0xF3; q[1] = (UTF8)(0xB0 + blk);     q[2] = (UTF8)(0x80 | ((cp1 >> 6) & 0x3F)); q[3] = (UTF8)(0x80 | (cp1 & 0x3F)); q += 4;
+                q[0] = 0xF3; q[1] = (UTF8)(0xB0 + blk + 1); q[2] = (UTF8)(0x80 | ((cp2 >> 6) & 0x3F)); q[3] = (UTF8)(0x80 | (cp2 & 0x3F)); q += 4;
+                p = pClose;
+                continue;
+            }
+            *q++ = (UTF8)*p++;      // malformed -- pass through
+            continue;
+        }
+
+        // xterm-256: %c0xHH (FG) / %c0XHH (BG).
+        //
+        int code = -1;
+        const char *pNext = NULL;
+        if (  '0' == spec[0]
+           && ('x' == spec[1] || 'X' == spec[1])
+           && isxdigit((unsigned char)spec[2])
+           && isxdigit((unsigned char)spec[3]))
+        {
+            bool fBG = ('X' == spec[1]);
+            unsigned int idx = (unsigned int)RhostHex2(spec + 2);
+            code = (int)((fBG ? COLOR_INDEX_BG : COLOR_INDEX_FG) + idx);
+            pNext = spec + 4;
+        }
+        else
+        {
+            switch (spec[0])
+            {
+            case 'n': code = COLOR_INDEX_RESET;     break;
+            case 'h': code = COLOR_INDEX_INTENSE;   break;
+            case 'u': code = COLOR_INDEX_UNDERLINE; break;
+            case 'f': code = COLOR_INDEX_BLINK;     break;
+            case 'i': code = COLOR_INDEX_INVERSE;   break;
+            default:
+                {
+                    int idx = RhostColorLetter(spec[0]);
+                    if (0 <= idx)
+                    {
+                        bool fBG = (0 != isupper((unsigned char)spec[0]));
+                        code = (int)((fBG ? COLOR_INDEX_BG : COLOR_INDEX_FG) + idx);
+                    }
+                }
+                break;
+            }
+            if (0 <= code)
+            {
+                pNext = spec + 1;
+            }
+        }
+
+        if (0 <= code)
+        {
+            memcpy(q, aColors[code].pUTF, aColors[code].nUTF);
+            q += aColors[code].nUTF;
+            p = pNext;
+        }
+        else
+        {
+            *q++ = (UTF8)*p++;     // not a recognized color code -- pass through
+        }
+    }
+    *q = '\0';
+    return aBuffer;
+}
+
+// Emit a 24-bit color at *pq as the v5 PUA form: an indexed xterm-256 base (for
+// 256-color fallback) followed by the two SMP code points carrying exact RGB.
+//
+static void EmitPUA24(UTF8 **pq, int r, int g, int b, bool fBG)
+{
+    RGB rgb;
+    rgb.r = r; rgb.g = g; rgb.b = b;
+    int base = FindNearestPalette256Entry(rgb);
+    unsigned int cidx = (fBG ? COLOR_INDEX_BG : COLOR_INDEX_FG) + base;
+    unsigned int blk  = fBG ? 2 : 0;
+    unsigned int cp1 = (((unsigned int)r >> 4) << 8) | (unsigned int)g;
+    unsigned int cp2 = (((unsigned int)r & 0xF) << 8) | (unsigned int)b;
+    UTF8 *q = *pq;
+    memcpy(q, aColors[cidx].pUTF, aColors[cidx].nUTF);
+    q += aColors[cidx].nUTF;
+    q[0] = 0xF3; q[1] = (UTF8)(0xB0 + blk);     q[2] = (UTF8)(0x80 | ((cp1 >> 6) & 0x3F)); q[3] = (UTF8)(0x80 | (cp1 & 0x3F)); q += 4;
+    q[0] = 0xF3; q[1] = (UTF8)(0xB0 + blk + 1); q[2] = (UTF8)(0x80 | ((cp2 >> 6) & 0x3F)); q[3] = (UTF8)(0x80 | (cp2 & 0x3F)); q += 4;
+    *pq = q;
+}
+
+static bool IsHex6(const char *s)
+{
+    for (int i = 0; i < 6; i++)
+    {
+        if (!isxdigit((unsigned char)s[i]))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// --------------------------------------------------------------------------
+// ConvertColorFromPennMarkup: PennMUSH inline markup -> TinyMUX inline PUA.
+//
+// PennMUSH stores color as TAG_START(0x02) 'c' <payload> TAG_END(0x03).  The
+// payload (see PennMUSH write_ansi_letters): 'n' or '/' reset; f/h/i/u attrs
+// (F/H/I/U explicit-off, best-effort ignored -- PUA has no per-attr off);
+// lowercase x r g y b m c w = FG basic / uppercase = BG basic; '#RRGGBB' = FG
+// 24-bit; '+xtermN' = FG xterm-256; '!' then #RRGGBB / +xtermN = BG.  Other
+// markup tags (e.g. pueblo '\x02p…\x03') are dropped; everything else passes
+// through.
+//
+static const UTF8 *ConvertColorFromPennMarkup(const char *pString)
+{
+    static UTF8 aBuffer[2*LBUF_SIZE];
+    UTF8 *q = aBuffer;
+    UTF8 *qEnd = aBuffer + sizeof(aBuffer) - 16;
+    const char *p = pString;
+
+    while (  '\0' != *p
+          && q < qEnd)
+    {
+        if ('\x02' != p[0])
+        {
+            *q++ = (UTF8)*p++;
+            continue;
+        }
+
+        // A markup tag.  Find TAG_END.
+        //
+        const char *pEnd = p + 1;
+        while ('\0' != *pEnd && '\x03' != *pEnd)
+        {
+            pEnd++;
+        }
+        if ('\x03' != *pEnd)
+        {
+            *q++ = (UTF8)*p++;          // unterminated -- pass the 0x02 through
+            continue;
+        }
+        if ('c' != p[1])
+        {
+            p = pEnd + 1;               // non-color markup -- drop the tag
+            continue;
+        }
+
+        const char *s = p + 2;
+        if ('n' == s[0] || '/' == s[0])
+        {
+            memcpy(q, aColors[COLOR_INDEX_RESET].pUTF, aColors[COLOR_INDEX_RESET].nUTF);
+            q += aColors[COLOR_INDEX_RESET].nUTF;
+            p = pEnd + 1;
+            continue;
+        }
+
+        while (s < pEnd && q < qEnd)
+        {
+            int code = -1;
+            char c = *s;
+            if      ('f' == c) code = COLOR_INDEX_BLINK;
+            else if ('h' == c) code = COLOR_INDEX_INTENSE;
+            else if ('i' == c) code = COLOR_INDEX_INVERSE;
+            else if ('u' == c) code = COLOR_INDEX_UNDERLINE;
+            else if ('F' == c || 'H' == c || 'I' == c || 'U' == c)
+            {
+                s++;                    // explicit-off: best-effort skip
+                continue;
+            }
+            else if ('#' == c && IsHex6(s + 1))
+            {
+                EmitPUA24(&q, RhostHex2(s + 1), RhostHex2(s + 3), RhostHex2(s + 5), false);
+                s += 7;
+                continue;
+            }
+            else if ('+' == c)
+            {
+                if (  0 == strncmp(s + 1, "xterm", 5)
+                   && isdigit((unsigned char)s[6]))
+                {
+                    int idx = atoi(s + 6);
+                    const char *d = s + 6;
+                    while (isdigit((unsigned char)*d)) d++;
+                    if (0 <= idx && idx <= 255)
+                    {
+                        unsigned int ci = COLOR_INDEX_FG + (unsigned int)idx;
+                        memcpy(q, aColors[ci].pUTF, aColors[ci].nUTF);
+                        q += aColors[ci].nUTF;
+                    }
+                    s = d;
+                }
+                else
+                {
+                    s++;                // +name -- best-effort skip the word
+                    while (s < pEnd && (isalnum((unsigned char)*s))) s++;
+                }
+                continue;
+            }
+            else if ('!' == c)
+            {
+                s++;                    // background spec follows
+                if ('#' == *s && IsHex6(s + 1))
+                {
+                    EmitPUA24(&q, RhostHex2(s + 1), RhostHex2(s + 3), RhostHex2(s + 5), true);
+                    s += 7;
+                }
+                else if (  '+' == s[0]
+                        && 0 == strncmp(s + 1, "xterm", 5)
+                        && isdigit((unsigned char)s[6]))
+                {
+                    int idx = atoi(s + 6);
+                    const char *d = s + 6;
+                    while (isdigit((unsigned char)*d)) d++;
+                    if (0 <= idx && idx <= 255)
+                    {
+                        unsigned int ci = COLOR_INDEX_BG + (unsigned int)idx;
+                        memcpy(q, aColors[ci].pUTF, aColors[ci].nUTF);
+                        q += aColors[ci].nUTF;
+                    }
+                    s = d;
+                }
+                continue;
+            }
+            else
+            {
+                int idx = RhostColorLetter(c);
+                if (0 <= idx)
+                {
+                    bool fBG = (0 != isupper((unsigned char)c));
+                    code = (int)((fBG ? COLOR_INDEX_BG : COLOR_INDEX_FG) + idx);
+                }
+            }
+
+            if (0 <= code)
+            {
+                memcpy(q, aColors[code].pUTF, aColors[code].nUTF);
+                q += aColors[code].nUTF;
+            }
+            s++;
+        }
+        p = pEnd + 1;
+    }
+    *q = '\0';
     return aBuffer;
 }
 
@@ -6875,12 +7983,16 @@ const UTF8 *ConvertColorToRhostSoftcode(const UTF8 *pString)
 // + COLOR_FG_RED     "\xEF\x98\x81"
 // + COLOR_BG_WHITE   "\xEF\x9C\x87"
 //
-// Each of the seven codes is 3 bytes or 21 bytes total. Plus six 24-bit modifiers (each 4 bytes).
+// Each of the seven codes is 3 bytes, or 21 bytes total.  ColorTransition()
+// always reduces to indexed (16/8) color, so there are no 24-bit SMP codes.
 //
-#define COLOR_MAXIMUM_BINARY_TRANSITION_LENGTH (21+4*6)
+#define COLOR_MAXIMUM_BINARY_TRANSITION_LENGTH (21)
 
 // Generate the minimal color sequence that will transition from one color state
-// to another.
+// to another.  This is the color-depth reduction path (used by
+// RestrictToColor16): the "Approximate" step below maps the target down to an
+// indexed 16-color foreground / 8-color background before anything is emitted,
+// so the output is always indexed -- never 24-bit.
 //
 static UTF8 *ColorTransition
 (
@@ -6989,25 +8101,26 @@ static UTF8 *ColorTransition
         }
     }
 
-    // At this point, all colors are indexed.
+    // The Approximate step above has already reduced csNext to an indexed
+    // color, so emit the indexed foreground/background code directly.
     //
     if (CS_FOREGROUND & tmp)
     {
-        iColor = COLOR_INDEX_FG + static_cast<unsigned int>(CS_FG_FIELD(csNext));
-        if (iColor < COLOR_INDEX_FG + COLOR_INDEX_DEFAULT)
+        iColor = static_cast<unsigned int>(CS_FG_FIELD(csNext));
+        if (iColor < COLOR_INDEX_DEFAULT)
         {
-            memcpy(Buffer + i, aColors[iColor].pUTF, aColors[iColor].nUTF);
-            i += aColors[iColor].nUTF;
+            memcpy(Buffer + i, aColors[COLOR_INDEX_FG + iColor].pUTF, aColors[COLOR_INDEX_FG + iColor].nUTF);
+            i += aColors[COLOR_INDEX_FG + iColor].nUTF;
         }
     }
 
     if (CS_BACKGROUND & tmp)
     {
-        iColor = COLOR_INDEX_BG + static_cast<unsigned int>(CS_BG_FIELD(csNext));
-        if (iColor < COLOR_INDEX_BG + COLOR_INDEX_DEFAULT)
+        iColor = static_cast<unsigned int>(CS_BG_FIELD(csNext));
+        if (iColor < COLOR_INDEX_DEFAULT)
         {
-            memcpy(Buffer + i, aColors[iColor].pUTF, aColors[iColor].nUTF);
-            i += aColors[iColor].nUTF;
+            memcpy(Buffer + i, aColors[COLOR_INDEX_BG + iColor].pUTF, aColors[COLOR_INDEX_BG + iColor].nUTF);
+            i += aColors[COLOR_INDEX_BG + iColor].nUTF;
         }
     }
     Buffer[i] = '\0';
@@ -7023,8 +8136,12 @@ const UTF8 *RestrictToColor16(const UTF8 *pString)
     ColorState csPrev = CS_NORMAL;
     ColorState csNext = CS_NORMAL;
     UTF8 *pBuffer = aBuffer;
+    // Reserve headroom for the most one iteration appends: a full color
+    // transition plus a 4-byte UTF-8 character.  (The trailing reset emitted
+    // after the loop is shorter than this, so it fits too.)
+    //
     while (  '\0' != *pString
-          && pBuffer < aBuffer + sizeof(aBuffer) - sizeof(COLOR_RESET) - 1)
+          && pBuffer < aBuffer + sizeof(aBuffer) - COLOR_MAXIMUM_BINARY_TRANSITION_LENGTH - 4 - 1)
     {
         unsigned int iCode = mux_color(pString);
         if (COLOR_NOTCOLOR == iCode)
@@ -7045,12 +8162,12 @@ const UTF8 *RestrictToColor16(const UTF8 *pString)
         }
         else
         {
-            csNext = UpdateColorState(csNext, iCode);
+            csNext = UpdateColorState(csNext, iCode, pString);
         }
         pString = utf8_NextCodePoint(pString);
     }
 
-    if (csNext != CS_NORMAL)
+    if (csPrev != CS_NORMAL)
     {
         memcpy(pBuffer, COLOR_RESET, sizeof(COLOR_RESET));
         pBuffer += sizeof(COLOR_RESET);
@@ -7155,10 +8272,62 @@ void T5X_OBJECTINFO::ConvertToRhost()
     }
 }
 
+void T5X_OBJECTINFO::ConvertToPenn()
+{
+    // Convert name: PUA color to Penn \x02c..\x03 markup.  Text stays UTF-8
+    // (modern PennMUSH is UTF-8); we must NOT run ConvertToLatin1 over the
+    // result, as its DFA maps the TAG_START/TAG_END control bytes to '?'.
+    //
+    char *p = (char *)ConvertColorToPennMarkup((UTF8 *)m_pName);
+    free(m_pName);
+    m_pName = StringClone(p);
+
+    if (NULL != m_pvai)
+    {
+        for (vector<T5X_ATTRINFO *>::iterator it = m_pvai->begin(); it != m_pvai->end(); ++it)
+        {
+            (*it)->ConvertToPenn();
+        }
+    }
+}
+
+void T5X_OBJECTINFO::ConvertToT6H()
+{
+    char *p = (char *)ConvertColorToANSI24((UTF8 *)m_pName);
+    p = (char *)::ConvertToLatin1((UTF8 *)p);
+    free(m_pName);
+    m_pName = StringClone(p);
+
+    if (NULL != m_pvai)
+    {
+        for (vector<T5X_ATTRINFO *>::iterator it = m_pvai->begin(); it != m_pvai->end(); ++it)
+        {
+            (*it)->ConvertToT6H();
+        }
+    }
+}
+
 void T5X_ATTRINFO::ConvertToRhost()
 {
     char *p = (char *)ConvertColorToRhostSoftcode((UTF8 *)m_pValueUnencoded);
     SetNumOwnerFlagsAndValue(m_iNum, m_dbOwner, m_iFlags, StringClone((char *)ConvertToAscii((UTF8 *)p)));
+}
+
+void T5X_ATTRINFO::ConvertToPenn()
+{
+    // PUA color -> Penn markup; text stays UTF-8 (see T5X_OBJECTINFO::ConvertToPenn).
+    //
+    char *p = (char *)ConvertColorToPennMarkup((UTF8 *)m_pValueUnencoded);
+    SetNumOwnerFlagsAndValue(m_iNum, m_dbOwner, m_iFlags, StringClone(p));
+}
+
+void T5X_ATTRINFO::ConvertToT6H()
+{
+    // PUA color -> raw ANSI (256/24-bit preserved), then Unicode -> Latin-1.
+    // ESC survives ConvertToLatin1, so the escapes are unharmed.
+    //
+    char *p = (char *)ConvertColorToANSI24((UTF8 *)m_pValueUnencoded);
+    SetNumOwnerFlagsAndValue(m_iNum, m_dbOwner, m_iFlags, StringClone((char *)::ConvertToLatin1((UTF8 *)p)));
 }
 
 void T5X_GAME::Extract(FILE *fp, int dbExtract) const
@@ -7292,13 +8461,17 @@ static bool ScanForFragment(const char *p, bool fUnicode, bool fEval, int &iFrag
 
 static char *EncodeSubstitutions(bool fUnicode, char *pValue, bool &fNeedEval)
 {
-    static char buffer[65536];
+    // Substitution can expand the input up to ~2x (e.g. '%' -> "\%"), so a
+    // 2*LBUF buffer holds any lexer-capped (<=LBUF) value.  On overflow, stop
+    // at a clean boundary and warn rather than silently dropping data.
+    //
+    static char buffer[2*LBUF_SIZE];
     char *q = buffer;
+    char *qEnd = buffer + sizeof(buffer) - 1;
     char *p = pValue;
     bool fEval = false;
 
-    while (  '\0' != *p
-          && q < buffer + sizeof(buffer) - 1)
+    while ('\0' != *p)
     {
         int iFragment;
         size_t nSkip;
@@ -7310,71 +8483,81 @@ static char *EncodeSubstitutions(bool fUnicode, char *pValue, bool &fNeedEval)
                 fEval = true;
                 p = pValue;
                 q = buffer;
+                continue;
             }
-            else
+            size_t ncpy = fragments[iFragment].nSubstitution;
+            if (q + ncpy > qEnd)
             {
-                size_t ncpy = fragments[iFragment].nSubstitution;
-                size_t nskp = fragments[iFragment].nFragment;
-                if (q + ncpy < buffer + sizeof(buffer) - 1)
-                {
-                    memcpy(q, fragments[iFragment].pSubstitution, ncpy);
-                    q += ncpy;
-                }
-                p += nskp;
+                break;
             }
+            memcpy(q, fragments[iFragment].pSubstitution, ncpy);
+            q += ncpy;
+            p += fragments[iFragment].nFragment;
         }
         else
         {
-            if (q + nSkip < buffer + sizeof(buffer) - 1)
+            if (q + nSkip > qEnd)
             {
-                memcpy(q, p, nSkip);
-                q += nSkip;
+                break;
             }
+            memcpy(q, p, nSkip);
+            q += nSkip;
             p += nSkip;
         }
     }
     *q = '\0';
+    if ('\0' != *p)
+    {
+        fprintf(stderr, "WARNING: attribute value truncated during extraction (exceeds %u bytes).\n",
+                (unsigned int)(sizeof(buffer) - 1));
+    }
     fNeedEval = fEval;
     return buffer;
 }
 
 static char *StripColor(bool fUnicode, char *pValue)
 {
-    static char buffer[65536];
+    static char buffer[2*LBUF_SIZE];
     char *q = buffer;
+    char *qEnd = buffer + sizeof(buffer) - 1;
     char *p = pValue;
     bool fEval = false;
 
-    while (  '\0' != *p
-          && q < buffer + sizeof(buffer) - 1)
+    while ('\0' != *p)
     {
         int iFragment;
         size_t nSkip;
         if (ScanForFragment(p, fUnicode, fEval, iFragment, nSkip))
         {
-            size_t nskp = fragments[iFragment].nFragment;
             if (fragments[iFragment].fColor)
             {
                 size_t ncpy = fragments[iFragment].nSubstitution;
-                if (q + ncpy < buffer + sizeof(buffer) - 1)
+                if (q + ncpy > qEnd)
                 {
-                    memcpy(q, fragments[iFragment].pSubstitution, ncpy);
-                    q += ncpy;
+                    break;
                 }
+                memcpy(q, fragments[iFragment].pSubstitution, ncpy);
+                q += ncpy;
             }
-            p += nskp;
+            p += fragments[iFragment].nFragment;
         }
         else
         {
-            if (q + nSkip < buffer + sizeof(buffer) - 1)
+            if (q + nSkip > qEnd)
             {
-                memcpy(q, p, nSkip);
-                q += nSkip;
+                break;
             }
+            memcpy(q, p, nSkip);
+            q += nSkip;
             p += nSkip;
         }
     }
     *q = '\0';
+    if ('\0' != *p)
+    {
+        fprintf(stderr, "WARNING: attribute value truncated during extraction (exceeds %u bytes).\n",
+                (unsigned int)(sizeof(buffer) - 1));
+    }
     return buffer;
 }
 
@@ -7648,11 +8831,9 @@ void T5X_OBJECTINFO::Extract(FILE *fp, bool fUnicode) const
 
     if (NULL != m_ple)
     {
-        char buffer[65536];
-        char *p = m_ple->Write(buffer);
-        *p = '\0';
+        std::string lockbuf = m_ple->WriteString();
 
-        fprintf(fp, "@lock/DefaultLock %s=%s\n", pStrippedObjName, p);
+        fprintf(fp, "@lock/DefaultLock %s=%s\n", pStrippedObjName, lockbuf.c_str());
     }
 
     // Extract attribute values.

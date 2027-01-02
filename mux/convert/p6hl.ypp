@@ -31,7 +31,7 @@ start
 expr:
     expr '|' term                { $$ = new P6H_LOCKEXP; $$->SetOr($1,$3);   }
 |
-    term
+    term                         { $$ = $1; }
 ;
 
 term:
@@ -41,7 +41,7 @@ term:
 ;
 
 factor:
-    '(' factor ')'               { $$ = $2; }
+    '(' expr ')'                 { $$ = $2; }
 |
     '!' factor                   { $$ = new P6H_LOCKEXP; $$->SetNot($2);     }
 |

@@ -67,6 +67,21 @@ author:
  - `lnum()` can count beyond 2,147,483,647.
  - Windows: `etimefmt()` is correct for more than 68 years.
 
+## Converter:
+
+ - Omega, the converter in `mux/convert`, is the one of 2.14. It keeps
+   what it lost without a warning before:
+     - From PennMUSH: every lock, the flags of an attribute that has more
+       than one of them (such as `wizard mortal_dark`), and the times.
+     - To PennMUSH: the default lock, and the parentheses in locks.
+     - To RhostMUSH: the passwords. From RhostMUSH: the zones. A
+       RhostMUSH game could not be imported at all.
+   It finds out the type of a file, reads the flatfile of TinyMUSH 4,
+   and converts 24-bit colors. `omega --list` shows the versions that
+   it knows.
+ - `-v latest` still writes version 4 for TinyMUX. 2.13 cannot load
+   version 5, which is for 2.14: convert that with `-v 2.13`.
+
 ## Shutting down:
 
  - The server no longer uses memory it has released when its host name
