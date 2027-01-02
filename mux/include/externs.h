@@ -402,7 +402,7 @@ const UTF8 **local_get_info_table(void);
 
 // From mail.cpp.
 //
-void load_mail(FILE *);
+bool load_mail(FILE *);
 int  dump_mail(FILE *);
 struct mail *mail_fetch(dbref, int);
 UTF8 *MakeCanonicalMailAlias

@@ -3640,133 +3640,187 @@ int dump_mail(FILE *fp)
     return count;
 }
 
-static void malias_read(FILE *fp, bool bConvert);
+static bool malias_read(FILE *fp, bool bConvert);
 
-static void load_mail_V6(FILE *fp)
+// The line must be a number and nothing else.
+//
+static bool parse_number(const char *pLine, int *pn)
 {
-    int mail_top = getref(fp);
-    mail_db_grow(mail_top + 1);
-
-    size_t nBuffer;
-    UTF8  *pBuffer;
-    UTF8 nbuf1[200];
-    UTF8 *p = reinterpret_cast<UTF8 *>(fgets(reinterpret_cast<char *>(nbuf1), sizeof(nbuf1), fp));
-    while (  nullptr != p
-          && strncmp(reinterpret_cast<char *>(nbuf1), "***", 3) != 0)
+    const char *p = pLine;
+    if ('-' == *p)
     {
-        dbref to = mux_atoi64(nbuf1);
-        auto& lst = mail_storage[ to ];
-        lst.emplace_back();
-        mail& m = lst.back();
-
-        m.to      = to;
-        m.from    = getref(fp);
-
-        m.number  = getref(fp);
-        MessageReferenceInc(m.number);
-
-        pBuffer = reinterpret_cast<UTF8 *>(getstring_noalloc(fp, true, &nBuffer));
-        m.tolist.assign(reinterpret_cast<const char *>(pBuffer), nBuffer);
-        pBuffer = reinterpret_cast<UTF8 *>(getstring_noalloc(fp, true, &nBuffer));
-        m.time.assign(reinterpret_cast<const char *>(pBuffer), nBuffer);
-        pBuffer = reinterpret_cast<UTF8 *>(getstring_noalloc(fp, true, &nBuffer));
-        m.subject.assign(reinterpret_cast<const char *>(pBuffer), nBuffer);
-        m.read    = getref(fp);
-        m.sqlite_id = -1;
-
-        p = reinterpret_cast<UTF8 *>(fgets(reinterpret_cast<char *>(nbuf1), sizeof(nbuf1), fp));
+        p++;
     }
-
-    p = reinterpret_cast<UTF8 *>(fgets(reinterpret_cast<char *>(nbuf1), sizeof(nbuf1), fp));
-    while (  nullptr != p
-          && strncmp(reinterpret_cast<char *>(nbuf1), "+++", 3) != 0)
+    if (!mux_isdigit(*p))
     {
-        int64_t number = mux_atoi64(nbuf1);
-        pBuffer = reinterpret_cast<UTF8 *>(getstring_noalloc(fp, true, &nBuffer));
-        new_mail_message(pBuffer, number);
-        p = reinterpret_cast<UTF8 *>(fgets(reinterpret_cast<char *>(nbuf1), sizeof(nbuf1), fp));
+        return false;
     }
-
-    p = reinterpret_cast<UTF8 *>(fgets(reinterpret_cast<char *>(nbuf1), sizeof(nbuf1), fp));
-    if (  nullptr != p
-       && strcmp(reinterpret_cast<char *>(nbuf1), "*** Begin MALIAS ***\n") == 0)
+    while (mux_isdigit(*p))
     {
-        malias_read(fp, false);
+        p++;
     }
-    else
+    if ('\r' == *p)
     {
-        Log.WriteString(T("ERROR: Couldn’t find Begin MALIAS." ENDLINE));
+        p++;
     }
+    *pn = static_cast<int>(mux_atoi64(reinterpret_cast<const UTF8 *>(pLine)));
+    return '\n' == *p;
 }
 
-static void load_mail_V5(FILE *fp)
+static bool read_number(FILE *fp, int *pn)
 {
-    int mail_top = getref(fp);
-    mail_db_grow(mail_top + 1);
+    char buffer[SBUF_SIZE];
+    return nullptr != fgets(buffer, sizeof(buffer), fp)
+        && parse_number(buffer, pn);
+}
 
-    size_t nBufferLatin1;
-    char  *pBufferLatin1;
-    size_t nBufferUnicode;
-    UTF8  *pBufferUnicode;
-
-    char nbuf1[200];
-    char *p = fgets(nbuf1, sizeof(nbuf1), fp);
-    while (  nullptr != p
-          && strncmp(nbuf1, "***", 3) != 0)
+// Returns nullptr if there is no text, or if the file ends inside it.
+//
+static UTF8 *read_text(FILE *fp, bool bConvert, size_t *pn)
+{
+    if (!bConvert)
     {
-        pBufferUnicode = reinterpret_cast<UTF8 *>(nbuf1);
-
-        dbref to = mux_atoi64(pBufferUnicode);
-        auto& lst = mail_storage[to];
-        lst.emplace_back();
-        mail& m = lst.back();
-
-        m.to      = to;
-        m.from    = getref(fp);
-
-        m.number  = getref(fp);
-        MessageReferenceInc(m.number);
-
-        pBufferLatin1 = reinterpret_cast<char *>(getstring_noalloc(fp, true, &nBufferLatin1));
-        pBufferUnicode = ConvertToUTF8(pBufferLatin1, &nBufferUnicode);
-        m.tolist.assign(reinterpret_cast<const char *>(pBufferUnicode), nBufferUnicode);
-
-        pBufferLatin1 = reinterpret_cast<char *>(getstring_noalloc(fp, true, &nBufferLatin1));
-        pBufferUnicode = ConvertToUTF8(pBufferLatin1, &nBufferUnicode);
-        m.time.assign(reinterpret_cast<const char *>(pBufferUnicode), nBufferUnicode);
-
-        pBufferLatin1 = reinterpret_cast<char *>(getstring_noalloc(fp, true, &nBufferLatin1));
-        pBufferUnicode = ConvertToUTF8(pBufferLatin1, &nBufferUnicode);
-        m.subject.assign(reinterpret_cast<const char *>(pBufferUnicode), nBufferUnicode);
-
-        m.read    = getref(fp);
-        m.sqlite_id = -1;
-
-        p = fgets(nbuf1, sizeof(nbuf1), fp);
+        const int ch = getc(fp);
+        if (EOF != ch)
+        {
+            ungetc(ch, fp);
+        }
+        if ('"' != ch)
+        {
+            return nullptr;
+        }
     }
 
-    p = fgets(nbuf1, sizeof(nbuf1), fp);
-    while (  nullptr != p
-          && strncmp(nbuf1, "+++", 3) != 0)
+    UTF8 *p = reinterpret_cast<UTF8 *>(getstring_noalloc(fp, true, pn));
+    if (feof(fp))
     {
-        pBufferUnicode = reinterpret_cast<UTF8 *>(nbuf1);
-        int64_t number = mux_atoi64(pBufferUnicode);
-        pBufferLatin1 = reinterpret_cast<char *>(getstring_noalloc(fp, true, &nBufferLatin1));
-        pBufferUnicode = ConvertToUTF8(pBufferLatin1, &nBufferUnicode);
-        new_mail_message(pBufferUnicode, number);
-        p = fgets(nbuf1, sizeof(nbuf1), fp);
+        return nullptr;
+    }
+    return bConvert ? ConvertToUTF8(reinterpret_cast<char *>(p), pn) : p;
+}
+
+// The rest of the header of a message, after the number of the recipient.
+//
+static bool read_mail_header(FILE *fp, bool bConvert, mail &m)
+{
+    if (  !read_number(fp, &m.from)
+       || !read_number(fp, &m.number))
+    {
+        return false;
     }
 
-    p = fgets(nbuf1, sizeof(nbuf1), fp);
-    if (  nullptr != p
-       && strcmp(nbuf1, "*** Begin MALIAS ***\n") == 0)
+    for (std::string *pField : { &m.tolist, &m.time, &m.subject })
     {
-        malias_read(fp, true);
+        size_t n;
+        const UTF8 *p = read_text(fp, bConvert, &n);
+        if (nullptr == p)
+        {
+            return false;
+        }
+        pField->assign(reinterpret_cast<const char *>(p), n);
     }
-    else
+    m.sqlite_id = -1;
+    return read_number(fp, &m.read);
+}
+
+// Version 5 is in Latin-1, and version 6 in UTF-8.  Returns false if the file
+// is damaged.  A record that makes no sense is skipped, and reading goes on
+// at the next line which starts a record.
+//
+static bool load_mail_V56(FILE *fp, bool bConvert)
+{
+    char buffer[200];
+    bool bGood = true;
+
+    int mail_top;
+    if (!read_number(fp, &mail_top))
+    {
+        bGood = false;
+    }
+    else if (0 <= mail_top && mail_top < MAIL_DB_LIMIT)
+    {
+        mail_db_grow(mail_top + 1);
+    }
+
+    for (;;)
+    {
+        if (nullptr == fgets(buffer, sizeof(buffer), fp))
+        {
+            return false;
+        }
+        if (strncmp(buffer, "***", 3) == 0)
+        {
+            break;
+        }
+
+        const long lNext = ftell(fp);
+        mail m;
+        if (  parse_number(buffer, &m.to)
+           && read_mail_header(fp, bConvert, m))
+        {
+            MessageReferenceInc(m.number);
+            mail_storage[m.to].push_back(std::move(m));
+        }
+        else
+        {
+            bGood = false;
+            if (0 != fseek(fp, lNext, SEEK_SET))
+            {
+                return false;
+            }
+        }
+    }
+
+    for (;;)
+    {
+        if (nullptr == fgets(buffer, sizeof(buffer), fp))
+        {
+            return false;
+        }
+        if (strncmp(buffer, "+++", 3) == 0)
+        {
+            break;
+        }
+
+        const long lNext = ftell(fp);
+        int number;
+        size_t n;
+        UTF8 *pMessage = nullptr;
+        if (parse_number(buffer, &number))
+        {
+            pMessage = read_text(fp, bConvert, &n);
+        }
+
+        if (nullptr != pMessage)
+        {
+            new_mail_message(pMessage, number);
+        }
+        else
+        {
+            bGood = false;
+            if (0 != fseek(fp, lNext, SEEK_SET))
+            {
+                return false;
+            }
+        }
+    }
+
+    while (  nullptr != fgets(buffer, sizeof(buffer), fp)
+          && strcmp(buffer, "*** Begin MALIAS ***\n") != 0)
+    {
+        bGood = false;
+    }
+    if (feof(fp))
     {
         Log.WriteString(T("ERROR: Couldn’t find Begin MALIAS." ENDLINE));
+        return false;
     }
+
+    // If something is left, a count was wrong.
+    //
+    return malias_read(fp, bConvert)
+        && bGood
+        && (bConvert || EOF == getc(fp));
 }
 
 // A mail alias description can be any combination of upper-case letters,
@@ -3806,12 +3860,19 @@ UTF8 *MakeCanonicalMailAliasDesc
     return szFittedMailAliasDesc;
 }
 
-static void malias_read(FILE *fp, bool bConvert)
+// Returns false if the file is damaged.  The aliases before the damage are kept.
+//
+static bool malias_read(FILE *fp, bool bConvert)
 {
-    int count = getref(fp);
-    if (count <= 0)
+    int count;
+    if (  !read_number(fp, &count)
+       || count < 0)
     {
-        return;
+        return false;
+    }
+    if (0 == count)
+    {
+        return true;
     }
 
     LBuf buffer = LBuf_Src("malias_read");
@@ -3820,7 +3881,7 @@ static void malias_read(FILE *fp, bool bConvert)
     // the unique_ptr destructors (and malias_t dtor) automatically clean up
     // anything allocated so far. Only commit on full or best-effort success.
     std::vector<std::unique_ptr<malias_t>> tmp;
-    tmp.reserve(count);
+    bool bGood = true;
 
     for (int i = 0; i < count; i++)
     {
@@ -3832,6 +3893,7 @@ static void malias_read(FILE *fp, bool bConvert)
             STARTLOG(LOG_BUGS, "BUG", "MAIL");
             log_text(T("Unexpected end of file. Mail bag truncated."));
             ENDLOG;
+            bGood = false;
             break;
         }
 
@@ -3849,6 +3911,13 @@ static void malias_read(FILE *fp, bool bConvert)
         // The format of @malias name is "N:<name>\n".
         //
         size_t nLen = GetLineTrunc(buffer, LBUF_SIZE, fp);
+        if (  feof(fp)
+           || nullptr == p
+           || (!bConvert && 'N' != buffer[0]))
+        {
+            bGood = false;
+            break;
+        }
         buffer[nLen - 1] = '\0'; // Get rid of trailing '\n'.
 
         UTF8 *pBufferUnicode;
@@ -3879,6 +3948,12 @@ static void malias_read(FILE *fp, bool bConvert)
         // The format of the description is "D:<description>\n"
         //
         nLen = GetLineTrunc(buffer, LBUF_SIZE, fp);
+        if (  feof(fp)
+           || (!bConvert && 'D' != buffer[0]))
+        {
+            bGood = false;
+            break;
+        }
         if (bConvert)
         {
             size_t nBufferUnicode;
@@ -3913,60 +3988,60 @@ static void malias_read(FILE *fp, bool bConvert)
             if (numrecep > (LBUF_SIZE + 1) / 2)
             {
                 numrecep = (LBUF_SIZE + 1) / 2;
+                bGood = false;
             }
-            m->list.reserve(numrecep);
             for (int j = 0; j < numrecep; j++)
             {
-                int k = getref(fp);
+                int k;
+                if (!read_number(fp, &k))
+                {
+                    bGood = false;
+                    break;
+                }
                 m->list.push_back(k);
             }
         }
 
         tmp.push_back(std::move(m));
+        if (!bGood)
+        {
+            break;
+        }
     }
 
     // Commit (replace) the table with what we loaded.
     malias = std::move(tmp);
+    return bGood;
 }
 
-static void load_malias(FILE *fp, bool bConvert)
+// Returns false if the file is damaged.  What could be read is kept.
+//
+bool load_mail(FILE *fp)
 {
-    UTF8 buffer[200];
-
-    getref(fp);
-    if (  fgets(reinterpret_cast<char *>(buffer), sizeof(buffer), fp)
-       && strcmp(reinterpret_cast<char *>(buffer), "*** Begin MALIAS ***\n") == 0)
-    {
-        malias_read(fp, bConvert);
-    }
-    else
-    {
-        Log.WriteString(T("ERROR: Couldn’t find Begin MALIAS." ENDLINE));
-        return;
-    }
-}
-
-void load_mail(FILE *fp)
-{
-    UTF8 nbuf1[8];
+    char buffer[8];
+    bool bGood = false;
 
     // Read the version number.
     //
-    if (!fgets(reinterpret_cast<char *>(nbuf1), sizeof(nbuf1), fp))
+    if (nullptr != fgets(buffer, sizeof(buffer), fp))
     {
-        return;
+        if (strncmp(buffer, "+V6", 3) == 0)
+        {
+            // Started v6 on 2007-MAR-13.
+            //
+            bGood = load_mail_V56(fp, false);
+        }
+        else if (strncmp(buffer, "+V5", 3) == 0)
+        {
+            bGood = load_mail_V56(fp, true);
+        }
     }
 
-    if (strncmp(reinterpret_cast<char *>(nbuf1), "+V6", 3) == 0)
+    if (!bGood)
     {
-        // Started v6 on 2007-MAR-13.
-        //
-        load_mail_V6(fp);
+        Log.WriteString(T("ERROR: The mail file is damaged.  Only a part of it was loaded." ENDLINE));
     }
-    else if (strncmp(reinterpret_cast<char *>(nbuf1), "+V5", 3) == 0)
-    {
-        load_mail_V5(fp);
-    }
+    return bGood;
 }
 
 void check_mail_expiration(void)

@@ -4625,7 +4625,17 @@ void load_restart_db(void)
         d->program_data = nullptr;
         d->connlog_id = 0;
 
-        if (!bHaveSockAddr)
+        // The database can be older than restart.db after a crash.
+        //
+        bool bHavePlayer = true;
+        if (!drv_Good_obj(d->player))
+        {
+            bHavePlayer = (0 == (d->flags & DS_CONNECTED));
+            d->player = 0;
+        }
+
+        if (  !bHaveSockAddr
+           || !bHavePlayer)
         {
             // #1141: fail closed, like the accept path (#1135).  A zeroed
             // sockaddr matches no rule in mux_subnet::compare_to, so every
@@ -4641,8 +4651,10 @@ void load_restart_db(void)
             STARTLOG(LOG_NET | LOG_SECURITY, "NET", "SITE");
             UTF8 *logBuf = alloc_mbuf("load_restart_db.LOG.noaddr");
             mux_sprintf(logBuf, MBUF_SIZE,
-                T("[%d/%s] Restart session dropped: peer address unavailable."),
-                d->socket, d->addr[0] != '\0' ? d->addr : T("UNKNOWN"));
+                T("[%d/%s] Restart session dropped: %s."),
+                d->socket, d->addr[0] != '\0' ? d->addr : T("UNKNOWN"),
+                bHaveSockAddr ? T("its player is not in the database")
+                              : T("peer address unavailable"));
             g_pILog->log_text(logBuf);
             free_mbuf(logBuf);
             ENDLOG;
