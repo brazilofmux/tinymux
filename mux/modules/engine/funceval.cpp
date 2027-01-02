@@ -1772,7 +1772,12 @@ FUNCTION(fun_letq)
             size_t nName = tp - tbuf.get();
             if (IsValidNamedReg(tbuf, nName))
             {
-                NamedRegAssign(mudstate.named_regs, tbuf, nName, nVal, vbuf);
+                if (!NamedRegAssign(mudstate.named_regs, tbuf, nName, nVal, vbuf))
+                {
+                    safe_str(S_("#-1 TOO MANY REGISTERS"), buff, bufc);
+                    bError = true;
+                    break;
+                }
             }
             else
             {
@@ -4146,7 +4151,10 @@ FUNCTION(fun_while)
 
     // Are eval and cond the same attribute?
     //
-    bool bSameAttr = (strcmp(reinterpret_cast<const char*>(eval_atext),
+    // The same text on another object can have another value.
+    //
+    bool bSameAttr = eval_thing == cond_thing
+                  && (strcmp(reinterpret_cast<const char*>(eval_atext),
                             reinterpret_cast<const char*>(cond_atext)) == 0);
 
     // Iterate over the list.

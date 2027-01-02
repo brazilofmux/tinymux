@@ -404,6 +404,22 @@ commands => sub {
     $out = ask($vic, $ask);
     check('somebody who is not on it', $out =~ /(?:<#-1 CHANNEL NOT FOUND> ?){5}/, $out);
 
+    # NaN has no place in an order, and a long list of keys must stay small.
+    my $size = sub { my ($kb) = `ps -o rss= -p $pid` =~ /(\d+)/; $kb // 0 };
+    my $before = $size->();
+    $out = ask($s, '&K me=%0', 'think <[strlen(sortkey(me/K,repeat(a%b,16000)))]> <[sort(nan 3 inf nan 1 -2,f)]> <[sortkey(me/K,2 nan 1,f)]> <[median(1,3,nan)]>');
+    check('sorting with NaN, and a long sortkey()', $out =~ /<31999> <nan nan -2 1 3 inf> <nan 1 2> <(?:nan|ind)>/i, $out);
+    my $grown = $size->() - $before;
+    check('sortkey() needs little memory', $grown < 100_000, "$grown KB");
+
+    # A command has up to 100 named registers.
+    $out = ask($s, 'think <[iter(lnum(1,102),setq(n##,##))]> <[setr(n5,new)]%q<n100>%q<n101>> <[letq(other,1,x)]> <[unsetq(n7)][setr(other,ok)]> <[setr(q,y)]> <[unsetq()][r(n100)][r(q)]>', 'think <[setr(later,z)]>');
+    check('100 named registers', $out =~ /<[^<>]*#-1 TOO MANY REGISTERS #-1 TOO MANY REGISTERS> <new100> <#-1 TOO MANY REGISTERS> <ok> <y> <>\s+<z>/, $out);
+
+    # The same text on two objects, and the second one ends it.
+    $out = ask($s, '@create Ender', '&X me=v(tag)', '&TAG me=mine', '&X Ender=v(tag)', '&TAG Ender=stop', 'think <[while(me/X,Ender/X,a b c,stop)]>');
+    check('while() looks at the second object', $out =~ /<mine>/, $out);
+
     $out = ask($s, '@flag/remove nosuchflag');
     check('@flag/remove says that there is no such flag', $out =~ /flag not found/, $out);
 
@@ -701,11 +717,11 @@ network => sub {
     ask($s, '@pcreate Joe=joepassword', '@pcreate Ann=annpassword');
 
     # What a client sent is dropped when it goes, if it has not run yet.  There
-    # are more commands here than the quota lets run at once.
+    # are more commands here than the quota (1000) lets run at once.
     my $raw = login('Joe', 'joepassword');
     ask($raw, '&RAN me=0');
     my $began = time;
-    print $raw "think x\n" x 300, "&RAN me=LAST\n";
+    print $raw "think x\n" x 3000, "&RAN me=LAST\n";
     shutdown($raw, 1);
     until_text($raw, qr/never there/, 5);
     check('the server closes its side', time - $began < 5);

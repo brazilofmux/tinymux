@@ -9617,10 +9617,18 @@ static int a_casecomp(const q_rec &r1, const q_rec &r2)
     return mux_stricmp(buf1, strip_color(r2.str));
 }
 
+// NaN is neither less nor greater than anything, so a list with one in it has
+// no order.  Put it first.
+//
+static bool less_double(double a, double b)
+{
+    return std::isnan(b) ? false : (std::isnan(a) || a < b);
+}
+
 static int f_comp(const q_rec &r1, const q_rec &r2)
 {
-    if (r1.u.d > r2.u.d) return 1;
-    if (r1.u.d < r2.u.d) return -1;
+    if (less_double(r2.u.d, r1.u.d)) return 1;
+    if (less_double(r1.u.d, r2.u.d)) return -1;
     return 0;
 }
 
@@ -9679,6 +9687,7 @@ static bool do_asort_start(SortContext *psc, int n, UTF8 *s[], int sort_type)
     }
 
     int i;
+    LBuf keybuf = LBuf_Src("do_asort_start.key");
 
     psc->m_ptrs = static_cast<q_rec *>(MEMALLOC(n * sizeof(q_rec)));
     if (nullptr != psc->m_ptrs)
@@ -9721,7 +9730,7 @@ static bool do_asort_start(SortContext *psc, int n, UTF8 *s[], int sort_type)
                 psc->m_ptrs[i].u.d = mux_atof(strip_color(s[i]), false);
             }
             std::sort(psc->m_ptrs, psc->m_ptrs + n,
-                [](const q_rec &a, const q_rec &b) { return a.u.d < b.u.d; });
+                [](const q_rec &a, const q_rec &b) { return less_double(a.u.d, b.u.d); });
             break;
 
         case CI_ASCII_LIST:
@@ -9739,9 +9748,10 @@ static bool do_asort_start(SortContext *psc, int n, UTF8 *s[], int sort_type)
                 psc->m_ptrs[i].str = s[i];
                 size_t nBytes;
                 const UTF8 *plain = strip_color(s[i], &nBytes, nullptr);
-                UTF8 *key = static_cast<UTF8 *>(MEMALLOC(LBUF_SIZE));
-                psc->m_ptrs[i].sortkeylen =
-                    mux_collate_sortkey(plain, nBytes, key, LBUF_SIZE);
+                size_t nKey = mux_collate_sortkey(plain, nBytes, keybuf, LBUF_SIZE);
+                UTF8 *key = static_cast<UTF8 *>(MEMALLOC(nKey + 1));
+                memcpy(key, keybuf, nKey);
+                psc->m_ptrs[i].sortkeylen = nKey;
                 psc->m_ptrs[i].sortkey = key;
             }
             std::sort(psc->m_ptrs, psc->m_ptrs + n,
@@ -9754,9 +9764,10 @@ static bool do_asort_start(SortContext *psc, int n, UTF8 *s[], int sort_type)
                 psc->m_ptrs[i].str = s[i];
                 size_t nBytes;
                 const UTF8 *plain = strip_color(s[i], &nBytes, nullptr);
-                UTF8 *key = static_cast<UTF8 *>(MEMALLOC(LBUF_SIZE));
-                psc->m_ptrs[i].sortkeylen =
-                    mux_collate_sortkey_ci(plain, nBytes, key, LBUF_SIZE);
+                size_t nKey = mux_collate_sortkey_ci(plain, nBytes, keybuf, LBUF_SIZE);
+                UTF8 *key = static_cast<UTF8 *>(MEMALLOC(nKey + 1));
+                memcpy(key, keybuf, nKey);
+                psc->m_ptrs[i].sortkeylen = nKey;
                 psc->m_ptrs[i].sortkey = key;
             }
             std::sort(psc->m_ptrs, psc->m_ptrs + n,
@@ -9946,7 +9957,11 @@ size_t sort_to_buffer(const UTF8 *list_in, char sort_type_char,
 //
 // For each element, evaluates attr with %0 = element to produce a key.
 // Sorts the original elements by those keys using the specified sort type.
+
+// All keys of one sortkey() together.
 //
+static constexpr size_t SORTKEY_LIMIT = 16*1024*1024;
+
 static FUNCTION(fun_sortkey)
 {
     SEP sep;
@@ -10007,38 +10022,42 @@ static FUNCTION(fun_sortkey)
         return;
     }
 
-    // Compute a sort key for each element.
+    // Compute a sort key for each element.  There can be as many keys as a
+    // buffer has characters, so each takes only the room that it needs.
     //
-    std::vector<UTF8 *> keys(nitems);
-    int nkeys = 0;
+    std::vector<std::string> text(nitems);
+    size_t nTotal = 0;
     for (int i = 0; i < nitems; i++)
     {
-        keys[i] = alloc_lbuf("fun_sortkey.key");
-        UTF8 *bp = keys[i];
-
-        UTF8 *tbuf = alloc_lbuf("fun_sortkey.attr");
-        mux_strncpy(tbuf, atext, LBUF_SIZE-1);
-
+        LBuf key = LBuf_Src("fun_sortkey.key");
+        UTF8 *bp = key;
         const UTF8 *elems[1] = { ptrs[i] };
-        ast_exec(tbuf, LBUF_SIZE-1, keys[i], &bp, thing, executor,
+        ast_exec(atext, LBUF_SIZE-1, key, &bp, thing, executor,
             enactor, AttrTrace(aflags, EV_STRIP_CURLY|EV_FCHECK|EV_EVAL),
             elems, 1);
         *bp = '\0';
-
-        free_lbuf(tbuf);
-        nkeys = i + 1;
+        text[i].assign(reinterpret_cast<const char *>(key.get()), bp - key.get());
+        nTotal += text[i].size();
 
         if (  mudstate.func_invk_ctr > mudconf.func_invk_lim
-           || alarm_clock.alarmed)
+           || alarm_clock.alarmed
+           || SORTKEY_LIMIT < nTotal)
         {
-            for (int j = 0; j < nkeys; j++)
+            if (SORTKEY_LIMIT < nTotal)
             {
-                free_lbuf(keys[j]);
+                safe_str(S_("#-1 SORT KEYS ARE TOO LARGE"), buff, bufc);
             }
             free_lbuf(list);
             free_lbuf(atext);
             return;
         }
+    }
+    std::vector<UTF8 *> keys(nitems);
+    std::unordered_map<const UTF8 *, UTF8 *> element;
+    for (int i = 0; i < nitems; i++)
+    {
+        keys[i] = reinterpret_cast<UTF8 *>(&text[i][0]);
+        element[keys[i]] = ptrs[i];
     }
 
     // Determine sort type from the keys.
@@ -10072,102 +10091,18 @@ static FUNCTION(fun_sortkey)
         sort_type = ad.GetType();
     }
 
-    // Sort keys using do_asort_start, which rearranges the keys[] array
-    // in place.  We save the original key pointers alongside their element
-    // pointers so we can follow the rearrangement.
-    //
-    // Build parallel arrays: save original (key, element) pairs.
-    //
-    struct sk_pair { UTF8 *key; UTF8 *elem; };
-    std::vector<sk_pair> pairs(nitems);
-    for (int i = 0; i < nitems; i++)
-    {
-        pairs[i].key  = keys[i];
-        pairs[i].elem = ptrs[i];
-    }
-
-    // Numeric-like key sorts are simpler and safer if we sort the
-    // (key, elem) pairs directly instead of sorting keys first and
-    // then remapping by pointer identity.
-    if (  sort_type == NUMERIC_LIST
-       || sort_type == DBREF_LIST
-       || sort_type == FLOAT_LIST)
-    {
-        switch (sort_type)
-        {
-        case NUMERIC_LIST:
-            std::sort(pairs.begin(), pairs.begin() + nitems,
-                [](const sk_pair &a, const sk_pair &b) {
-                    return mux_atoi64(strip_color(a.key))
-                         < mux_atoi64(strip_color(b.key));
-                });
-            break;
-
-        case DBREF_LIST:
-            std::sort(pairs.begin(), pairs.begin() + nitems,
-                [](const sk_pair &a, const sk_pair &b) {
-                    return dbnum(strip_color(a.key))
-                         < dbnum(strip_color(b.key));
-                });
-            break;
-
-        case FLOAT_LIST:
-            std::sort(pairs.begin(), pairs.begin() + nitems,
-                [](const sk_pair &a, const sk_pair &b) {
-                    return mux_atof(strip_color(a.key), false)
-                         < mux_atof(strip_color(b.key), false);
-                });
-            break;
-        }
-
-        std::vector<UTF8 *> sorted(nitems);
-        for (int i = 0; i < nitems; i++)
-        {
-            sorted[i] = pairs[i].elem;
-        }
-
-        arr2list(sorted.data(), nitems, buff, bufc, osep);
-
-        for (int i = 0; i < nitems; i++)
-        {
-            free_lbuf(pairs[i].key);
-        }
-        free_lbuf(list);
-        free_lbuf(atext);
-        return;
-    }
-
     SortContext sc;
     if (do_asort_start(&sc, nitems, keys.data(), sort_type))
     {
         do_asort_finish(&sc);
     }
 
-    // keys[] is now sorted.  For each sorted position, find the original
-    // pair by pointer identity and emit the corresponding element.
-    //
-    std::vector<UTF8 *> sorted(nitems);
-    std::vector<char> used(nitems, 0);
-
     for (int i = 0; i < nitems; i++)
     {
-        for (int j = 0; j < nitems; j++)
-        {
-            if (!used[j] && keys[i] == pairs[j].key)
-            {
-                sorted[i] = pairs[j].elem;
-                used[j] = true;
-                break;
-            }
-        }
+        ptrs[i] = element[keys[i]];
     }
+    arr2list(ptrs.data(), nitems, buff, bufc, osep);
 
-    arr2list(sorted.data(), nitems, buff, bufc, osep);
-
-    for (int i = 0; i < nitems; i++)
-    {
-        free_lbuf(pairs[i].key);
-    }
     free_lbuf(list);
     free_lbuf(atext);
 }
@@ -11088,7 +11023,11 @@ static FUNCTION(fun_setq)
             if (IsValidNamedReg(fargs[i], nName))
             {
                 size_t n = strlen(reinterpret_cast<const char *>(fargs[i + 1]));
-                NamedRegAssign(mudstate.named_regs, fargs[i], nName, n, fargs[i + 1]);
+                if (!NamedRegAssign(mudstate.named_regs, fargs[i], nName, n, fargs[i + 1]))
+                {
+                    safe_str(S_("#-1 TOO MANY REGISTERS"), buff, bufc);
+                    return;
+                }
             }
             else
             {
@@ -11132,7 +11071,11 @@ static FUNCTION(fun_setr)
             if (IsValidNamedReg(fargs[i], nName))
             {
                 size_t n = strlen(reinterpret_cast<const char *>(fargs[i + 1]));
-                NamedRegAssign(mudstate.named_regs, fargs[i], nName, n, fargs[i + 1]);
+                if (!NamedRegAssign(mudstate.named_regs, fargs[i], nName, n, fargs[i + 1]))
+                {
+                    safe_str(S_("#-1 TOO MANY REGISTERS"), buff, bufc);
+                    return;
+                }
                 if (i + 2 >= nfargs)
                 {
                     safe_copy_buf(fargs[i + 1], n, buff, bufc);
@@ -13955,6 +13898,13 @@ static FUNCTION(fun_median)
     for (int i = 0; i < nfargs; i++)
     {
         vals[i] = mux_atof(fargs[i], false);
+        if (std::isnan(vals[i]))
+        {
+            // No order, no middle.
+            //
+            fval(buff, bufc, vals[i]);
+            return;
+        }
     }
 
     // Simple insertion sort.
@@ -14920,6 +14870,7 @@ static FUNCTION(fun_unsetq)
                 mudstate.global_regs[i] = nullptr;
             }
         }
+        NamedRegsClear(mudstate.named_regs);
         return;
     }
 
@@ -14933,6 +14884,11 @@ static FUNCTION(fun_unsetq)
                 RegRelease(mudstate.global_regs[regnum]);
                 mudstate.global_regs[regnum] = nullptr;
             }
+        }
+        else
+        {
+            NamedRegAssign(mudstate.named_regs, fargs[i],
+                strlen(reinterpret_cast<const char *>(fargs[i])), 0, nullptr);
         }
     }
 }
