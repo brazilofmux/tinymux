@@ -116,6 +116,8 @@ author:
    `wrap()`, `ljust()`, `rjust()` and `center()`. For a width that is too
    large, the last six return `#-1 OUT OF RANGE`. (#2329)
  - `lnum()` can count beyond 2,147,483,647.
+ - `convtime()` reads fractions of a second with fewer than seven digits.
+   `2023-01-01T00:00:00.5Z` was 0.005 seconds after midnight.
  - Windows: `etimefmt()` is correct for more than 68 years.
 
 ## Converter:
