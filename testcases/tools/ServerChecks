@@ -19,6 +19,7 @@ use IO::Handle;
 use IO::Socket::INET;
 use Socket;
 use POSIX qw(WNOHANG);
+use Fcntl qw(F_SETFD FD_CLOEXEC);
 
 my $bin  = abs_path(shift(@ARGV) // '../mux/game/bin');
 my $game = abs_path('../mux/game');
@@ -934,6 +935,48 @@ restart => sub {
     check('restart is cancelled when restart.db cannot be written', $out =~ /cancelled/, $out);
     $out = ask($s, 'think still=1');
     check('the game goes on', $out =~ /still=1/, $out);
+
+    # Values in restart.db which cannot be right.  The new server gets the
+    # listener and a connection, as from the one before it.
+    print $s "\@shutdown\n" if $s;
+    for (1 .. 50) {
+        last if waitpid($pid, WNOHANG) != 0;
+        select(undef, undef, undef, 0.1);
+    }
+    for (['a long header', 'x' x 30000, 1, 0], ['long texts', 'x' x 60000, 1, 0],
+         ['a login screen with an unknown player', 'hi', 99999, 0], ['an unknown player', 'hi', 99999, 1]) {
+        my ($name, $text, $who, $flags) = @$_;
+        my ($listener, $client, $server);
+        {
+            local $^F = 255;
+            $listener = IO::Socket::INET->new(Listen => 5, LocalAddr => '127.0.0.1', LocalPort => $port, ReuseAddr => 1) or die $!;
+            $client = dial() or die $!;
+            $server = $listener->accept() or die $!;
+        }
+        fcntl($client, F_SETFD, FD_CLOEXEC);
+        $client->autoflush(1);
+        open(my $fh, '>', "$dir/restart.db") or die $!;
+        print $fh join("\n", '+V5', 1, $port, fileno($listener), 0, 1767000000, qq("$text"), 3, 1,
+            fileno($server), $flags, 1767000000, 0, 3600, 0, $who, 1767000000, 0, 0, (0) x 512, 24, 78, '""', 2,
+            qq("$text"), qq("$text"), '""', '""', '""', 0), "\n";
+        close($fh);
+        start();
+        close($listener);
+        close($server);
+        my $new = login('#1', 'potrzebie');
+        my $out = ask($new, 'think new=[name(me)]');
+        check("restart.db with $name", $out =~ /new=Wizard/, $out);
+        my $closed = until_text($client, qr/never there/, 2);
+        print $client "connect #1 potrzebie\n";
+        $out = until_text($client, qr/Limbo/, 2);
+        check("restart.db with $name: the connection", $flags ? $out !~ /Limbo/ : $out =~ /Limbo/, $out);
+        print $new "\@shutdown\n" if $new;
+        for (1 .. 50) {
+            last if waitpid($pid, WNOHANG) != 0;
+            select(undef, undef, undef, 0.1);
+        }
+    }
+    start();
 },
 );
 

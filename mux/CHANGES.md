@@ -31,6 +31,8 @@ author:
    starts. A missing mail file was ignored.
  - `dbconvert` exits with an error when it cannot write the whole channel
    or mail file.
+ - After a crash, a connection whose player is not in the database no
+   longer stops the server from starting. The connection is closed.
 
 ## Full disk:
 

@@ -3788,7 +3788,7 @@ void load_restart_db(void)
         //
         pBuffer = ConvertToUTF8(reinterpret_cast<char *>(pBuffer), &nBuffer);
     }
-    memcpy(mudstate.doing_hdr, pBuffer, nBuffer+1);
+    copy_restart_string(mudstate.doing_hdr, sizeof(mudstate.doing_hdr), pBuffer);
 
     mudstate.record_players = getref(f);
     if (mudconf.reset_players)
@@ -3895,7 +3895,7 @@ void load_restart_db(void)
             if ('\0' != pBufferUnicode[0])
             {
                 d->output_prefix = alloc_lbuf("set_userstring");
-                memcpy(d->output_prefix, pBufferUnicode, nBufferUnicode+1);
+                copy_restart_string(d->output_prefix, LBUF_SIZE, pBufferUnicode);
             }
             else
             {
@@ -3908,7 +3908,7 @@ void load_restart_db(void)
             if ('\0' != pBufferUnicode[0])
             {
                 d->output_suffix = alloc_lbuf("set_userstring");
-                memcpy(d->output_suffix, pBufferUnicode, nBufferUnicode+1);
+                copy_restart_string(d->output_suffix, LBUF_SIZE, pBufferUnicode);
             }
             else
             {
@@ -3942,7 +3942,7 @@ void load_restart_db(void)
             {
                 pBufferUnicode = ConvertToUTF8(pBufferLatin1, &nBufferUnicode);
                 d->output_prefix = alloc_lbuf("set_userstring");
-                memcpy(d->output_prefix, pBufferUnicode, nBufferUnicode+1);
+                copy_restart_string(d->output_prefix, LBUF_SIZE, pBufferUnicode);
             }
             else
             {
@@ -3956,7 +3956,7 @@ void load_restart_db(void)
             {
                 pBufferUnicode = ConvertToUTF8(pBufferLatin1, &nBufferUnicode);
                 d->output_suffix = alloc_lbuf("set_userstring");
-                memcpy(d->output_suffix, pBufferUnicode, nBufferUnicode+1);
+                copy_restart_string(d->output_suffix, LBUF_SIZE, pBufferUnicode);
             }
             else
             {
@@ -3996,10 +3996,22 @@ void load_restart_db(void)
         d->program_data = nullptr;
         d->negotiated_encoding = d->encoding;
 
-        if (!bHaveAddress)
+        // The database can be older than restart.db after a crash.
+        //
+        bool bHavePlayer = true;
+        if (!Good_obj(d->player))
+        {
+            bHavePlayer = (0 == (d->flags & DS_CONNECTED));
+            d->player = 0;
+        }
+
+        if (  !bHaveAddress
+           || !bHavePlayer)
         {
             STARTLOG(LOG_ALWAYS, "NET", "RSTRT");
-            log_text(T("Dropped a connection whose address is not available: "));
+            log_text(bHaveAddress
+                ? T("Dropped a connection whose player is not in the database: ")
+                : T("Dropped a connection whose address is not available: "));
             log_text(d->addr);
             ENDLOG;
 
