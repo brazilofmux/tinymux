@@ -24,6 +24,12 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
  - `dbconvert` exits with an error when it cannot write the whole channel or
    mail file.
 
+## Crash
+
+ - Money was written to the database only at a dump, which is once an hour by
+   default.  A crash lost what had changed since, and a new player had none.
+   Now it is written every 10 seconds.
+
 ## Restart
 
  - After a crash, a connection whose player is not in the database no longer

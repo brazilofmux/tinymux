@@ -137,8 +137,10 @@ static void pcache_save(PCACHE *pp)
     {
         UTF8 tbuf[I32BUF_SIZE];
         mux_ltoa(pp->money, tbuf);
-        atr_add_raw(pp->player, A_MONEY, tbuf);
-        pp->cflags &= ~PF_MONEY_CH;
+        if (atr_add_raw(pp->player, A_MONEY, tbuf))
+        {
+            pp->cflags &= ~PF_MONEY_CH;
+        }
     }
 }
 
@@ -180,11 +182,16 @@ void pcache_trim(void)
     while (pp)
     {
         PCACHE *ppnext = pp->next;
-        if (  pp->queue
-           || (pp->cflags & PF_REF))
+        if (  0 == pp->queue
+           && !(pp->cflags & PF_REF))
         {
-            // This entry either has outstanding commands in the queue or we
-            // need to let it age.
+            pcache_save(pp);
+        }
+        if (  pp->queue
+           || (pp->cflags & (PF_REF | PF_MONEY_CH)))
+        {
+            // This entry has outstanding commands in the queue, or could not
+            // be saved, or we need to let it age.
             //
             pp->cflags &= ~PF_REF;
             pplast = pp;
@@ -202,7 +209,6 @@ void pcache_trim(void)
                 pcache_head = ppnext;
             }
 
-            pcache_save(pp);
             pcache_htab.erase(pp->player);
             free_pcache(pp);
         }
@@ -213,7 +219,8 @@ void pcache_trim(void)
 /*! \brief Flushes any dirty player items to the database.
  *
  * The primary access is via the singly-linked list. Upon return, all the
- * player cache records are marked as clean.
+ * player cache records are marked as clean, except those that could not be
+ * saved.
  *
  * \return         None.
  */
