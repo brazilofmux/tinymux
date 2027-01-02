@@ -51,6 +51,16 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
  - `url_escape()` no longer puts the internal codes for color into the result.
    `caplist()`, `soundex()`, `soundlike()`, `strdistance()`, `isalpha()`,
    `isdigit()`, and `isalnum()` ignore color.
+ - An attribute that holds only an `iter()` with a space or a longer text as its
+   delimiter, such as `iter(a b,##, ,-)`, returned random characters or
+   nothing with the JIT.
+ - As in 2.12 and 2.13, braces protect text in `if()`, `switch()`, `iter()`, and
+   other functions that evaluate their arguments themselves.  They are removed
+   wherever they stand, so `if(1,{x y} z)` returns `x y z`, and a function name
+   in them is text: `if(1,{add(1,2)})` returns `add(1,2)`.  Use square brackets
+   for a call, `{[add(1,2)]}`.
+ - Where a last argument keeps its commas, only its start can be a function call,
+   as in 2.12 and 2.13: `ucstr(a,add(1,2))` returns `A,ADD(1,2)`.
  - As in 2.12 and 2.13, and as the help says, `##` and `#@` mean the outermost
    loop, and `#$` the outermost switch, of the text that they are written in.
    `iter(a b,iter(c d,##))` returns `a a b b`.  Use `itext()` and `inum()` for

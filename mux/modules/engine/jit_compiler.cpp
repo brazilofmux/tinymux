@@ -1136,7 +1136,7 @@ static compiled_program compile_expression(const UTF8 *expr, size_t nLen,
     s_compile_deps = &deps;
     s_inline_depth = 0;
 
-    h.result = hir_lower_node(h, rc, ast.get());
+    h.result = hir_lower_text(h, rc, ast.get());
 
     // Fold inlined-body watermarks into the program stats (#1056).
     prog.max_func_depth += h.inline_extra_depth;
@@ -1161,7 +1161,13 @@ static compiled_program compile_expression(const UTF8 *expr, size_t nLen,
     // then used it as a subscript.  Either way this program is not safe to
     // codegen, and the AST evaluator answers instead.
     //
-    if (h.overflowed || h.refused_index()) {
+    // No instruction uses the result of the whole text, so refused_index()
+    // cannot see it.  Without this check, a text that is nothing but a call
+    // that declines ran as an empty program and returned old memory.
+    //
+    if (  h.result < 0
+       || h.overflowed
+       || h.refused_index()) {
         s_jit_stats.compile_fail++;
         return prog;  // prog.ok is still false
     }

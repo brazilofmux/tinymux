@@ -699,32 +699,9 @@ static void ast_eval_node(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     dbref executor, dbref caller, dbref enactor,
     int eval, const UTF8 *cargs[], int ncargs);
 
-// Whether an argument is one brace group, and nothing else but spaces that
-// do not count.
-//
-static bool ast_is_lone_bracegroup(const ASTNode *node, int eval)
-{
-    if (  node->type == AST_SEQUENCE
-       && mudconf.space_compress
-       && !(eval & EV_NO_COMPRESS))
-    {
-        const ASTNode *only = nullptr;
-        for (const auto &child : node->children)
-        {
-            if (child->type == AST_SPACE)
-            {
-                continue;
-            }
-            if (only)
-            {
-                return false;
-            }
-            only = child.get();
-        }
-        return only && only->type == AST_BRACEGROUP;
-    }
-    return node->type == AST_BRACEGROUP;
-}
+static void ast_eval_argument(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
+    dbref executor, dbref caller, dbref enactor,
+    int eval, const UTF8 *cargs[], int ncargs);
 
 // Evaluate a selected argument from a FN_NOEVAL function using the
 // 2.13-style noeval pass followed by reparse/re-eval.
@@ -769,17 +746,6 @@ static void ast_eval_deferred_region(const ASTNode *node,
         text.assign(reinterpret_cast<const char *>(temp.get()), tp - temp);
     }
 
-    // The selected branch/body of a FN_NOEVAL function is evaluated
-    // with one outer brace layer stripped. Nested inner braces remain
-    // part of the deferred text.
-    if (  ast_is_lone_bracegroup(node, eval)
-       && text.size() >= 2
-       && text.front() == '{'
-       && text.back() == '}')
-    {
-        text = text.substr(1, text.size() - 2);
-    }
-
     // Pass 2: re-tokenize the selected region in EVAL mode and
     // evaluate the resulting subtree directly. This is the first
     // concrete use of the parser-controlled region-parse API.
@@ -810,10 +776,13 @@ static void ast_eval_deferred_region(const ASTNode *node,
         return;
     }
 
-    ast_eval_node(reparsed, buff, bufc,
+    // Braces are removed wherever they stand in the text.  What is in them is
+    // not checked for function calls, except in square brackets.
+    //
+    ast_eval_argument(reparsed, buff, bufc,
         executor, caller, enactor,
-        (eval & ~(EV_TOP | EV_FMAND | EV_STRIP_CURLY))
-            | EV_EVAL | EV_FCHECK,
+        (eval & ~(EV_TOP | EV_FMAND))
+            | EV_EVAL | EV_FCHECK | EV_STRIP_CURLY,
         cargs, ncargs);
 }
 
@@ -1504,6 +1473,34 @@ static void ast_eval_subst(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
 // evaluating AST subtrees directly instead of serializing back
 // to text and re-parsing through mux_exec.
 //
+
+// Drop the spaces around the text of an argument, but not one that is escaped.
+//
+static void ast_trim_raw_argument(UTF8 *p, int eval)
+{
+    if (  !mudconf.space_compress
+       || (eval & EV_NO_COMPRESS))
+    {
+        return;
+    }
+    size_t n = strlen(reinterpret_cast<const char *>(p));
+    size_t first = 0;
+    while (  first < n
+          && ' ' == p[first])
+    {
+        first++;
+    }
+    while (  first < n
+          && ' ' == p[n - 1]
+          && (  n - first < 2
+             || (  '\\' != p[n - 2]
+                && '%' != p[n - 2])))
+    {
+        n--;
+    }
+    memmove(p, p + first, n - first);
+    p[n - first] = '\0';
+}
 
 // Helper: evaluate an AST subtree for a NOEVAL branch (if/switch/iter).
 //
@@ -2427,6 +2424,7 @@ static void ast_eval_funccall(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
                         }
                         *bp = '\0';
                     }
+                    ast_trim_raw_argument(fargs[i], eval);
                 }
             }
             else
@@ -2452,10 +2450,16 @@ static void ast_eval_funccall(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
                         for (int j = i; j < nParsed; j++)
                         {
                             if (j > i) safe_chr(',', fargs[i], &bp);
+
+                            // The pieces are one text, and only its start
+                            // can be a function call.
+                            //
                             ast_eval_piece(node->children[j].get(),
                                 j == i, j == nParsed - 1, fargs[i], &bp,
                                 executor, caller, enactor,
-                                feval | EV_FCHECK | EV_EVAL, cargs, ncargs);
+                                (j == i) ? (feval | EV_FCHECK | EV_EVAL)
+                                         : ((feval & ~EV_FCHECK) | EV_EVAL),
+                                cargs, ncargs);
                         }
                     }
                     *bp = '\0';
