@@ -93,6 +93,16 @@ ATTR *vattr_define_LEN(const UTF8 *pName, size_t nName, int number, int flags)
             {
                 Log.tinyprintf(T("vattr_define_LEN: failed to persist attrname #%d" ENDLINE),
                     number);
+
+                // Without its name in the database, every value of this
+                // attribute would be gone at the next start, also one which
+                // is set after the disk has space again.
+                //
+                anum_set(number, nullptr);
+                mudstate.vattr_numbers.erase(number);
+                mudstate.vattr_name_map.erase(it);
+                MEMFREE(vp);
+                return nullptr;
             }
         }
     }
@@ -182,6 +192,10 @@ ATTR *vattr_rename_LEN(UTF8 *pOldName, size_t nOldName, UTF8 *pNewName, size_t n
         {
             Log.tinyprintf(T("vattr_rename_LEN: failed to rename attrname #%d" ENDLINE),
                 anum);
+            mudstate.vattr_name_map.erase(newit);
+            auto oldit = mudstate.vattr_name_map.emplace(oldkey, anum).first;
+            vp->name = reinterpret_cast<const UTF8 *>(oldit->first.c_str());
+            return nullptr;
         }
     }
     return vp;

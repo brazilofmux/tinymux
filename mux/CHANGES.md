@@ -15,6 +15,12 @@ author:
    versions since 2.13.0.11 can do this. Signals now wait for a moment
    when it is safe, as in 2.14.
 
+## Full disk:
+
+ - An attribute that was new while the disk was full was lost at the next
+   start, also when it was set again after the disk had space. Now it
+   cannot be made until its name can be saved.
+
 ## Loading a database:
 
  - A flatfile with a text of more than about 16,000 characters no longer

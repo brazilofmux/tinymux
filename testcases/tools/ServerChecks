@@ -776,6 +776,37 @@ network => sub {
     check('the queue of its owner is kept', $out =~ /think mine/, $out);
 },
 
+storage => sub {
+    # While the database cannot be written, an attribute without a name in it
+    # must not be made.  It looked fine until the next start.
+    my $s = login('#1', 'potrzebie');
+    ask($s, '&OLDNAME me=x', 'think x');
+    select(undef, undef, undef, 1);
+    my $lock = open(my $locker, '|-', 'python3', '-c', "import sqlite3, sys\n"
+        . "c = sqlite3.connect('$dir/d/t.sqlite', isolation_level=None)\n"
+        . "c.execute('BEGIN IMMEDIATE')\nopen('$dir/locked', 'w').close()\nsys.stdin.read()\n");
+    for (1 .. 50) {
+        last if -e "$dir/locked";
+        select(undef, undef, undef, 0.1);
+    }
+    if (!-e "$dir/locked") {
+        print "# storage: no python3 with sqlite3, skipped\n";
+        return;
+    }
+    ask($s, '&NEWNAME me=one') =~ /ENDMARK/ or ask($s);
+    ask($s, '@attribute/rename OLDNAME=OTHER') =~ /ENDMARK/ or ask($s);
+    close($locker);
+    ask($s, '&NEWNAME me=two');
+    my $out = ask($s, 'think N=[get(me/NEWNAME)] O=[get(me/OLDNAME)][get(me/OTHER)]');
+    check('the attribute can be set later', $out =~ /N=two O=x/, $out);
+    print $s "\@shutdown\n";
+    waitpid($pid, 0);
+    start();
+    $s = login('#1', 'potrzebie');
+    $out = ask($s, 'think N=[get(me/NEWNAME)] O=[get(me/OLDNAME)] [hasattr(me,OTHER)]');
+    check('the attributes are there after the next start', $out =~ /N=two O=x 0/, $out);
+},
+
 restart => sub {
     my $s = login('#1', 'potrzebie');
     ask($s, '@pcreate Joe=joepassword', '@ccreate Public', '@ccreate Other', 'addcom pub=Public',
