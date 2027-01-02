@@ -6353,7 +6353,8 @@ size_t GetLineTrunc(UTF8 *Buffer, size_t nBuffer, FILE *fp)
             }
             lenTruncBuffer = strlen(reinterpret_cast<char *>(TruncBuffer));
         }
-        while (TruncBuffer[lenTruncBuffer-1] != '\n');
+        while (  0 == lenTruncBuffer
+              || TruncBuffer[lenTruncBuffer-1] != '\n');
     }
     return lenBuffer;
 }
