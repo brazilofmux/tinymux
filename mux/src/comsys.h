@@ -104,7 +104,7 @@ typedef struct tagComsys
 
 //! \brief Save communication system data to disk
 //! \param filename - file to use for for writing data
-void save_comsys(UTF8 *filename);
+bool save_comsys(UTF8 *filename);
 
 //! \brief Save user aliases on a per-channel basis
 //! \param fp - FILE pointer used for writing data
@@ -115,7 +115,7 @@ void save_comsystem(FILE *fp);
 
 //! \brief Open file and load comsystem data from disk
 //! \param filename - filename to open for reading
-void load_comsys(UTF8 *filename);
+bool load_comsys(UTF8 *filename);
 
 //! \brief Delete comsystem information for the given dbref
 void del_comsys(dbref who);

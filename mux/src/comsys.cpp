@@ -150,7 +150,7 @@ static void do_setnewtitle(const dbref player, struct channel* ch, const UTF8* p
 
 // Save communication system data to disk.
 //
-void save_comsys(UTF8* filename)
+bool save_comsys(UTF8* filename)
 {
     UTF8 buffer[500];
 
@@ -159,7 +159,7 @@ void save_comsys(UTF8* filename)
     if (!mux_fopen(&fp, buffer, T("wb")))
     {
         Log.tinyprintf(T("Unable to open %s for writing." ENDLINE), buffer);
-        return;
+        return false;
     }
     DebugTotalFiles++;
 
@@ -171,12 +171,19 @@ void save_comsys(UTF8* filename)
     mux_fprintf(fp, T("*** Begin COMSYS ***\n"));
     save_comsystem(fp);
 
-    if (fclose(fp) == 0)
+    // Keep the old file if the new one is not complete.
+    //
+    const bool bWritten = (0 == ferror(fp));
+    DebugTotalFiles--;
+    if (  0 != fclose(fp)
+       || !bWritten)
     {
-        DebugTotalFiles--;
+        Log.tinyprintf(T("Unable to write %s." ENDLINE), buffer);
+        RemoveFile(buffer);
+        return false;
     }
 
-    ReplaceFile(buffer, filename);
+    return 0 == ReplaceFile(buffer, filename);
 }
 
 // Aliases must be between 1 and ALIAS_SIZE characters. No spaces. No ANSI.
@@ -554,11 +561,28 @@ static const UTF8* get_channel_from_alias(dbref player, UTF8* alias)
     return T("");
 }
 
+// A damaged count must not ask for more memory than the file can fill.  There
+// is at least one line for each record.
+//
+static bool fits_in_file(FILE *fp, int n)
+{
+    const long lHere = ftell(fp);
+    if (  n < 0
+       || lHere < 0
+       || 0 != fseek(fp, 0, SEEK_END))
+    {
+        return false;
+    }
+    const long lEnd = ftell(fp);
+    return 0 == fseek(fp, lHere, SEEK_SET)
+        && n <= lEnd - lHere;
+}
+
 // Version 5 start on 2026-MAR-04
 //
 //   -- Adds bGagJoinLeave as a 4th number on each user line.
 //
-void load_comsystem_V5(FILE* fp)
+static bool load_comsystem_V5(FILE* fp)
 {
     UTF8 temp[LBUF_SIZE];
 
@@ -567,11 +591,9 @@ void load_comsystem_V5(FILE* fp)
     int nc = 0;
     if (nullptr == fgets(reinterpret_cast<char*>(temp), sizeof(temp), fp))
     {
-        return;
+        return false;
     }
     nc = mux_atol(temp);
-
-    num_channels = nc;
 
     for (int i = 0; i < nc; i++)
     {
@@ -581,6 +603,10 @@ void load_comsystem_V5(FILE* fp)
         ISOUTOFMEMORY(ch);
 
         size_t nChannel = GetLineTrunc(temp, sizeof(temp), fp);
+        if (feof(fp))
+        {
+            return false;
+        }
         if (nChannel > MAX_CHANNEL_LEN)
         {
             nChannel = MAX_CHANNEL_LEN;
@@ -595,6 +621,10 @@ void load_comsystem_V5(FILE* fp)
         ch->name[nChannel] = '\0';
 
         size_t nHeader = GetLineTrunc(temp, sizeof(temp), fp);
+        if (feof(fp))
+        {
+            return false;
+        }
         if (nHeader > MAX_HEADER_LEN)
         {
             nHeader = MAX_HEADER_LEN;
@@ -607,9 +637,13 @@ void load_comsystem_V5(FILE* fp)
         ch->header[nHeader] = '\0';
 
         ch->on_users = nullptr;
+        ch->users = nullptr;
+        ch->num_users = 0;
+        ch->max_users = 0;
 
         vector<UTF8> channel_name_vector(ch->name, ch->name+nChannel);
         mudstate.channel_names.insert(make_pair(channel_name_vector, ch));
+        num_channels = static_cast<int>(mudstate.channel_names.size());
 
         ch->type = 127;
         ch->temp1 = 0;
@@ -620,7 +654,10 @@ void load_comsystem_V5(FILE* fp)
         ch->num_messages = 0;
         ch->chan_obj = NOTHING;
 
-        mux_assert(ReadListOfNumbers(fp, 8, anum));
+        if (!ReadListOfNumbers(fp, 8, anum))
+        {
+            return false;
+        }
         ch->type = anum[0];
         ch->temp1 = anum[1];
         ch->temp2 = anum[2];
@@ -630,14 +667,20 @@ void load_comsystem_V5(FILE* fp)
         ch->num_messages = anum[6];
         ch->chan_obj = anum[7];
 
-        ch->num_users = 0;
-        mux_assert(ReadListOfNumbers(fp, 1, &(ch->num_users)));
-        ch->max_users = ch->num_users;
+        int num_users = 0;
+        if (  !ReadListOfNumbers(fp, 1, &num_users)
+           || !fits_in_file(fp, num_users))
+        {
+            return false;
+        }
+        ch->num_users = num_users;
+        ch->max_users = num_users;
         if (ch->num_users > 0)
         {
             ch->users = static_cast<comuser**>(calloc(ch->max_users, sizeof(struct comuser*)));
             ISOUTOFMEMORY(ch->users);
 
+            bool bGood = true;
             int jAdded = 0;
             for (int j = 0; j < ch->num_users; j++)
             {
@@ -647,7 +690,11 @@ void load_comsystem_V5(FILE* fp)
                 t_user.bUserIsOn = false;
                 t_user.ComTitleStatus = false;
 
-                mux_assert(ReadListOfNumbers(fp, 4, anum));
+                if (!ReadListOfNumbers(fp, 4, anum))
+                {
+                    bGood = false;
+                    break;
+                }
                 t_user.who = anum[0];
                 t_user.bUserIsOn = (anum[1] ? true : false);
                 t_user.ComTitleStatus = (anum[2] ? true : false);
@@ -656,6 +703,11 @@ void load_comsystem_V5(FILE* fp)
                 // Read Comtitle.
                 //
                 size_t nTitle = GetLineTrunc(temp, sizeof(temp), fp);
+                if (feof(fp))
+                {
+                    bGood = false;
+                    break;
+                }
                 const UTF8* pTitle = temp;
 
                 if (!Good_dbref(t_user.who))
@@ -711,12 +763,18 @@ void load_comsystem_V5(FILE* fp)
             }
             ch->num_users = jAdded;
             sort_users(ch);
+            if (!bGood)
+            {
+                return false;
+            }
         }
         else
         {
             ch->users = nullptr;
         }
     }
+
+    return true;
 }
 
 // Version 4 start on 2007-MAR-17
@@ -725,7 +783,7 @@ void load_comsystem_V5(FILE* fp)
 //   -- Relies on a version number at the top of the file instead of within
 //      this section.
 //
-void load_comsystem_V4(FILE* fp)
+static bool load_comsystem_V4(FILE* fp)
 {
     UTF8 temp[LBUF_SIZE];
 
@@ -734,11 +792,9 @@ void load_comsystem_V4(FILE* fp)
     int nc = 0;
     if (nullptr == fgets(reinterpret_cast<char*>(temp), sizeof(temp), fp))
     {
-        return;
+        return false;
     }
     nc = mux_atol(temp);
-
-    num_channels = nc;
 
     for (int i = 0; i < nc; i++)
     {
@@ -748,6 +804,10 @@ void load_comsystem_V4(FILE* fp)
         ISOUTOFMEMORY(ch);
 
         size_t nChannel = GetLineTrunc(temp, sizeof(temp), fp);
+        if (feof(fp))
+        {
+            return false;
+        }
         if (nChannel > MAX_CHANNEL_LEN)
         {
             nChannel = MAX_CHANNEL_LEN;
@@ -762,6 +822,10 @@ void load_comsystem_V4(FILE* fp)
         ch->name[nChannel] = '\0';
 
         size_t nHeader = GetLineTrunc(temp, sizeof(temp), fp);
+        if (feof(fp))
+        {
+            return false;
+        }
         if (nHeader > MAX_HEADER_LEN)
         {
             nHeader = MAX_HEADER_LEN;
@@ -774,9 +838,13 @@ void load_comsystem_V4(FILE* fp)
         ch->header[nHeader] = '\0';
 
         ch->on_users = nullptr;
+        ch->users = nullptr;
+        ch->num_users = 0;
+        ch->max_users = 0;
 
         vector<UTF8> channel_name_vector(ch->name, ch->name+nChannel);
         mudstate.channel_names.insert(make_pair(channel_name_vector, ch));
+        num_channels = static_cast<int>(mudstate.channel_names.size());
 
         ch->type = 127;
         ch->temp1 = 0;
@@ -787,7 +855,10 @@ void load_comsystem_V4(FILE* fp)
         ch->num_messages = 0;
         ch->chan_obj = NOTHING;
 
-        mux_assert(ReadListOfNumbers(fp, 8, anum));
+        if (!ReadListOfNumbers(fp, 8, anum))
+        {
+            return false;
+        }
         ch->type = anum[0];
         ch->temp1 = anum[1];
         ch->temp2 = anum[2];
@@ -797,14 +868,20 @@ void load_comsystem_V4(FILE* fp)
         ch->num_messages = anum[6];
         ch->chan_obj = anum[7];
 
-        ch->num_users = 0;
-        mux_assert(ReadListOfNumbers(fp, 1, &(ch->num_users)));
-        ch->max_users = ch->num_users;
+        int num_users = 0;
+        if (  !ReadListOfNumbers(fp, 1, &num_users)
+           || !fits_in_file(fp, num_users))
+        {
+            return false;
+        }
+        ch->num_users = num_users;
+        ch->max_users = num_users;
         if (ch->num_users > 0)
         {
             ch->users = static_cast<comuser**>(calloc(ch->max_users, sizeof(struct comuser*)));
             ISOUTOFMEMORY(ch->users);
 
+            bool bGood = true;
             int jAdded = 0;
             for (int j = 0; j < ch->num_users; j++)
             {
@@ -814,7 +891,11 @@ void load_comsystem_V4(FILE* fp)
                 t_user.bUserIsOn = false;
                 t_user.ComTitleStatus = false;
 
-                mux_assert(ReadListOfNumbers(fp, 3, anum));
+                if (!ReadListOfNumbers(fp, 3, anum))
+                {
+                    bGood = false;
+                    break;
+                }
                 t_user.who = anum[0];
                 t_user.bUserIsOn = (anum[1] ? true : false);
                 t_user.ComTitleStatus = (anum[2] ? true : false);
@@ -822,6 +903,11 @@ void load_comsystem_V4(FILE* fp)
                 // Read Comtitle.
                 //
                 size_t nTitle = GetLineTrunc(temp, sizeof(temp), fp);
+                if (feof(fp))
+                {
+                    bGood = false;
+                    break;
+                }
                 const UTF8* pTitle = temp;
 
                 if (!Good_dbref(t_user.who))
@@ -877,18 +963,24 @@ void load_comsystem_V4(FILE* fp)
             }
             ch->num_users = jAdded;
             sort_users(ch);
+            if (!bGood)
+            {
+                return false;
+            }
         }
         else
         {
             ch->users = nullptr;
         }
     }
+
+    return true;
 }
 
 // Load comsys database types 0, 1, 2 or 3.
 //  Used Prior to Version 4 (2007-MAR-17)
 //
-void load_comsystem_V0123(FILE* fp)
+static bool load_comsystem_V0123(FILE* fp)
 {
     int ver = 0;
     UTF8 temp[LBUF_SIZE];
@@ -898,7 +990,7 @@ void load_comsystem_V0123(FILE* fp)
     int nc = 0;
     if (nullptr == fgets(reinterpret_cast<char *>(temp), sizeof(temp), fp))
     {
-        return;
+        return false;
     }
     if (!strncmp(reinterpret_cast<char *>(temp), "+V", 2))
     {
@@ -907,17 +999,18 @@ void load_comsystem_V0123(FILE* fp)
         ver = mux_atol(temp + 2);
         if (ver < 1 || 3 < ver)
         {
-            return;
+            return false;
         }
 
-        mux_assert(ReadListOfNumbers(fp, 1, &nc));
+        if (!ReadListOfNumbers(fp, 1, &nc))
+        {
+            return false;
+        }
     }
     else
     {
         nc = mux_atol(temp);
     }
-
-    num_channels = nc;
 
     for (int i = 0; i < nc; i++)
     {
@@ -927,6 +1020,10 @@ void load_comsystem_V0123(FILE* fp)
         ISOUTOFMEMORY(ch);
 
         size_t nChannel = GetLineTrunc(temp, sizeof(temp), fp);
+        if (feof(fp))
+        {
+            return false;
+        }
         if (temp[nChannel - 1] == '\n')
         {
             // Get rid of trailing '\n'.
@@ -958,6 +1055,10 @@ void load_comsystem_V0123(FILE* fp)
         if (ver >= 2)
         {
             size_t nHeader = GetLineTrunc(temp, sizeof(temp), fp);
+            if (feof(fp))
+            {
+                return false;
+            }
             if (temp[nHeader - 1] == '\n')
             {
                 nHeader--;
@@ -982,9 +1083,13 @@ void load_comsystem_V0123(FILE* fp)
         }
 
         ch->on_users = nullptr;
+        ch->users = nullptr;
+        ch->num_users = 0;
+        ch->max_users = 0;
 
         vector<UTF8> channel_name_vector(ch->name, ch->name + nChannel);
         mudstate.channel_names.insert(make_pair(channel_name_vector, ch));
+        num_channels = static_cast<int>(mudstate.channel_names.size());
 
         ch->type = 127;
         ch->temp1 = 0;
@@ -997,7 +1102,10 @@ void load_comsystem_V0123(FILE* fp)
 
         if (ver >= 1)
         {
-            mux_assert(ReadListOfNumbers(fp, 8, anum));
+            if (!ReadListOfNumbers(fp, 8, anum))
+            {
+                return false;
+            }
             ch->type = anum[0];
             ch->temp1 = anum[1];
             ch->temp2 = anum[2];
@@ -1009,7 +1117,10 @@ void load_comsystem_V0123(FILE* fp)
         }
         else
         {
-            mux_assert(ReadListOfNumbers(fp, 10, anum));
+            if (!ReadListOfNumbers(fp, 10, anum))
+            {
+                return false;
+            }
             ch->type = anum[0];
             // anum[1] is not used.
             ch->temp1 = anum[2];
@@ -1040,14 +1151,20 @@ void load_comsystem_V0123(FILE* fp)
             StripTabsAndTruncate(temp, ch->header, MAX_HEADER_LEN, MAX_HEADER_LEN);
         }
 
-        ch->num_users = 0;
-        mux_assert(ReadListOfNumbers(fp, 1, &(ch->num_users)));
-        ch->max_users = ch->num_users;
+        int num_users = 0;
+        if (  !ReadListOfNumbers(fp, 1, &num_users)
+           || !fits_in_file(fp, num_users))
+        {
+            return false;
+        }
+        ch->num_users = num_users;
+        ch->max_users = num_users;
         if (ch->num_users > 0)
         {
             ch->users = static_cast<comuser**>(calloc(ch->max_users, sizeof(struct comuser*)));
             ISOUTOFMEMORY(ch->users);
 
+            bool bGood = true;
             int jAdded = 0;
             for (int j = 0; j < ch->num_users; j++)
             {
@@ -1059,7 +1176,11 @@ void load_comsystem_V0123(FILE* fp)
 
                 if (ver == 3)
                 {
-                    mux_assert(ReadListOfNumbers(fp, 3, anum));
+                    if (!ReadListOfNumbers(fp, 3, anum))
+                    {
+                        bGood = false;
+                        break;
+                    }
                     t_user.who = anum[0];
                     t_user.bUserIsOn = (anum[1] ? true : false);
                     t_user.ComTitleStatus = (anum[2] ? true : false);
@@ -1069,13 +1190,21 @@ void load_comsystem_V0123(FILE* fp)
                     t_user.ComTitleStatus = true;
                     if (ver)
                     {
-                        mux_assert(ReadListOfNumbers(fp, 2, anum));
+                        if (!ReadListOfNumbers(fp, 2, anum))
+                        {
+                            bGood = false;
+                            break;
+                        }
                         t_user.who = anum[0];
                         t_user.bUserIsOn = (anum[1] ? true : false);
                     }
                     else
                     {
-                        mux_assert(ReadListOfNumbers(fp, 4, anum));
+                        if (!ReadListOfNumbers(fp, 4, anum))
+                        {
+                            bGood = false;
+                            break;
+                        }
                         t_user.who = anum[0];
                         // anum[1] is not used.
                         // anum[2] is not used.
@@ -1086,6 +1215,11 @@ void load_comsystem_V0123(FILE* fp)
                 // Read Comtitle.
                 //
                 size_t nTitle = GetLineTrunc(temp, sizeof(temp), fp);
+                if (feof(fp))
+                {
+                    bGood = false;
+                    break;
+                }
 
                 // Convert entire line to UTF-8 including ANSI escapes.
                 //
@@ -1146,27 +1280,42 @@ void load_comsystem_V0123(FILE* fp)
             }
             ch->num_users = jAdded;
             sort_users(ch);
+            if (!bGood)
+            {
+                return false;
+            }
         }
         else
         {
             ch->users = nullptr;
         }
     }
+
+    return true;
 }
 
-void load_channels_V4(FILE* fp)
+static bool load_channels_V4(FILE* fp)
 {
     UTF8 buffer[LBUF_SIZE];
 
     int np = 0;
-    mux_assert(ReadListOfNumbers(fp, 1, &np));
+    if (!ReadListOfNumbers(fp, 1, &np))
+    {
+        return false;
+    }
     for (int i = 0; i < np; i++)
     {
         int anum[2];
+        bool bGood = true;
         comsys_t* c = create_new_comsys();
         c->who = 0;
         c->numchannels = 0;
-        mux_assert(ReadListOfNumbers(fp, 2, anum));
+        if (  !ReadListOfNumbers(fp, 2, anum)
+           || !fits_in_file(fp, anum[1]))
+        {
+            destroy_comsys(c);
+            return false;
+        }
         c->who = anum[0];
         c->numchannels = anum[1];
         c->maxchannels = c->numchannels;
@@ -1180,6 +1329,12 @@ void load_channels_V4(FILE* fp)
             for (int j = 0; j < c->numchannels; j++)
             {
                 size_t n = GetLineTrunc(buffer, sizeof(buffer), fp);
+                if (feof(fp))
+                {
+                    bGood = false;
+                    c->numchannels = j;
+                    break;
+                }
                 if (buffer[n - 1] == '\n')
                 {
                     // Get rid of trailing '\n'.
@@ -1209,22 +1364,37 @@ void load_channels_V4(FILE* fp)
             Log.tinyprintf(T("Invalid dbref %d." ENDLINE), c->who);
         }
         purge_comsystem();
+        if (!bGood)
+        {
+            return false;
+        }
     }
+
+    return true;
 }
 
-void load_channels_V0123(FILE* fp)
+static bool load_channels_V0123(FILE* fp)
 {
     char buffer[LBUF_SIZE];
 
     int np = 0;
-    mux_assert(ReadListOfNumbers(fp, 1, &np));
+    if (!ReadListOfNumbers(fp, 1, &np))
+    {
+        return false;
+    }
     for (int i = 0; i < np; i++)
     {
         int anum[2];
+        bool bGood = true;
         comsys_t* c = create_new_comsys();
         c->who = 0;
         c->numchannels = 0;
-        mux_assert(ReadListOfNumbers(fp, 2, anum));
+        if (  !ReadListOfNumbers(fp, 2, anum)
+           || !fits_in_file(fp, anum[1]))
+        {
+            destroy_comsys(c);
+            return false;
+        }
         c->who = anum[0];
         c->numchannels = anum[1];
         c->maxchannels = c->numchannels;
@@ -1238,6 +1408,12 @@ void load_channels_V0123(FILE* fp)
             for (int j = 0; j < c->numchannels; j++)
             {
                 size_t n = GetLineTrunc(reinterpret_cast<UTF8*>(buffer), sizeof(buffer), fp);
+                if (feof(fp))
+                {
+                    bGood = false;
+                    c->numchannels = j;
+                    break;
+                }
                 if (buffer[n - 1] == '\n')
                 {
                     // Get rid of trailing '\n'.
@@ -1273,89 +1449,72 @@ void load_channels_V0123(FILE* fp)
             Log.tinyprintf(T("Invalid dbref %d." ENDLINE), c->who);
         }
         purge_comsystem();
+        if (!bGood)
+        {
+            return false;
+        }
     }
+
+    return true;
 }
 
-void load_comsys_V5(FILE* fp)
+static constexpr char BEGIN_CHANNELS[] = "*** Begin CHANNELS ***\n";
+static constexpr char BEGIN_COMSYS[]   = "*** Begin COMSYS ***\n";
+
+// Read both sections.  Returns false if the file is damaged.  What was read
+// before the damage is kept, and damage in the first section, the aliases of
+// the players, does not affect the second one, the channels.
+//
+static bool load_comsys_sections(FILE *fp, bool (*pfnChannels)(FILE *), bool (*pfnComsystem)(FILE *), bool bToEnd)
 {
     char buffer[200];
-    if (fgets(buffer, sizeof(buffer), fp)
-        && strcmp(buffer, "*** Begin CHANNELS ***\n") == 0)
-    {
-        load_channels_V4(fp);
-    }
-    else
+    const long lStart = ftell(fp);
+    bool bGood = false;
+
+    if (  nullptr == fgets(buffer, sizeof(buffer), fp)
+       || strcmp(buffer, BEGIN_CHANNELS) != 0)
     {
         Log.tinyprintf(T("Error: Couldn\xE2\x80\x99t find Begin CHANNELS." ENDLINE));
-        return;
+    }
+    else if (  pfnChannels(fp)
+            && nullptr != fgets(buffer, sizeof(buffer), fp)
+            && strcmp(buffer, BEGIN_COMSYS) == 0)
+    {
+        bGood = true;
     }
 
-    if (fgets(buffer, sizeof(buffer), fp)
-        && strcmp(buffer, "*** Begin COMSYS ***\n") == 0)
+    if (!bGood)
     {
-        load_comsystem_V5(fp);
+        if (0 != fseek(fp, lStart, SEEK_SET))
+        {
+            return false;
+        }
+
+        do
+        {
+            if (nullptr == fgets(buffer, sizeof(buffer), fp))
+            {
+                Log.tinyprintf(T("Error: Couldn\xE2\x80\x99t find Begin COMSYS." ENDLINE));
+                return false;
+            }
+        } while (strcmp(buffer, BEGIN_COMSYS) != 0);
     }
-    else
+
+    if (!pfnComsystem(fp))
     {
-        Log.tinyprintf(T("Error: Couldn\xE2\x80\x99t find Begin COMSYS." ENDLINE));
+        return false;
     }
+
+    // If something is left, a count was wrong.
+    //
+    return bGood && (!bToEnd || EOF == getc(fp));
 }
-
-void load_comsys_V4(FILE* fp)
-{
-    char buffer[200];
-    if (fgets(buffer, sizeof(buffer), fp)
-        && strcmp(buffer, "*** Begin CHANNELS ***\n") == 0)
-    {
-        load_channels_V4(fp);
-    }
-    else
-    {
-        Log.tinyprintf(T("Error: Couldn\xE2\x80\x99t find Begin CHANNELS." ENDLINE));
-        return;
-    }
-
-    if (fgets(buffer, sizeof(buffer), fp)
-        && strcmp(buffer, "*** Begin COMSYS ***\n") == 0)
-    {
-        load_comsystem_V4(fp);
-    }
-    else
-    {
-        Log.tinyprintf(T("Error: Couldn\xE2\x80\x99t find Begin COMSYS." ENDLINE));
-    }
-}
-
-void load_comsys_V0123(FILE* fp)
-{
-    char buffer[200];
-    if (fgets(buffer, sizeof(buffer), fp)
-        && strcmp(buffer, "*** Begin CHANNELS ***\n") == 0)
-    {
-        load_channels_V0123(fp);
-    }
-    else
-    {
-        Log.tinyprintf(T("Error: Couldn\xE2\x80\x99t find Begin CHANNELS." ENDLINE));
-        return;
-    }
-
-    if (fgets(buffer, sizeof(buffer), fp)
-        && strcmp(buffer, "*** Begin COMSYS ***\n") == 0)
-    {
-        load_comsystem_V0123(fp);
-    }
-    else
-    {
-        Log.tinyprintf(T("Error: Couldn\xE2\x80\x99t find Begin COMSYS." ENDLINE));
-    }
-}
-
 
 // Open the given filename, check version, and attempt to read comsystem
-// data as indicated by the version number at the head of the file.
+// data as indicated by the version number at the head of the file.  Returns
+// false if the file is missing or damaged.
 //
-void load_comsys(UTF8* filename)
+bool load_comsys(UTF8* filename)
 {
     for (int i = 0; i < NUM_COMSYS; i++)
     {
@@ -1366,59 +1525,63 @@ void load_comsys(UTF8* filename)
     if (!mux_fopen(&fp, filename, T("rb")))
     {
         Log.tinyprintf(T("Error: Couldn\xE2\x80\x99t find %s." ENDLINE), filename);
+        return false;
+    }
+
+    DebugTotalFiles++;
+    Log.tinyprintf(T("LOADING: %s" ENDLINE), filename);
+    bool bGood = false;
+    const int ch = getc(fp);
+    if (EOF == ch)
+    {
+        Log.tinyprintf(T("Error: Couldn\xE2\x80\x99t read first byte." ENDLINE));
     }
     else
     {
-        DebugTotalFiles++;
-        Log.tinyprintf(T("LOADING: %s" ENDLINE), filename);
-        const int ch = getc(fp);
-        if (EOF == ch)
+        ungetc(ch, fp);
+        if ('+' == ch)
         {
-            Log.tinyprintf(T("Error: Couldn\xE2\x80\x99t read first byte."));
+            // Version 4 or later.
+            //
+            char nbuf1[8];
+
+            // Read the version number.
+            //
+            if (fgets(nbuf1, sizeof(nbuf1), fp))
+            {
+                if (strncmp(nbuf1, "+V5", 3) == 0)
+                {
+                    // Started v5 on 2026-MAR-04.
+                    //
+                    bGood = load_comsys_sections(fp, load_channels_V4, load_comsystem_V5, true);
+                }
+                else if (strncmp(nbuf1, "+V4", 3) == 0)
+                {
+                    // Started v4 on 2007-MAR-13.
+                    //
+                    bGood = load_comsys_sections(fp, load_channels_V4, load_comsystem_V4, true);
+                }
+            }
         }
         else
         {
-            ungetc(ch, fp);
-            if ('+' == ch)
-            {
-                // Version 4 or later.
-                //
-                UTF8 nbuf1[8];
-
-                // Read the version number.
-                //
-                if (fgets(reinterpret_cast<char*>(nbuf1), sizeof(nbuf1), fp))
-                {
-                    if (strncmp(reinterpret_cast<char*>(nbuf1), "+V5", 3) == 0)
-                    {
-                        // Started v5 on 2026-MAR-04.
-                        //
-                        load_comsys_V5(fp);
-                    }
-                    else if (strncmp(reinterpret_cast<char*>(nbuf1), "+V4", 3) == 0)
-                    {
-                        // Started v4 on 2007-MAR-13.
-                        //
-                        load_comsys_V4(fp);
-                    }
-                }
-            }
-            else
-            {
-                load_comsys_V0123(fp);
-            }
+            bGood = load_comsys_sections(fp, load_channels_V0123, load_comsystem_V0123, false);
         }
-
-        if (fclose(fp) != 0)
-        {
-            STARTLOG(LOG_PROBLEMS, "DB", "FCLOSE");
-            log_printf(T("fclose failed for %s"), filename);
-            ENDLOG;
-        }
-        DebugTotalFiles--;
-
-        Log.tinyprintf(T("LOADING: %s (done)" ENDLINE), filename);
     }
+    if (fclose(fp) != 0)
+    {
+        STARTLOG(LOG_PROBLEMS, "DB", "FCLOSE");
+        log_printf(T("fclose failed for %s"), filename);
+        ENDLOG;
+    }
+    DebugTotalFiles--;
+
+    if (!bGood)
+    {
+        Log.tinyprintf(T("Error: %s is damaged.  Only a part of it was loaded." ENDLINE), filename);
+    }
+    Log.tinyprintf(T("LOADING: %s (done)" ENDLINE), filename);
+    return bGood;
 }
 
 // Save channel data and some user state info on a per-channel basis.

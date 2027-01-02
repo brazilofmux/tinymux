@@ -21,6 +21,17 @@ author:
    was sent to a player with the HTML and ANSI flags. Such a text is now
    cut when it gets too long, and its tags are closed.
 
+## Damaged files:
+
+ - `dbconvert` keeps what it can read from a damaged channel or mail
+   file, says that the file is damaged, and exits with an error. A
+   damaged channel file stopped it, and after a damaged mail file it
+   exited as if all was well.
+ - `dbconvert` checks that all the files it needs are there before it
+   starts. A missing mail file was ignored.
+ - `dbconvert` exits with an error when it cannot write the whole channel
+   or mail file.
+
 ## Full disk:
 
  - An attribute that was new while the disk was full was lost at the next

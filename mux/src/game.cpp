@@ -2437,6 +2437,26 @@ static void dbconvert(void)
         }
     }
 
+    // Look for the files before the database is made.
+    //
+    if (standalone_load)
+    {
+        for (const UTF8 *pFile : { standalone_infile, standalone_comsys_file, standalone_mail_file })
+        {
+            FILE *fp;
+            if (nullptr == pFile)
+            {
+                continue;
+            }
+            if (!mux_fopen(&fp, pFile, T("rb")))
+            {
+                Log.tinyprintf(T("Can\xE2\x80\x99t open %s.\n"), pFile);
+                exit(1);
+            }
+            fclose(fp);
+        }
+    }
+
     int cc = init_dbfile(standalone_basename);
     if (cc == HF_OPEN_STATUS_ERROR)
     {
@@ -2542,11 +2562,19 @@ static void dbconvert(void)
         fclose(fpIn);
     }
 
+    // A damaged channel or mail file does not stop the conversion, but the
+    // exit code must tell.
+    //
+    bool bComplete = true;
+
     // Import comsys from flatfile into SQLite.
     //
     if (standalone_load && standalone_comsys_file)
     {
-        load_comsys(const_cast<UTF8 *>(standalone_comsys_file));
+        if (!load_comsys(const_cast<UTF8 *>(standalone_comsys_file)))
+        {
+            bComplete = false;
+        }
         if (!sqlite_sync_comsys())
         {
             Log.WriteString(T("Import comsys into SQLite failed.\n"));
@@ -2563,7 +2591,10 @@ static void dbconvert(void)
         if (mux_fopen(&fpMail, standalone_mail_file, T("rb")))
         {
             setvbuf(fpMail, nullptr, _IOFBF, 16384);
-            load_mail(fpMail);
+            if (!load_mail(fpMail))
+            {
+                bComplete = false;
+            }
             fclose(fpMail);
             if (!sqlite_sync_mail())
             {
@@ -2581,8 +2612,15 @@ static void dbconvert(void)
         int sqlite_comsys_rc = sqlite_load_comsys();
         if (sqlite_comsys_rc > 0)
         {
-            save_comsys(const_cast<UTF8 *>(standalone_comsys_file));
-            Log.WriteString(T("Exported comsys from SQLite.\n"));
+            if (save_comsys(const_cast<UTF8 *>(standalone_comsys_file)))
+            {
+                Log.WriteString(T("Exported comsys from SQLite.\n"));
+            }
+            else
+            {
+                Log.tinyprintf(T("Can\xE2\x80\x99t write %s.\n"), standalone_comsys_file);
+                bComplete = false;
+            }
         }
         else if (sqlite_comsys_rc < 0)
         {
@@ -2598,12 +2636,26 @@ static void dbconvert(void)
         int sqlite_mail_rc = sqlite_load_mail();
         if (sqlite_mail_rc > 0)
         {
+            bool bWritten = false;
             FILE *fpMail;
             if (mux_fopen(&fpMail, standalone_mail_file, T("wb")))
             {
                 dump_mail(fpMail);
-                fclose(fpMail);
+                bWritten = (0 == ferror(fpMail));
+                if (0 != fclose(fpMail))
+                {
+                    bWritten = false;
+                }
+            }
+
+            if (bWritten)
+            {
                 Log.WriteString(T("Exported mail from SQLite.\n"));
+            }
+            else
+            {
+                Log.tinyprintf(T("Can\xE2\x80\x99t write %s, or not all of it.\n"), standalone_mail_file);
+                bComplete = false;
             }
         }
         else if (sqlite_mail_rc < 0)
@@ -2677,7 +2729,7 @@ static void dbconvert(void)
 #ifdef SELFCHECK
     db_free();
 #endif
-    exit(0);
+    exit(bComplete ? 0 : 1);
 }
 
 static void write_pidfile(const UTF8 *pFilename)

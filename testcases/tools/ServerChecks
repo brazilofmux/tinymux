@@ -224,6 +224,8 @@ convert => sub {
     # Checking a flatfile must not change the game.
     my $s = login('#1', 'potrzebie');
     ask($s, '@create Keepsake', '&HIDDEN Keepsake=treasure', '@pcreate Joe=joepassword');
+    ask($s, '@ccreate Talk', '@ccreate Work', 'addcom t=Talk', 'addcom w=Work', 'comtitle t=Boss',
+        '@malias *pals=Joe', '@mail/quick Joe/One=Body-one', '@mail/quick Joe/Two=Body-two', '@mail/quick me/Three=Body-three');
     print $s "\@shutdown\n";
     until_text($s, qr/never there/, 10);
     waitpid($pid, 0);
@@ -295,6 +297,66 @@ convert => sub {
         my $valid = $kept;
         check("a text that is too long: $name", $bad ne $game && $kept =~ /^>256\n".{5000}/ms
             && $kept =~ /^"Joe"$/m && utf8::decode($valid), "signal $signal, exit $rc: $out");
+    }
+
+    # The files of the channels and the mail.  What can be read from a damaged
+    # one is kept, and the exit code tells.
+    ($rc, $out) = $convert->("-d $base -u -o game.flat -C good.com -m good.mail");
+    my ($com, $mail) = ($read->('good.com'), $read->('good.mail'));
+    check('the channels and the mail are exported', 0 == $rc && $com =~ /^t:Boss$/m && $mail =~ /Body-three/, $out);
+    my $both = sub {
+        my ($c, $m) = @_;
+        for (['bad.com', $c], ['bad.mail', $m]) {
+            open(my $file, '>', "$dir/$_->[0]") or die $!;
+            print $file $_->[1];
+            close($file);
+        }
+        unlink(glob("$dir/both.*"));
+        my ($rc, $out) = $convert->('-d both -i game.flat -l -C bad.com -m bad.mail');
+        $convert->('-d both -u -o kept.flat -C kept.com -m kept.mail');
+        my ($kc, $km) = ($read->('kept.com'), $read->('kept.mail'));
+        unlink("$dir/kept.com", "$dir/kept.mail");
+        $km =~ s/^(\+V6\n)\d+/${1}N/;    # the size of a table
+        return ($rc, $out, $kc, $km);
+    };
+    my ($kc, $km);
+    (my $same = $mail) =~ s/^(\+V6\n)\d+/${1}N/;
+    ($rc, $out, $kc, $km) = $both->($com, $mail);
+    check('the channels and the mail are the same after a load', 0 == $rc && $kc eq $com && $km eq $same, $out);
+    for (['the aliases of a player', sub { s/^1 \d+\nt Talk$/1 x\nt Talk/m }, qr/^Talk\n.*^t:Boss\n.*^Work\n/ms],
+         ['the numbers of a channel', sub { s/^(Work\n.*\n)\d+/$1x/m }, qr/^Talk\n.*^t:Boss\n/ms],
+         ['a cut file', sub { s/^t:Boss\n.*//ms }, qr/^Talk$/m],
+         ['a wrong number of channels', sub { s/(Begin COMSYS \*\*\*\n)2/${1}1/ }, qr/^Talk$/m]) {
+        my ($name, $change, $keep) = @$_;
+        my $bad = $com;
+        $change->() for $bad;
+        ($rc, $out, $kc, $km) = $both->($bad, $mail);
+        check("damaged channels: $name", $bad ne $com && 1 == $rc && $out =~ /bad\.com is damaged/ && $kc =~ $keep && $km eq $same,
+            "exit $rc: $out$kc");
+    }
+    for (['a header', sub { s/^"One"\n//m }, qr/"Two".*Body-three/s],
+         ['a body', sub { s/^"(Body-one ?")$/$1/m }, qr/"One".*"Two".*Body-three/s],
+         ['a cut file', sub { s/^"Body-one.*//ms }, qr/"One".*"Two"/s],
+         ['the number of aliases', sub { s/(Begin MALIAS \*\*\*\n)\d+/${1}2147483647/ }, qr/Body-three.*^N:pals$/ms]) {
+        my ($name, $change, $keep) = @$_;
+        my $bad = $mail;
+        $change->() for $bad;
+        ($rc, $out, $kc, $km) = $both->($com, $bad);
+        check("damaged mail: $name", $bad ne $mail && 1 == $rc && $out =~ /mail file is damaged/ && $km =~ $keep && $kc eq $com,
+            "exit $rc: $out$km");
+    }
+    for ('-C', '-m', '-i') {
+        unlink(glob("$dir/none.*"));
+        ($rc, $out) = $convert->('-d none -l -i game.flat ' . $_ . ' missing');
+        check("a missing file: $_", 1 == $rc && $out =~ /open missing/ && !-e "$dir/none.sqlite", "exit $rc: $out");
+    }
+    for ('-C', '-m') {
+        ($rc, $out) = $convert->("-d both -u -o kept.flat $_ nowhere/file");
+        check("an export that cannot be written: $_", 1 == $rc && $out =~ /write nowhere/, "exit $rc: $out");
+    }
+    if (-w '/dev/full') {
+        ($rc, $out) = $convert->('-d both -u -o kept.flat -m /dev/full');
+        check('mail on a full disk', 1 == $rc && $out =~ /write .dev.full/, "exit $rc: $out");
     }
 
     # Locks are in the header of an object only in the old format, version 2.
