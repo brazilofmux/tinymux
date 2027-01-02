@@ -15,6 +15,12 @@ author:
    versions since 2.13.0.11 can do this. Signals now wait for a moment
    when it is safe, as in 2.14.
 
+## Pueblo:
+
+ - A text with very many changes of color could crash the server when it
+   was sent to a player with the HTML and ANSI flags. Such a text is now
+   cut when it gets too long, and its tags are closed.
+
 ## Full disk:
 
  - An attribute that was new while the disk was full was lost at the next

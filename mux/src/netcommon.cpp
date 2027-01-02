@@ -412,7 +412,9 @@ void queue_write(DESC *d, const UTF8 *b)
 
 static const UTF8 *encode_iac(const UTF8 *szString)
 {
-    static UTF8 Buffer[2*LBUF_SIZE];
+    // The text has up to 2*LBUF_SIZE bytes, and each one can be an IAC.
+    //
+    static UTF8 Buffer[4*LBUF_SIZE];
     UTF8 *pBuffer = Buffer;
 
     const UTF8 *pString = szString;

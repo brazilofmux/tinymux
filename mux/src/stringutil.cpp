@@ -2776,13 +2776,107 @@ typedef struct
     int        iStart;
 } tag_node;
 
+// A change of color can close and open several tags, so the number of tags is
+// not limited by the length of the text.  The list grows when it is needed.
+// One step adds at most the tags which are open, and two more.
+//
+static const int HTML_STEP = 16;
+
+static std::vector<tag_node> &html_list(void)
+{
+    static std::vector<tag_node> List(1024);
+    return List;
+}
+
+static void html_room(std::vector<tag_node> &List, int nList)
+{
+    if (List.size() < static_cast<size_t>(nList + HTML_STEP))
+    {
+        List.resize(2 * List.size());
+    }
+}
+
+// This much is kept free at the end of the output for one tag, and for closing
+// the tags which are open.
+//
+static const size_t HTML_RESERVE = 128;
+
+// Remembers which tags are open, to close them when the output is full.
+//
+class html_open_tags
+{
+public:
+    void tag(const tag_node &t)
+    {
+        if (HTMLtag::kNormal == t.kTag)
+        {
+            return;
+        }
+        if (!t.fBeginEnd)
+        {
+            if (0 < m_n)
+            {
+                m_n--;
+            }
+        }
+        else if (m_n < static_cast<int>(sizeof(m_tags)/sizeof(m_tags[0])))
+        {
+            m_tags[m_n++] = t.kTag;
+        }
+    }
+
+    UTF8 *close(UTF8 *p)
+    {
+        while (0 < m_n)
+        {
+            const char *q = "";
+            switch (m_tags[--m_n])
+            {
+            case HTMLtag::kIntense:   q = "</B>";     break;
+            case HTMLtag::kUnderline: q = "</U>";     break;
+            case HTMLtag::kBlink:     q = "</I>";     break;
+            case HTMLtag::kInverse:   q = "</S>";     break;
+            case HTMLtag::kColor:     q = "</COLOR>"; break;
+            default: break;
+            }
+            const size_t n = strlen(q);
+            memcpy(p, q, n);
+            p += n;
+        }
+        return p;
+    }
+
+private:
+    HTMLtag m_tags[10];
+    int     m_n = 0;
+};
+
+// Copies text.  Returns false if it was cut because the output is full.
+//
+static bool html_text(UTF8 *&pBuffer, const UTF8 *pEnd, const UTF8 *p, size_t n)
+{
+    const size_t nRoom = pEnd - pBuffer;
+    const bool bFits = n <= nRoom;
+    if (!bFits)
+    {
+        n = nRoom;
+        while (0 < n && UTF8_CONTINUE <= utf8_FirstByte[p[n]])
+        {
+            n--;
+        }
+    }
+    memcpy(pBuffer, p, n);
+    pBuffer += n;
+    return bFits;
+}
+
 UTF8 *convert_to_html(const UTF8 *pString)
 {
     // Converting to HTML is performed in two passes. The first pass
     // determines an optimal nesting order of tags. The second pass generates
     // the HTML.
     //
-    tag_node List[(LBUF_SIZE-1)/3];
+    std::vector<tag_node> &List = html_list();
     int      nList = 0;
     int      Stack[10];
     int      nStack = 0;
@@ -2825,6 +2919,7 @@ UTF8 *convert_to_html(const UTF8 *pString)
             {
                 ColorState tmp = csNext ^ csPrev;
                 HTMLtag kNext = tagmap[iAttr - COLOR_INDEX_ATTR];
+                html_room(List, nList);
                 bool fOpen = false;
                 bool fClose = false;
 
@@ -3058,8 +3153,17 @@ UTF8 *convert_to_html(const UTF8 *pString)
     static UTF8 aBuffer[2*LBUF_SIZE];
     UTF8 *pBuffer = aBuffer;
 
+    const UTF8 *const pEnd = aBuffer + sizeof(aBuffer) - HTML_RESERVE;
+    html_open_tags open;
     for (int iList = 0; iList < nList; iList++)
     {
+        if (pEnd <= pBuffer)
+        {
+            pBuffer = open.close(pBuffer);
+            break;
+        }
+        open.tag(List[iList]);
+
         if (HTMLtag::kNormal != List[iList].kTag)
         {
             *pBuffer++ = '<';
@@ -3152,10 +3256,12 @@ UTF8 *convert_to_html(const UTF8 *pString)
             }
             size_t n = i - iCopy;
 
-            if (0 < n)
+            if (  0 < n
+               && pBuffer < pEnd
+               && !html_text(pBuffer, pEnd, pString + List[iList].iStart, n))
             {
-                memcpy(pBuffer, pString + List[iList].iStart, n);
-                pBuffer += n;
+                pBuffer = open.close(pBuffer);
+                break;
             }
         }
     }
@@ -7506,13 +7612,14 @@ void mux_string::export_TextHtml
        || 0 == m_iLast.m_point)
     {
         export_TextPlain(aBuffer);
+        return;
     }
 
     // Converting to HTML is performed in two passes. The first pass
     // determines an optimal nesting order of tags. The second pass generates
     // the HTML.
     //
-    tag_node List[(LBUF_SIZE-1)/3];
+    std::vector<tag_node> &List = html_list();
     int      nList = 0;
     int      Stack[10];
     int      nStack = 0;
@@ -7563,6 +7670,7 @@ void mux_string::export_TextHtml
                 ColorState tmp = csNext ^ csPrev;
                 mux_assert((tmp & ~CS_ALLBITS) == 0);
                 HTMLtag kNext = tagmap[iAttr - COLOR_INDEX_ATTR];
+                html_room(List, nList);
                 bool fOpen = false;
                 bool fClose = false;
 
@@ -7761,6 +7869,7 @@ void mux_string::export_TextHtml
         }
     }
 
+    html_room(List, nList);
     while (0 < nStack)
     {
         List[nList] = List[Stack[nStack-1]];
@@ -7798,8 +7907,17 @@ void mux_string::export_TextHtml
     }
 
     UTF8 *pBuffer = aBuffer;
+    const UTF8 *const pEnd = aBuffer + nBuffer - HTML_RESERVE;
+    html_open_tags open;
     for (int iList = 0; iList < nList; iList++)
     {
+        if (pEnd <= pBuffer)
+        {
+            pBuffer = open.close(pBuffer);
+            break;
+        }
+        open.tag(List[iList]);
+
         if (HTMLtag::kNormal != List[iList].kTag)
         {
             *pBuffer++ = '<';
@@ -7893,10 +8011,12 @@ void mux_string::export_TextHtml
                         && m_vcs[curStart.m_point] == m_vcs[cur.m_point]);
 
                 size_t n = cur.m_byte - curStart.m_byte;
-                if (0 < n)
+                if (  0 < n
+                   && pBuffer < pEnd
+                   && !html_text(pBuffer, pEnd, &m_autf[curStart.m_byte], n))
                 {
-                    memcpy(pBuffer, &m_autf[curStart.m_byte], n);
-                    pBuffer += n;
+                    pBuffer = open.close(pBuffer);
+                    break;
                 }
             }
         }
