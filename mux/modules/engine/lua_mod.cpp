@@ -633,10 +633,15 @@ void *CLuaMod::LuaAlloc(void *ud, void *ptr, size_t osize, size_t nsize)
 
     // Check memory limit.
     //
+    // Outside of a protected call, there is nowhere for the error to go, and
+    // Lua would end the server.  There, only this module allocates.
+    //
     size_t delta = nsize - (ptr ? osize : 0);
-    if (self->m_nMemUsed + delta > static_cast<size_t>(self->m_nMemLimit))
+    if (  self->m_nMemUsed + delta > static_cast<size_t>(self->m_nMemLimit)
+       && osize < nsize
+       && nullptr != self->m_L
+       && lua_isprotected(self->m_L))
     {
-        self->m_bMemExceeded = true;
         return nullptr;  // Allocation denied — triggers Lua OOM error.
     }
 
@@ -686,30 +691,295 @@ void *CLuaMod::LuaAlloc(void *ud, void *ptr, size_t osize, size_t nsize)
 // while the matcher runs unbounded.
 //
 // lstrlib.c calls this every MATCH_INTERRUPT_MASK+1 match() steps when the
-// pointer is installed.  Returning non-zero raises "cpu limited" there, which
-// lands in the same m_bCpuLimited path as the instruction hook, so the caller
-// still sees "#-1 CPU LIMITED" -- one budget, one message, all four routes.
+// pointer is installed.  The steps count toward the instruction limit too:
+// without this, one pattern could hold the server until the alarm.
 //
 extern "C" int (*lua_match_interrupt)(lua_State *L);
+extern "C" void (*lua_work_hook)(lua_State *L, size_t n);
+
+// The allocator ud is the module instance (lua_newstate(LuaAlloc, this)).
+//
+CLuaMod *CLuaMod::FromState(lua_State *L)
+{
+    void *ud = nullptr;
+    lua_getallocf(L, &ud);
+    return static_cast<CLuaMod *>(ud);
+}
+
+// A run which is over its limits ends, whatever the script does to catch the
+// error.  The count hook fires at every instruction from now on, so what is
+// run after a catch, or in a __close, does not get further.  The functions
+// which catch errors raise it again: see Catcher().
+//
+void CLuaMod::StopRun(lua_State *L)
+{
+    FromState(L)->m_bStopped = true;
+    lua_sethook(L, InsnCountHook, LUA_MASKCOUNT, 1);
+}
+
+void CLuaMod::RethrowStop(lua_State *L)
+{
+    CLuaMod *self = FromState(L);
+    if (self->m_bStopped)
+    {
+        StopRun(L);
+        luaL_error(L, self->m_bCpuLimited ? "cpu limited"
+                                          : "instruction limit exceeded");
+    }
+}
+
+// The long loops in Lua's C libraries, where the count hook cannot fire.
+//
+void CLuaMod::WorkHook(lua_State *L, size_t n)
+{
+    CLuaMod *self = FromState(L);
+    if (alarm_clock.alarmed)
+    {
+        self->m_bCpuLimited = true;
+        self->m_bStopped = true;
+    }
+    else if (static_cast<size_t>(self->m_nInsnLimit) <= n + self->m_nInsnUsed)
+    {
+        self->m_nInsnUsed = self->m_nInsnLimit;
+        self->m_bStopped = true;
+    }
+    else
+    {
+        self->m_nInsnUsed += static_cast<int>(n);
+    }
+    RethrowStop(L);
+}
+
+// pcall(), coroutine.resume(), and coroutine.close(): call the original, which
+// is the upvalue, but do not let the script go on if the run is over its
+// limits.
+//
+int CLuaMod::CatcherDone(lua_State *L, int status, lua_KContext ctx)
+{
+    UNUSED_PARAMETER(status);
+    UNUSED_PARAMETER(ctx);
+
+    RethrowStop(L);
+    return lua_gettop(L);
+}
+
+int CLuaMod::Catcher(lua_State *L)
+{
+    const int n = lua_gettop(L);
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_insert(L, 1);
+    lua_callk(L, n, LUA_MULTRET, 0, CatcherDone);
+    return CatcherDone(L, LUA_OK, 0);
+}
+
+// Lua calls the message handler of xpcall() from inside of the count hook, and
+// no hook fires in there.  So, the handler of the script is not called for
+// this error.
+//
+int CLuaMod::XpcallHandler(lua_State *L)
+{
+    if (!FromState(L)->m_bStopped)
+    {
+        const int n = lua_gettop(L);
+        lua_pushvalue(L, lua_upvalueindex(1));
+        lua_insert(L, 1);
+        lua_call(L, n, LUA_MULTRET);
+    }
+    return lua_gettop(L);
+}
+
+int CLuaMod::Xpcall(lua_State *L)
+{
+    if (lua_isfunction(L, 2))
+    {
+        lua_pushvalue(L, 2);
+        lua_pushcclosure(L, XpcallHandler, 1);
+        lua_replace(L, 2);
+    }
+    return Catcher(L);
+}
+
+// Finalizers run whenever memory is collected: in somebody else's script, or
+// outside of any, and without hooks.
+//
+static int lua_safe_setmetatable(lua_State *L)
+{
+    if (lua_istable(L, 2))
+    {
+        lua_pushliteral(L, "__gc");
+        if (LUA_TNIL != lua_rawget(L, 2))
+        {
+            return luaL_error(L, "__gc is not available");
+        }
+        lua_pop(L, 1);
+    }
+    const int n = lua_gettop(L);
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_insert(L, 1);
+    lua_call(L, n, 1);
+    return 1;
+}
+
+// Replace a function with fn, which has the original as its upvalue.
+//
+void CLuaMod::WrapFunction(const char *pTable, const char *pName, lua_CFunction fn)
+{
+    lua_getglobal(m_L, pTable);
+    lua_getfield(m_L, -1, pName);
+    lua_pushcclosure(m_L, fn, 1);
+    lua_setfield(m_L, -2, pName);
+    lua_pop(m_L, 1);
+}
+
+// Every run has its own globals, which are gone afterwards.  What is not in
+// there comes from the globals of the module (the upvalue), and a library is
+// copied first.  So, a script can change what it likes, and no other script
+// sees it: that one may run with the rights of somebody else.
+//
+static int lua_env_index(lua_State *L)
+{
+    lua_pushvalue(L, 2);
+    lua_rawget(L, lua_upvalueindex(1));
+    if (!lua_istable(L, -1))
+    {
+        return 1;
+    }
+
+    if (lua_rawequal(L, -1, lua_upvalueindex(1)))
+    {
+        // _G
+        //
+        lua_pushvalue(L, 1);
+    }
+    else
+    {
+        lua_newtable(L);
+        lua_pushnil(L);
+        while (0 != lua_next(L, 3))
+        {
+            lua_pushvalue(L, -2);
+            lua_insert(L, -2);
+            lua_rawset(L, 4);
+        }
+    }
+    lua_pushvalue(L, 2);
+    lua_pushvalue(L, -2);
+    lua_rawset(L, 1);
+    return 1;
+}
+
+#define LUA_ENV_META_KEY  "tinymux.env"
+#define LUA_MUX_TABLE_KEY "tinymux.mux"
+
+// The module at work for the server, perhaps called from a script which is
+// running.  Errors of Lua must not jump from here to that script, across the
+// evaluator.
+//
+class CLuaHost
+{
+public:
+    explicit CLuaHost(lua_State *L)
+        : m_L(L), m_pErrorJmp(lua_swaperrorjmp(L, nullptr)) {}
+    ~CLuaHost() { lua_swaperrorjmp(m_L, m_pErrorJmp); }
+
+private:
+    lua_State *m_L;
+    void      *m_pErrorJmp;
+};
+
+// One run of a chunk, which is on top of the stack: its globals and its
+// limits.  A run inside of a run has its own globals, and shares the limits.
+//
+class CLuaRun
+{
+public:
+    CLuaRun(CLuaMod *pMod, lua_State *L);
+    ~CLuaRun();
+
+private:
+    CLuaMod   *m_pMod;
+    lua_State *m_L;
+    lua_Hook   m_hook;
+    int        m_hookMask;
+    int        m_hookCount;
+    int        m_refChunk;
+    int        m_refEnv;
+    int        m_refGlobals;
+};
+
+CLuaRun::CLuaRun(CLuaMod *pMod, lua_State *L) : m_pMod(pMod), m_L(L)
+{
+    m_hook      = lua_gethook(L);
+    m_hookMask  = lua_gethookmask(L);
+    m_hookCount = lua_gethookcount(L);
+
+    lua_pushvalue(L, -1);
+    m_refChunk = luaL_ref(L, LUA_REGISTRYINDEX);
+    lua_getupvalue(L, -1, 1);
+    m_refEnv = luaL_ref(L, LUA_REGISTRYINDEX);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+    m_refGlobals = luaL_ref(L, LUA_REGISTRYINDEX);
+
+    lua_newtable(L);
+    lua_getfield(L, LUA_REGISTRYINDEX, LUA_ENV_META_KEY);
+    lua_setmetatable(L, -2);
+    lua_pushvalue(L, -1);
+    lua_rawseti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+    lua_setupvalue(L, -2, 1);
+
+    if (0 == pMod->m_nRunDepth++)
+    {
+        pMod->m_bCpuLimited = false;
+        pMod->m_bStopped = false;
+        pMod->m_nInsnUsed = 0;
+    }
+
+    // Poll often enough to notice the alarm, but never less often than the
+    // instruction limit itself -- a small configured limit must still fire
+    // where it always did.
+    //
+    pMod->m_nInsnPoll = (pMod->m_nInsnLimit < LUA_ALARM_POLL_INSNS)
+                      ? pMod->m_nInsnLimit : LUA_ALARM_POLL_INSNS;
+    if (pMod->m_nInsnPoll < 1)
+    {
+        pMod->m_nInsnPoll = 1;
+    }
+    lua_sethook(L, CLuaMod::InsnCountHook, LUA_MASKCOUNT, pMod->m_nInsnPoll);
+
+    // Cover the C-function gap the count hook cannot reach (#1591).
+    //
+    lua_match_interrupt = CLuaMod::MatchInterrupt;
+    lua_work_hook = CLuaMod::WorkHook;
+}
+
+CLuaRun::~CLuaRun()
+{
+    if (0 == --m_pMod->m_nRunDepth)
+    {
+        lua_match_interrupt = nullptr;
+        lua_work_hook = nullptr;
+    }
+    lua_sethook(m_L, m_hook, m_hookMask, m_hookCount);
+
+    lua_rawgeti(m_L, LUA_REGISTRYINDEX, m_refGlobals);
+    lua_rawseti(m_L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+    lua_rawgeti(m_L, LUA_REGISTRYINDEX, m_refChunk);
+    lua_rawgeti(m_L, LUA_REGISTRYINDEX, m_refEnv);
+    lua_setupvalue(m_L, -2, 1);
+    lua_pop(m_L, 1);
+
+    luaL_unref(m_L, LUA_REGISTRYINDEX, m_refGlobals);
+    luaL_unref(m_L, LUA_REGISTRYINDEX, m_refEnv);
+    luaL_unref(m_L, LUA_REGISTRYINDEX, m_refChunk);
+}
 
 int CLuaMod::MatchInterrupt(lua_State *L)
 {
-    if (!alarm_clock.alarmed)
-    {
-        return 0;
-    }
-
-    // Same instance recovery as InsnCountHook.  Flagging the module is what
-    // turns the Lua error into the softcode answer; without it the player
-    // would get a raw "#-1 LUA ERROR: cpu limited" instead.
-    void *ud = nullptr;
-    lua_getallocf(L, &ud);
-    CLuaMod *self = static_cast<CLuaMod *>(ud);
-    if (nullptr != self)
-    {
-        self->m_bCpuLimited = true;
-    }
-    return 1;
+    // 65536 steps of the matcher count as 1024 instructions.  This raises the
+    // error itself if the run is over its limits.
+    //
+    WorkHook(L, 1024);
+    return 0;
 }
 
 void CLuaMod::InsnCountHook(lua_State *L, lua_Debug *ar)
@@ -726,14 +996,19 @@ void CLuaMod::InsnCountHook(lua_State *L, lua_Debug *ar)
         if (alarm_clock.alarmed)
         {
             self->m_bCpuLimited = true;
+            StopRun(L);
             luaL_error(L, "cpu limited");
         }
 
-        self->m_nInsnUsed += self->m_nInsnPoll;
         if (self->m_nInsnUsed < self->m_nInsnLimit)
         {
-            return;
+            self->m_nInsnUsed += self->m_nInsnPoll;
+            if (self->m_nInsnUsed < self->m_nInsnLimit)
+            {
+                return;
+            }
         }
+        StopRun(L);
     }
     luaL_error(L, "instruction limit exceeded");
 }
@@ -746,7 +1021,6 @@ bool CLuaMod::CreateLuaState(void)
 {
     m_nMemUsed = 0;
     m_nMemPeak = 0;
-    m_bMemExceeded = false;
 
     m_L = lua_newstate(LuaAlloc, this);
     if (nullptr == m_L)
@@ -800,7 +1074,32 @@ bool CLuaMod::CreateLuaState(void)
     // Register mux.* bridge table.
     //
     luaL_newlib(m_L, bridge_funcs);
+    lua_pushvalue(m_L, -1);
+    lua_setfield(m_L, LUA_REGISTRYINDEX, LUA_MUX_TABLE_KEY);
     lua_setglobal(m_L, "mux");
+
+    WrapFunction("_G", "pcall", Catcher);
+    WrapFunction("_G", "xpcall", Xpcall);
+    WrapFunction("_G", "setmetatable", lua_safe_setmetatable);
+    WrapFunction("coroutine", "resume", Catcher);
+    WrapFunction("coroutine", "close", Catcher);
+
+    // The metatable of the globals of a run, and the one of strings, which all
+    // runs share: scripts get neither.
+    //
+    lua_newtable(m_L);
+    lua_pushglobaltable(m_L);
+    lua_pushcclosure(m_L, lua_env_index, 1);
+    lua_setfield(m_L, -2, "__index");
+    lua_pushboolean(m_L, 0);
+    lua_setfield(m_L, -2, "__metatable");
+    lua_setfield(m_L, LUA_REGISTRYINDEX, LUA_ENV_META_KEY);
+
+    lua_pushliteral(m_L, "");
+    lua_getmetatable(m_L, -1);
+    lua_pushboolean(m_L, 0);
+    lua_setfield(m_L, -2, "__metatable");
+    lua_pop(m_L, 2);
 
     // Store module pointer in registry for bridge function access.
     //
@@ -853,7 +1152,7 @@ void CLuaMod::DestroyLuaState(void)
 //
 static void lua_save_mux_fields(lua_State *L)
 {
-    lua_getglobal(L, "mux");
+    lua_getfield(L, LUA_REGISTRYINDEX, LUA_MUX_TABLE_KEY);
     if (!lua_istable(L, -1))
     {
         lua_pop(L, 1);
@@ -908,7 +1207,7 @@ static void lua_restore_mux_fields(lua_State *L)
     lua_pushnil(L);
     lua_rawseti(L, -3, n);
 
-    lua_getglobal(L, "mux");
+    lua_getfield(L, LUA_REGISTRYINDEX, LUA_MUX_TABLE_KEY);
     if (!lua_istable(L, -1))
     {
         lua_pop(L, 3);
@@ -958,7 +1257,7 @@ static lua_exec_ctx *lua_setup_exec_context(lua_State *L, lua_exec_ctx &ctx,
     // Inject mux.executor, mux.caller, mux.enactor, mux.args into
     // the global mux table.
     //
-    lua_getglobal(L, "mux");
+    lua_getfield(L, LUA_REGISTRYINDEX, LUA_MUX_TABLE_KEY);
     lua_pushinteger(L, executor);
     lua_setfield(L, -2, "executor");
     lua_pushinteger(L, caller);
@@ -1017,42 +1316,16 @@ bool CLuaMod::ExecuteChunk(lua_State *L, dbref executor, dbref caller,
     // The compiled chunk is on top of the Lua stack.  Set up the execution
     // context and call it.
 
+    CLuaRun run(this, L);
+
     lua_exec_ctx ctx;
     lua_exec_ctx *prev_ctx =
         lua_setup_exec_context(L, ctx, executor, caller, enactor,
                                pArgs, nArgs, false);
 
-    // Set instruction count hook.
-    //
-    m_bMemExceeded = false;
-    m_bCpuLimited = false;
-
-    // Poll often enough to notice the alarm, but never less often than the
-    // instruction limit itself -- a small configured limit must still fire
-    // where it always did.
-    m_nInsnPoll = (m_nInsnLimit < LUA_ALARM_POLL_INSNS)
-                ? m_nInsnLimit : LUA_ALARM_POLL_INSNS;
-    if (m_nInsnPoll < 1)
-    {
-        m_nInsnPoll = 1;
-    }
-    m_nInsnUsed = 0;
-    lua_sethook(L, InsnCountHook, LUA_MASKCOUNT, m_nInsnPoll);
-
-    // Cover the C-function gap the count hook cannot reach (#1591).  Set on
-    // every call rather than once at startup: the pointer lives in lstrlib.c
-    // and costs nothing to reassign, and this way it cannot be left dangling
-    // by a module unload.
-    lua_match_interrupt = CLuaMod::MatchInterrupt;
-
     // Call the chunk (it's below the mux table stuff we just popped).
     //
     int status = lua_pcall(L, 0, 1, 0);
-
-    // Remove the hook.
-    //
-    lua_sethook(L, nullptr, 0, 0);
-    lua_match_interrupt = nullptr;
 
     lua_restore_exec_context(L, prev_ctx);
 
@@ -1081,7 +1354,7 @@ bool CLuaMod::ExecuteChunk(lua_State *L, dbref executor, dbref caller,
             return MUX_S_OK;
         }
 
-        if (m_bMemExceeded)
+        if (LUA_ERRMEM == status)
         {
             m_stats.mem_limit_hits++;
             errmsg = "memory limit exceeded";
@@ -1156,10 +1429,11 @@ CLuaMod::CLuaMod(void) : m_cRef(1),
     m_bCpuLimited(false),
     m_nInsnPoll(LUA_ALARM_POLL_INSNS),
     m_nInsnUsed(0),
+    m_bStopped(false),
+    m_nRunDepth(0),
     m_nMemLimit(LUA_DEFAULT_MEM_LIMIT),
     m_nMemUsed(0),
     m_nMemPeak(0),
-    m_bMemExceeded(false),
     m_nCacheMaxSize(LUA_DEFAULT_CACHE_SIZE)
 {
     memset(&m_stats, 0, sizeof(m_stats));
@@ -1394,6 +1668,14 @@ bool CLuaMod::LoadCached(const char *source, size_t nSource,
         return false;  // Error string is on top of stack.
     }
 
+    // A run which is going on has its own globals: see CLuaRun.
+    //
+    lua_pushnil(m_L);
+    if (nullptr == lua_setupvalue(m_L, -2, 1))
+    {
+        lua_pop(m_L, 1);
+    }
+
     // Store in cache: push a copy, get a registry reference.
     //
     lua_pushvalue(m_L, -1);  // duplicate the chunk
@@ -1506,6 +1788,7 @@ bool CLuaMod::TryJIT(cache_entry &entry, dbref executor, dbref caller,
             // compiled chunks reach the bridge C functions and the per-run
             // mux fields through ordinary Lua calls now, and without this
             // they saw a cleared registry and the PREVIOUS run's mux table.
+            CLuaRun run(this, m_L);
             lua_exec_ctx jit_ctx;
             lua_exec_ctx *prev_ctx =
                 lua_setup_exec_context(m_L, jit_ctx, executor, caller,
@@ -1569,6 +1852,7 @@ bool CLuaMod::TryJIT(cache_entry &entry, dbref executor, dbref caller,
     // and generic calls push values onto the Lua stack that must be
     // cleaned up after JIT execution completes.  Execution context staged
     // exactly as on the cached-key path above.
+    CLuaRun run(this, m_L);
     int saved_top = lua_gettop(m_L);
     lua_exec_ctx jit_ctx;
     lua_exec_ctx *prev_ctx =
@@ -1602,6 +1886,7 @@ MUX_RESULT CLuaMod::CallAttr(dbref executor, dbref caller, dbref enactor,
     {
         return MUX_E_FAIL;
     }
+    CLuaHost host(m_L);
 
     // Read the attribute via COM interface (permission-checked).
     //
@@ -1680,6 +1965,7 @@ MUX_RESULT CLuaMod::Eval(dbref executor, dbref caller, dbref enactor,
     {
         return MUX_E_FAIL;
     }
+    CLuaHost host(m_L);
 
     // Wizard-only check.
     //

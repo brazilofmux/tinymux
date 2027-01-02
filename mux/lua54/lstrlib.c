@@ -152,7 +152,7 @@ static int str_rep (lua_State *L) {
   const char *s = luaL_checklstring(L, 1, &l);
   lua_Integer n = luaL_checkinteger(L, 2);
   const char *sep = luaL_optlstring(L, 3, "", &lsep);
-  if (n <= 0)
+  if (n <= 0 || l + lsep == 0)  /* TinyMUX: n can be huge for "" */
     lua_pushliteral(L, "");
   else if (l_unlikely(l + lsep < l || l + lsep > MAXSIZE / n))
     return luaL_error(L, "resulting string too large");
@@ -407,6 +407,13 @@ static const char *match (MatchState *ms, const char *s, const char *p);
 #endif
 
 int (*lua_match_interrupt) (lua_State *L) = NULL;
+
+/*
+** TinyMUX: the count hook cannot fire in the other long loops of the C
+** libraries either.  They report their work here, and the host raises an
+** error when it is too much.
+*/
+void (*lua_work_hook) (lua_State *L, size_t n) = NULL;
 
 
 #define L_ESC		'%'
@@ -705,8 +712,9 @@ static const char *match (MatchState *ms, const char *s, const char *p) {
 
 
 
-static const char *lmemfind (const char *s1, size_t l1,
+static const char *lmemfind (lua_State *L, const char *s1, size_t l1,
                                const char *s2, size_t l2) {
+  size_t work = 0;
   if (l2 == 0) return s1;  /* empty strings are everywhere */
   else if (l2 > l1) return NULL;  /* avoids a negative 'l1' */
   else {
@@ -718,6 +726,11 @@ static const char *lmemfind (const char *s1, size_t l1,
       if (memcmp(init, s2+1, l2) == 0)
         return init-1;
       else {  /* correct 'l1' and 's1' to try again */
+        work += 1 + (l2 >> 4);
+        if (l_unlikely(work > 0xFFFF)) {
+          if (lua_work_hook != NULL) lua_work_hook(L, work >> 8);
+          work = 0;
+        }
         l1 -= init-s1;
         s1 = init;
       }
@@ -822,7 +835,7 @@ static int str_find_aux (lua_State *L, int find) {
   /* explicit request or no special characters? */
   if (find && (lua_toboolean(L, 4) || nospecials(p, lp))) {
     /* do a plain search */
-    const char *s2 = lmemfind(s + init, ls - init, p, lp);
+    const char *s2 = lmemfind(L, s + init, ls - init, p, lp);
     if (s2) {
       lua_pushinteger(L, (s2 - s) + 1);
       lua_pushinteger(L, (s2 - s) + lp);

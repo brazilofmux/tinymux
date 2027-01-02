@@ -711,13 +711,14 @@ NESTED_AGREE_CASES=(
 #
 # Multi-step: setup chunk, action chunk, then a state probe.  Answer-only
 # differential harnesses miss these: both routes can return the same string
-# while persistent Lua state or delivered effects diverge under
-# decline-then-rerun.
+# while persistent state or delivered effects diverge under
+# decline-then-rerun.  Every run of a script has its own globals, so what has
+# to last from step to step is in an attribute.
 #
 # Contract under Phase 0:
 #   * process lives
-#   * STATE (persistent globals) matches across legs — the double-mutation
-#     detector (exhibit 1: N must not be 2 when the interpreter left 1)
+#   * STATE (an attribute) matches across legs — the double-mutation
+#     detector (exhibit 1: it must not be 2 when the interpreter left 1)
 #   * action RESULT matches, OR the JIT leg is a loud
 #     POST-ENTRY DECLINE (honest fail; no silent re-run)
 #   * if both legs succeed without loud fail, effect markers (PING) match
@@ -732,24 +733,24 @@ STATE_NAMES=(
     e4_eval_once
 )
 STATE_SETUP=(
-    'N=0 function bump() N=N+1 end return "set"'
-    'CO=coroutine.create(function() mux.pemit(1,"PING") end) return "set"'
-    'T=setmetatable({},{__index=function() return "s" end}) return "set"'
+    'local x=mux.eval("attrib_set(#2/E1_COUNT,0)") return "set"'
+    'return "set"'
+    'return "set"'
     'local x=mux.eval("attrib_set(#2/E4_COUNT,0)") return "set"'
 )
 STATE_ACTION=(
-    'bump() local y=mux.get(4000,"Q") return tostring(N)'
-    'coroutine.resume(CO) return "r"'
-    'return T[1]'
+    'local x=mux.eval("attrib_set(#2/E1_COUNT,add(get(#2/E1_COUNT),1))") local y=mux.get(4000,"Q") return mux.eval("get(#2/E1_COUNT)")'
+    'local co=coroutine.create(function() mux.pemit(1,"PING") end) coroutine.resume(co) return "r"'
+    'local t=setmetatable({},{__index=function() return "s" end}) return t[1]'
     # The effect itself increments persistent softcode state.  A whole-chunk
     # re-run leaves E4_COUNT=2; interpreter fallback leaves the right state
     # but is rejected separately by STATE_REQUIRE_RUN.
     'local x=mux.eval("attrib_set(#2/E4_COUNT,add(get(#2/E4_COUNT),1))") return x'
 )
 STATE_PROBE=(
-    'return tostring(N)'
+    'return mux.eval("get(#2/E1_COUNT)")'
     'return "ok"'
-    'return T[2]'
+    'return "ok"'
     'return mux.eval("get(#2/E4_COUNT)")'
 )
 STATE_REQUIRE_RUN=(
