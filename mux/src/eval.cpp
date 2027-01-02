@@ -2726,13 +2726,16 @@ bool IsValidNamedReg(const UTF8 *name, size_t len)
     return true;
 }
 
-void NamedRegAssign(NamedRegsMap *&map, const UTF8 *name, size_t nNameLen, size_t nValueLen, const UTF8 *value)
+// Returns false if this would be one register too many.  Each can hold a whole
+// buffer, and every command in the queue has registers of its own.
+//
+bool NamedRegAssign(NamedRegsMap *&map, const UTF8 *name, size_t nNameLen, size_t nValueLen, const UTF8 *value)
 {
     if (  nullptr == name
        || 0 == nNameLen
        || !IsValidNamedReg(name, nNameLen))
     {
-        return;
+        return true;
     }
 
     if (nullptr == map)
@@ -2748,6 +2751,10 @@ void NamedRegAssign(NamedRegsMap *&map, const UTF8 *name, size_t nNameLen, size_
         it->second = nullptr;
         map->erase(it);
     }
+    else if (mudconf.named_reg_lim <= static_cast<int>(map->size()))
+    {
+        return false;
+    }
 
     if (  nullptr != value
        && nValueLen < LBUF_SIZE)
@@ -2756,6 +2763,7 @@ void NamedRegAssign(NamedRegsMap *&map, const UTF8 *name, size_t nNameLen, size_
         RegAssign(&rr, nValueLen, value);
         (*map)[key] = rr;
     }
+    return true;
 }
 
 reg_ref *NamedRegRead(const NamedRegsMap *map, const UTF8 *name, size_t nNameLen)

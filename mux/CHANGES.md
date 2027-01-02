@@ -7,6 +7,12 @@ author:
 
 # Changes in 2.13.0.19 (not released yet):
 
+## Registers:
+
+ - A command can have 100 named registers at a time. There was no limit,
+   and every command in the queue has its own, so one player could use up
+   the memory of the computer. The new setting is `max_named_qregs`.
+
 ## Signals:
 
  - The server no longer hangs forever when a signal comes at a bad moment,
@@ -118,6 +124,8 @@ author:
  - `lnum()` can count beyond 2,147,483,647.
  - `convtime()` reads fractions of a second with fewer than seven digits.
    `2023-01-01T00:00:00.5Z` was 0.005 seconds after midnight.
+ - `sort()` and the like put `nan` first. One `nan` in the list left the
+   other numbers unsorted.
  - Windows: `etimefmt()` is correct for more than 68 years.
 
 ## Converter:

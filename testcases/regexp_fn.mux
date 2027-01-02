@@ -79,6 +79,20 @@
 &tr.tc004 test_regexp_fn=
   rxzap abc 42
 -
+#
+# Test Case #5 - A command has up to 100 named registers.
+#
+&tr.tc005 test_regexp_fn=
+  @if strmatch(
+        [iter(lnum(1,101),setq(n##,##))][setr(n5,x)]%q<n100>%q<n101>[setr(q,y)],
+        *#-1 TOO MANY REGISTERSx100y)=
+  {
+    @log smoke=TC005: 100 named registers. Succeeded.
+  },
+  {
+    @log smoke=TC005: 100 named registers. Failed.
+  }
+-
 &tr.done test_regexp_fn=
   @log smoke=End regular expression capture test cases.;
   @notify smoke

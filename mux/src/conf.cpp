@@ -265,6 +265,7 @@ void cf_init(void)
     mudconf.markdata[7] = 0x80;
     mudconf.func_nest_lim = 500;
     mudconf.func_invk_lim = 25000;
+    mudconf.named_reg_lim = 100;
     mudconf.wild_invk_lim = 100000;
     mudconf.ntfy_nest_lim = 20;
     mudconf.lock_nest_lim = 20;
@@ -1931,6 +1932,7 @@ static CONFPARM conftable[] =
     {T("master_room"),               cf_dbref,       CA_GOD,    CA_WIZARD,   &mudconf.master_room,            nullptr,            0},
     {T("match_own_commands"),        cf_bool,        CA_GOD,    CA_PUBLIC,   reinterpret_cast<int *>(&mudconf.match_mine),      nullptr,            0},
     {T("max_cache_size"),            cf_int,         CA_GOD,    CA_GOD,      reinterpret_cast<int *>(&mudconf.max_cache_size),  nullptr,            0},
+    {T("max_named_qregs"),           cf_int,         CA_GOD,    CA_PUBLIC,   &mudconf.named_reg_lim,          nullptr,            0},
     {T("max_players"),               cf_int,         CA_GOD,    CA_WIZARD,   &mudconf.max_players,            nullptr,            0},
     {T("min_guests"),                cf_int,         CA_STATIC, CA_GOD,      reinterpret_cast<int *>(&mudconf.min_guests),      nullptr,            0},
     {T("money_name_plural"),         cf_string,      CA_GOD,    CA_PUBLIC,   reinterpret_cast<int *>(mudconf.many_coins),       nullptr,           32},
