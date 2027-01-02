@@ -1129,7 +1129,7 @@ static compiled_program compile_expression(const UTF8 *expr, size_t nLen,
 
     hir_program h;
     h.init();
-    qreg_init();
+    hir_lower_init();
 
     // Set up Tier 3 compile-time deps collector.
     std::vector<compiled_program::inline_dep> deps;
