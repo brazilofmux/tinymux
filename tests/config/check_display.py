@@ -36,7 +36,7 @@ import sys
 # accident.
 #
 NOT_RENDERABLE = {
-    "cf_access", "cf_acmd_access", "cf_alias", "cf_attr_access",
+    "cf_access", "cf_acmd_access", "cf_logout_alias", "cf_attr_access",
     "cf_attr_name_alias", "cf_badname", "cf_cf_access", "cf_cmd_alias",
     "cf_flag_access", "cf_flag_name", "cf_flagalias", "cf_func_access",
     "cf_function_alias", "cf_function_name", "cf_helpfile", "cf_hook",
