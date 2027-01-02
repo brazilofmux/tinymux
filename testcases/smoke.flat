@@ -4526,7 +4526,9 @@
 >262
 "@if eq(comp(sort(L[chr(183)] L! La),L[chr(183)] L! La,a),0)={@log smoke=TC005: sort DUCET contraction. Succeeded.},{@log smoke=TC005: sort DUCET contraction. Failed ([sort(L[chr(183)] L! La)]).}"
 >263
-"@if eq(comp(sort([chr(32769)]a [chr(32768)]b),[chr(32768)]b [chr(32769)]a,a),0)={@log smoke=TC006: sort implicit trail. Succeeded.;@trig me/tr.done},{@log smoke=TC006: sort implicit trail. Failed ([sort([chr(32769)]a [chr(32768)]b)]).;@trig me/tr.done}"
+"@if eq(comp(sort([chr(32769)]a [chr(32768)]b),[chr(32768)]b [chr(32769)]a,a),0)={@log smoke=TC006: sort implicit trail. Succeeded.},{@log smoke=TC006: sort implicit trail. Failed ([sort([chr(32769)]a [chr(32768)]b)]).}"
+>264
+"@if strmatch(sort(3 nan inf 1 nan -2,f),* -2 1 3 inf)={@log smoke=TC007: sort with NaN. Succeeded.;@trig me/tr.done},{@log smoke=TC007: sort with NaN. Failed ([sort(3 nan inf 1 nan -2,f)]).;@trig me/tr.done}"
 <
 !152
 "test_space_fn"

@@ -8493,10 +8493,18 @@ static int a_casecomp(const q_rec &r1, const q_rec &r2)
     return mux_stricmp(buf1, strip_color(r2.str));
 }
 
+// NaN is neither less nor greater than anything, so a list with one in it has
+// no order.  Put it first.
+//
+static bool less_double(double a, double b)
+{
+    return std::isnan(b) ? false : (std::isnan(a) || a < b);
+}
+
 static int f_comp(const q_rec &r1, const q_rec &r2)
 {
-    if (r1.u.d > r2.u.d) return 1;
-    if (r1.u.d < r2.u.d) return -1;
+    if (less_double(r2.u.d, r1.u.d)) return 1;
+    if (less_double(r1.u.d, r2.u.d)) return -1;
     return 0;
 }
 
@@ -8597,7 +8605,7 @@ static bool do_asort_start(SortContext *psc, int n, UTF8 *s[], int sort_type)
                 psc->m_ptrs[i].u.d = mux_atof(strip_color(s[i]), false);
             }
             std::sort(psc->m_ptrs, psc->m_ptrs + n,
-                [](const q_rec &a, const q_rec &b) { return a.u.d < b.u.d; });
+                [](const q_rec &a, const q_rec &b) { return less_double(a.u.d, b.u.d); });
             break;
 
         case CI_ASCII_LIST:

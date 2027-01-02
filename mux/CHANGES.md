@@ -118,6 +118,8 @@ author:
  - `lnum()` can count beyond 2,147,483,647.
  - `convtime()` reads fractions of a second with fewer than seven digits.
    `2023-01-01T00:00:00.5Z` was 0.005 seconds after midnight.
+ - `sort()` and the like put `nan` first. One `nan` in the list left the
+   other numbers unsorted.
  - Windows: `etimefmt()` is correct for more than 68 years.
 
 ## Converter:
