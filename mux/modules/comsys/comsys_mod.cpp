@@ -563,7 +563,7 @@ void CComsysMod::do_comconnectraw_notify(dbref player, const UTF8 *chan)
        && cu->bUserIsOn
        && !is_hidden(player))
     {
-        announce(ch, cu, M_("%s has connected."));
+        announce(ch, cu, Announcement::Connected);
     }
 }
 
@@ -576,7 +576,7 @@ void CComsysMod::do_comdisconnectraw_notify(dbref player, const UTF8 *chan)
        && cu->bUserIsOn
        && !is_hidden(player))
     {
-        announce(ch, cu, M_("%s has disconnected."));
+        announce(ch, cu, Announcement::Disconnected);
     }
 }
 
@@ -988,7 +988,7 @@ void CComsysMod::do_delcomchannel(dbref player, const UTF8 *channel,
         if (  user->bUserIsOn
            && !is_hidden(player))
         {
-            announce(ch, user, M_("%s has left this channel."));
+            announce(ch, user, Announcement::Left);
         }
         mux_sprintf(msg, LBUF_SIZE, M_("You have left channel %s."), channel);
         m_pINotify->RawNotify(player, msg);
@@ -1125,10 +1125,10 @@ bool CComsysMod::mod_speech(struct channel *ch, dbref player, const UTF8 *msg,
         LBUF_SIZE);
 }
 
-// Say that a player has come or gone.  The format has one %s for the speaker.
+// Say that a player has come or gone.
 //
 void CComsysMod::announce(struct channel *ch, const struct comuser *user,
-    const UTF8 *fmt)
+    Announcement what)
 {
     LBuf spk0 = LBuf_Src("comsys_mod");
     LBuf spk1 = LBuf_Src("comsys_mod");
@@ -1143,7 +1143,21 @@ void CComsysMod::announce(struct channel *ch, const struct comuser *user,
     for (int i = 0; i < nVariants; i++)
     {
         LBuf sentence = LBuf_Src("comsys_mod");
-        mux_sprintf(sentence, LBUF_SIZE, fmt, speakers[i]);
+        switch (what)
+        {
+        case Announcement::Joined:
+            mux_sprintf(sentence, LBUF_SIZE, M_("%s has joined this channel."), speakers[i]);
+            break;
+        case Announcement::Left:
+            mux_sprintf(sentence, LBUF_SIZE, M_("%s has left this channel."), speakers[i]);
+            break;
+        case Announcement::Connected:
+            mux_sprintf(sentence, LBUF_SIZE, M_("%s has connected."), speakers[i]);
+            break;
+        case Announcement::Disconnected:
+            mux_sprintf(sentence, LBUF_SIZE, M_("%s has disconnected."), speakers[i]);
+            break;
+        }
         LBuf modded = LBuf_Src("comsys_mod");
         const bool bModded = mod_speech(ch, user->who, sentence, true,
             T("channel/pose"), modded);
@@ -1465,7 +1479,7 @@ void CComsysMod::do_joinchannel(dbref player, struct channel *ch)
 
     if (!is_hidden(player))
     {
-        announce(ch, user, M_("%s has joined this channel."));
+        announce(ch, user, Announcement::Joined);
     }
     m_pIStorage->ShowChannelMOTD(ch->chan_obj, player, attr);
 }
@@ -1486,7 +1500,7 @@ void CComsysMod::do_leavechannel(dbref player, struct channel *ch)
     {
         if (!is_hidden(player))
         {
-            announce(ch, user, M_("%s has left this channel."));
+            announce(ch, user, Announcement::Left);
         }
         m_pIStorage->ShowChannelMOTD(ch->chan_obj, player, kA_COMOFF);
         user->bUserIsOn = false;
@@ -3142,25 +3156,28 @@ MUX_RESULT CComsysMod::CSet(dbref executor, const UTF8 *pChannel,
             const int64_t value = (nullptr != pValue) ? mux_atoi64(pValue) : 0;
             bool bObjValid = false;
             m_pIObjectInfo->IsValid(ch->chan_obj, &bObjValid);
-            const UTF8 *pProblem = nullptr;
+            bool bProblem = true;
             if (  nullptr == pValue
                || !is_integer(pValue)
                || (  0 != value
                   && 1 != value))
             {
-                pProblem = M_("@cset: Timestamp logging for channel %s must be 0 or 1.");
+                mux_sprintf(msgbuf, LBUF_SIZE, M_("@cset: Timestamp logging for channel %s must be 0 or 1."), pChannel);
             }
             else if (!bObjValid)
             {
-                pProblem = M_("@cset: Channel %s has no channel object.  Use @cset/object to set one before enabling timestamp logging.");
+                mux_sprintf(msgbuf, LBUF_SIZE, M_("@cset: Channel %s has no channel object.  Use @cset/object to set one before enabling timestamp logging."), pChannel);
             }
             else if (-1 == channel_logmax(ch, -1))
             {
-                pProblem = M_("@cset: Channel %s has no history buffer.  Use @cset/log to set one before enabling timestamp logging.");
+                mux_sprintf(msgbuf, LBUF_SIZE, M_("@cset: Channel %s has no history buffer.  Use @cset/log to set one before enabling timestamp logging."), pChannel);
             }
-            if (nullptr != pProblem)
+            else
             {
-                mux_sprintf(msgbuf, LBUF_SIZE, pProblem, pChannel);
+                bProblem = false;
+            }
+            if (bProblem)
+            {
                 msg = msgbuf;
                 break;
             }

@@ -15,7 +15,7 @@
  Channel cchan created.
  CObj created as object #12
  Channel cchan is now using CObj(#12) as channel object.
-@@ -48,12 +56,11 @@
+@@ -48,10 +56,10 @@
  MAIL: You sent your message to Wizard.
  MAIL: You have a new message from Wizard. Subject: Subject One
  –––––––––––––––––––––––––––   MAIL: Folder 0   ––––––––––––––––––––––––––––
@@ -26,18 +26,9 @@
 -1           From:    At: <DATE>    (Conn)
 +1           From:  Wizard            At: <DATE>    (Conn)
  Fldr   : 0  Status: Unread
--To     : Wizard                                                           
+ To     : Wizard                                                           
  Subject: Subject One
- –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
- Body of the first message.
-@@ -77,13 +84,13 @@
- Num  Name         Description                              Owner          
- ***** End of Mail Aliases *****
- MAIL: Number of mail aliases defined: 0
--MAIL: Vector capacity: 0
-+MAIL: Allocated slots 0
- MAIL: 1 message in folder 0 [unnamed].
- MAIL: 0 unread messages.
+@@ -83,7 +91,7 @@
  MAIL: 0 cleared messages.
  MAIL: Current folder is 0 [unnamed].
  –––––––––––––––––––––––––––   MAIL: Folder 0   ––––––––––––––––––––––––––––
@@ -46,7 +37,7 @@
  –––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––––
  You have left channel cchan.
  Alias c for channel cchan deleted.
-@@ -91,3 +98,5 @@
+@@ -91,3 +99,5 @@
  <TS> Conform DMP/DUMP : Dumping: data/netmux.db.new.#1#
  <TS> Conform DMP/SQLT : SQLite checkpoint (no flatfile).
  <TS> Conform DMP/DONE : Dump complete: data/netmux.db.new.#1#

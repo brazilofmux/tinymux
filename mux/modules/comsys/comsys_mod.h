@@ -214,8 +214,9 @@ private:
         UTF8 *pNormal, UTF8 *pNoComtitle);
     bool mod_speech(struct channel *ch, dbref player, const UTF8 *msg,
         bool bWhich, const UTF8 *cmd, UTF8 *out);
+    enum class Announcement { Joined, Left, Connected, Disconnected };
     void announce(struct channel *ch, const struct comuser *user,
-        const UTF8 *fmt);
+        Announcement what);
     void build_message(struct channel *ch, const struct comuser *user,
         const UTF8 *header, const UTF8 *pPose, UTF8 *pNormal,
         UTF8 *pNoComtitle);
