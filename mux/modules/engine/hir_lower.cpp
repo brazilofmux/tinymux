@@ -1088,6 +1088,11 @@ private:
 static int qreg[HIR_NUM_QREGS];
 static bool qreg_used;  // true if any setq/setr/r was seen
 
+// True in text where no function call is recognised: in braces, and after a
+// comma that is text.  Square brackets end it.
+//
+static bool s_literal_calls = false;
+
 void qreg_init() {
     for (int i = 0; i < HIR_NUM_QREGS; i++) qreg[i] = -1;
     qreg_used = false;
@@ -1096,6 +1101,7 @@ void qreg_init() {
     // aborted compile must never leak ## / %iN resolution into the next.
     iter_ctx_stack.clear();
     iter_text_level = 0;
+    s_literal_calls = false;
 }
 
 // Invalidate compile-time %q tracking after emitting an ECALL whose
@@ -1419,86 +1425,25 @@ static int hir_lower_sequence(hir_program &h, rv_compiler &rc,
 }
 
 
-// Lower a NOEVAL child, stripping leading/trailing spaces and braces.
-//
-// MUX NOEVAL functions (switch/case/if/iter) evaluate their arguments
-// with EV_STRIP_CURLY, which strips outer braces and leading/trailing
-// whitespace.  In the AST, the space after a comma becomes an AST_SPACE
-// node at the start of the argument's sequence.  This helper handles
-// both brace unwrapping and space trimming.
-//
-static int hir_lower_trimmed(hir_program &h, rv_compiler &rc,
-                              const ASTNode *child) {
-    // EV_STRIP_CURLY: unwrap outer brace group.
-    const ASTNode *inner = child;
-    if (inner->type == AST_BRACEGROUP && !inner->children.empty()) {
-        inner = inner->children[0].get();
+class CLiteralCalls {
+public:
+    explicit CLiteralCalls(bool bLiteral = true)
+        : m_literal(s_literal_calls), m_fcheck(s_fcheck_available) {
+        if (bLiteral) {
+            s_literal_calls = true;
+            s_fcheck_available = false;
+        }
     }
-
-    if (  inner->type == AST_SPACE
-       && mudconf.space_compress
-       && !(s_compile_eval & EV_NO_COMPRESS)) {
-        uint64_t addr = rc.pool_str("");
-        return h.emit_sconst(addr, "");
+    ~CLiteralCalls() {
+        s_literal_calls = m_literal;
+        s_fcheck_available = m_fcheck;
     }
-
-    if (inner->type == AST_SEQUENCE && !inner->children.empty()) {
-        size_t first = 0, last = inner->children.size();
-        while (first < last && inner->children[first]->type == AST_SPACE) first++;
-        while (last > first && inner->children[last-1]->type == AST_SPACE) last--;
-        if (first == last) {
-            uint64_t addr = rc.pool_str("");
-            return h.emit_sconst(addr, "");
-        }
-
-        // After trimming, if a single brace group remains, unwrap it.
-        // This handles: if(1, {text}) where leading space is trimmed.
-        if (last - first == 1
-            && inner->children[first]->type == AST_BRACEGROUP
-            && !inner->children[first]->children.empty()) {
-            return hir_lower_node(h, rc,
-                inner->children[first]->children[0].get());
-        }
-
-        // hir_lower_sequence() drops the same spaces, and knows that only the
-        // start of the text can be a call.
-        //
-        if (  (first == 0 && last == inner->children.size())
-           || (  mudconf.space_compress
-              && !(s_compile_eval & EV_NO_COMPRESS))) {
-            return hir_lower_node(h, rc, inner);
-        }
-        // Lower only the trimmed children.
-        std::vector<int> parts;
-        for (size_t i = first; i < last; i++) {
-            // Same refusal sentinel as the near-identical loop below, which
-            // #1440 guarded; this copy was missed because the two blocks are
-            // separated by ~80 lines and differ only in which node they walk
-            // (#1457).
-            int part = hir_lower_node(h, rc, inner->children[i].get());
-            if (part < 0) {
-                return -1;
-            }
-            parts.push_back(part);
-        }
-        if (parts.size() == 1) return parts[0];
-        // Concatenate: ensure all parts are strings.
-        for (auto &p : parts) {
-            if (h.ty[p] == TY_INT) {
-                p = h.emit(HIR_ITOA, TY_STRING, p);
-            } else if (h.ty[p] == TY_FLOAT) {
-                p = h.emit(HIR_FTOA, TY_STRING, p);
-            }
-        }
-        int strcat_idx = engine_api_lookup("STRCAT");
-        int r = h.emit_strcat(parts.data(), static_cast<int>(parts.size()));
-        if (r >= 0) h.func_idx[r] = strcat_idx;
-        h.ecalls++;
-        h.needs_jit = true;
-        return r;
-    }
-    return hir_lower_node(h, rc, inner);
-}
+    CLiteralCalls(const CLiteralCalls &) = delete;
+    CLiteralCalls &operator=(const CLiteralCalls &) = delete;
+private:
+    bool m_literal;
+    bool m_fcheck;
+};
 
 // True if the argument has a brace group at its own top level — i.e. the
 // argument is itself a brace group, or a sequence one of whose direct
@@ -1517,6 +1462,50 @@ static bool arg_has_toplevel_bracegroup(const ASTNode *child) {
         }
     }
     return false;
+}
+
+// Lower a branch, a body, or a list of a NOEVAL function (if, switch, iter).
+//
+// These are evaluated with EV_STRIP_CURLY: braces are removed, and what is in
+// them is not checked for function calls.  The usual case, where one brace group
+// is the whole text, is lowered here.  Others are left to the interpreter.
+//
+static int hir_lower_trimmed(hir_program &h, rv_compiler &rc,
+                              const ASTNode *child) {
+    const bool bCompress = mudconf.space_compress
+                        && !(s_compile_eval & EV_NO_COMPRESS);
+    const ASTNode *only = child;
+    if (child->type == AST_SEQUENCE && bCompress) {
+        only = nullptr;
+        for (const auto &c : child->children) {
+            if (c->type == AST_SPACE) {
+                continue;
+            }
+            if (only) {
+                only = nullptr;
+                break;
+            }
+            only = c.get();
+        }
+    }
+    const bool bBraces = only && only->type == AST_BRACEGROUP;
+    if (!bBraces && arg_has_toplevel_bracegroup(child)) {
+        rc.out_exhausted = true;  // force AST fallback (brace stripping)
+        uint64_t addr = rc.pool_str("");
+        return h.emit_sconst(addr, "");
+    }
+
+    const ASTNode *inner = child;
+    if (bBraces) {
+        inner = only->children.empty() ? nullptr : only->children[0].get();
+    }
+    if (  !inner
+       || (inner->type == AST_SPACE && bCompress)) {
+        uint64_t addr = rc.pool_str("");
+        return h.emit_sconst(addr, "");
+    }
+    CLiteralCalls literal_calls(bBraces);
+    return hir_lower_node(h, rc, inner);
 }
 
 // Whether a space stands next to a comma that is text, in the children from
@@ -1608,7 +1597,8 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
     // checked as a potential function call.
     // ---------------------------------------------------------------
 
-    if (!s_fcheck_available && !(s_compile_eval & EV_FMAND)) {
+    if (  s_literal_calls
+       || (!s_fcheck_available && !(s_compile_eval & EV_FMAND))) {
         if (has_space_at_text_comma(node, 0, true)) {
             rc.out_exhausted = true;  // force AST fallback (spaces)
             uint64_t addr = rc.pool_str("");
@@ -4837,8 +4827,19 @@ general_lowering:
     // (all_int() is not the exposure: h.is_int() guards a negative index
     // internally, as does h.is_const(). ensure_hi() does not.)
     //
+    // After the comma of a last argument that keeps its commas, a call is text.
+    size_t nSplit = node->children.size();
+    {
+        int fi = engine_api_lookup(fname.c_str());
+        const FUN *fp = (fi > 0 && fi < ENGINE_API_MAX_FUNCS)
+                      ? engine_api_table[fi] : nullptr;
+        if (fp && 0 < fp->maxArgsParsed) {
+            nSplit = static_cast<size_t>(fp->maxArgsParsed);
+        }
+    }
     std::vector<int> args;
     for (auto &child : node->children) {
+        CLiteralCalls literal_calls(nSplit <= args.size());
         int a = hir_lower_argument(h, rc, child.get());
         if (a < 0) {
             return -1;
@@ -5776,6 +5777,16 @@ general_lowering:
     return i;
 }
 
+// Lower the whole text of a program.
+//
+int hir_lower_text(hir_program &h, rv_compiler &rc, const ASTNode *node) {
+    if (  (s_compile_eval & EV_STRIP_CURLY)
+       && arg_has_toplevel_bracegroup(node)) {
+        return hir_lower_trimmed(h, rc, node);
+    }
+    return hir_lower_node(h, rc, node);
+}
+
 int hir_lower_node(hir_program &h, rv_compiler &rc,
                     const ASTNode *node) {
     switch (node->type) {
@@ -5809,9 +5820,12 @@ int hir_lower_node(hir_program &h, rv_compiler &rc,
             // [...] are always dispatched, never literal.
             bool saved_fcheck = s_fcheck_available;
             bool saved_abort = s_fmand_abort;
+            const bool saved_literal = s_literal_calls;
+            s_literal_calls = false;
             s_fcheck_available = true;
             s_fmand_abort = false;
             int r = hir_lower_node(h, rc, node->children[0].get());
+            s_literal_calls = saved_literal;
             s_fcheck_available = saved_fcheck;
             s_fmand_abort = saved_abort;
             return r;
@@ -6253,6 +6267,7 @@ int hir_lower_node(hir_program &h, rv_compiler &rc,
         }
         {
             // Lower content then wrap with literal braces.
+            CLiteralCalls literal_calls;
             int content = hir_lower_node(h, rc, node->children[0].get());
             if (h.is_const(content)) {
                 std::string lit = "{" + h.const_str(content) + "}";

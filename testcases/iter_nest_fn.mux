@@ -30,6 +30,37 @@
   @log smoke=Beginning nested iter() test cases.
 -
 #
+# Test Case #5 - iter() with a delimiter, as the whole text of an attribute.  The
+# JIT declines it, and then must not run an empty program instead, which
+# returned old memory.
+#
+&fn.5a test_iter_nest_fn=[iter(a b c,##, ,-)]
+-
+&fn.5b test_iter_nest_fn=iter(lnum(5),##, ,-)
+-
+&fn.5c test_iter_nest_fn=[iter(a::b,##,::,+)]
+-
+&fn.5d test_iter_nest_fn=[iter(a b,##,%b,@@)]
+-
+&tr.tc005 test_iter_nest_fn=
+  think setq(0,u(me/fn.5a));
+  think setq(1,u(me/fn.5b));
+  think setq(2,u(me/fn.5c));
+  think setq(3,u(me/fn.5d));
+  @if cand(
+        strmatch(%q0,a-b-c),
+        strmatch(%q1,0-1-2-3-4),
+        strmatch(%q2,a+b),
+        strmatch(%q3,ab)
+      )=
+  {
+    @log smoke=TC005: iter() with a delimiter in an attribute. Succeeded.
+  },
+  {
+    @log smoke=TC005: iter() with a delimiter in an attribute. Failed (0=%q0 1=%q1 2=%q2 3=%q3).
+  }
+-
+#
 # Test Case #1 - depth 3 and 4, full structure and counts (#2161).
 # The marker string asserts every level's element AND position: a lost
 # level, a stale inum(0), or a broken accumulator all change it.  (#@ would mean

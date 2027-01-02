@@ -1,0 +1,278 @@
+#
+# braces_fn.mux - Test Cases for braces and commas in function arguments.
+#
+# The answers are those of 2.12 and 2.13.  Braces are removed wherever they
+# stand in an argument, and a function name in them is text unless it is in
+# square brackets.  Where a last argument keeps its commas, only its start can
+# be a call.
+#
+# Every expression is the whole text of an attribute, so that u() sends it to
+# the JIT.
+#
+@create test_braces_fn
+-
+@set test_braces_fn=INHERIT QUIET
+-
+&fn.brace test_braces_fn={add(1,2)}
+-
+#
+# Beginning of Test Cases
+#
+&tr.tc000 test_braces_fn=
+  @log smoke=Beginning brace test cases.
+-
+#
+# Test Case #1 - a call in braces is text.
+#
+&fn.1a test_braces_fn=[if(1,{add(1,2)})]
+-
+&ok.1a test_braces_fn=<add(1,2)>
+-
+&fn.1b test_braces_fn=[if(1,{[add(1,2)]})]
+-
+&ok.1b test_braces_fn=<3>
+-
+&fn.1c test_braces_fn=[switch(a,a,{add(1,2)})]
+-
+&ok.1c test_braces_fn=<add(1,2)>
+-
+&fn.1d test_braces_fn=[case(b,a,x,{add(1,2)})]
+-
+&ok.1d test_braces_fn=<add(1,2)>
+-
+&fn.1e test_braces_fn=[iter(a b,{add(1,2)##})]
+-
+&ok.1e test_braces_fn=<add(1,2)a add(1,2)b>
+-
+&fn.1f test_braces_fn=[if(1,{if(1,{add(1,2)})})]
+-
+&ok.1f test_braces_fn=<if(1,{add(1,2)})>
+-
+&fn.1g test_braces_fn=[if(1,{[if(1,{add(1,2)})]})]
+-
+&ok.1g test_braces_fn=<add(1,2)>
+-
+&fn.1h test_braces_fn=[if(1,add(1,2))]
+-
+&ok.1h test_braces_fn=<3>
+-
+&tr.tc001 test_braces_fn=
+  think setq(0,<[u(me/fn.1a)]>);
+  think setq(1,<[u(me/fn.1b)]>);
+  think setq(2,<[u(me/fn.1c)]>);
+  think setq(3,<[u(me/fn.1d)]>);
+  think setq(4,<[u(me/fn.1e)]>);
+  think setq(5,<[u(me/fn.1f)]>);
+  think setq(6,<[u(me/fn.1g)]>);
+  think setq(7,<[u(me/fn.1h)]>);
+  @if cand(
+        not(comp(%q0,get(me/ok.1a),a)),
+        not(comp(%q1,get(me/ok.1b),a)),
+        not(comp(%q2,get(me/ok.1c),a)),
+        not(comp(%q3,get(me/ok.1d),a)),
+        not(comp(%q4,get(me/ok.1e),a)),
+        not(comp(%q5,get(me/ok.1f),a)),
+        not(comp(%q6,get(me/ok.1g),a)),
+        not(comp(%q7,get(me/ok.1h),a))
+      )=
+  {
+    @log smoke=TC001: a call in braces is text. Succeeded.
+  },
+  {
+    @log smoke=TC001: a call in braces is text. Failed (0=%q0 1=%q1 2=%q2 3=%q3 4=%q4 5=%q5 6=%q6 7=%q7).
+  }
+-
+#
+# Test Case #2 - braces are removed anywhere in a branch.
+#
+&fn.2a test_braces_fn=[if(1,{x y} z)]
+-
+&ok.2a test_braces_fn=<x y z>
+-
+&fn.2b test_braces_fn=[if(1,a{x}b)]
+-
+&ok.2b test_braces_fn=<axb>
+-
+&fn.2c test_braces_fn=[if(0,x,{a} {b})]
+-
+&ok.2c test_braces_fn=<a b>
+-
+&fn.2d test_braces_fn=[if(1,a {x,y} b)]
+-
+&ok.2d test_braces_fn=<a x,y b>
+-
+&fn.2e test_braces_fn=[if(1,{{x}} y)]
+-
+&ok.2e test_braces_fn=<{x} y>
+-
+&fn.2f test_braces_fn=[switch(a,a,{x}[add(1,2)])]
+-
+&ok.2f test_braces_fn=<x3>
+-
+&fn.2g test_braces_fn=[iter(a b,x {##} y)]
+-
+&ok.2g test_braces_fn=<x a y x b y>
+-
+&fn.2h test_braces_fn=[if(1,{[if(1,{x} y)]} z)]
+-
+&ok.2h test_braces_fn=<x y z>
+-
+&tr.tc002 test_braces_fn=
+  think setq(0,<[u(me/fn.2a)]>);
+  think setq(1,<[u(me/fn.2b)]>);
+  think setq(2,<[u(me/fn.2c)]>);
+  think setq(3,<[u(me/fn.2d)]>);
+  think setq(4,<[u(me/fn.2e)]>);
+  think setq(5,<[u(me/fn.2f)]>);
+  think setq(6,<[u(me/fn.2g)]>);
+  think setq(7,<[u(me/fn.2h)]>);
+  @if cand(
+        not(comp(%q0,get(me/ok.2a),a)),
+        not(comp(%q1,get(me/ok.2b),a)),
+        not(comp(%q2,get(me/ok.2c),a)),
+        not(comp(%q3,get(me/ok.2d),a)),
+        not(comp(%q4,get(me/ok.2e),a)),
+        not(comp(%q5,get(me/ok.2f),a)),
+        not(comp(%q6,get(me/ok.2g),a)),
+        not(comp(%q7,get(me/ok.2h),a))
+      )=
+  {
+    @log smoke=TC002: braces are removed anywhere in a branch. Succeeded.
+  },
+  {
+    @log smoke=TC002: braces are removed anywhere in a branch. Failed (0=%q0 1=%q1 2=%q2 3=%q3 4=%q4 5=%q5 6=%q6 7=%q7).
+  }
+-
+#
+# Test Case #3 - other functions that evaluate their text.
+#
+&fn.3a test_braces_fn=[localize({a} b)]
+-
+&ok.3a test_braces_fn=<a b>
+-
+&fn.3b test_braces_fn=[localize({add(1,2)})]
+-
+&ok.3b test_braces_fn=<add(1,2)>
+-
+&fn.3c test_braces_fn=[default(me/nope,{a} b)]
+-
+&ok.3c test_braces_fn=<a b>
+-
+&fn.3d test_braces_fn=[objeval(me,{add(1,2)})]
+-
+&ok.3d test_braces_fn=<add(1,2)>
+-
+&fn.3e test_braces_fn=[udefault(me/nope,{add(1,2)},x)]
+-
+&ok.3e test_braces_fn=<add(1,2)>
+-
+&fn.3f test_braces_fn=[parse(a b,{##} x)]
+-
+&ok.3f test_braces_fn=<a x b x>
+-
+&fn.3g test_braces_fn=[u(me/fn.brace)]
+-
+&ok.3g test_braces_fn=<{add(1,2)}>
+-
+&fn.3h test_braces_fn=[strcat({a} b,{add(1,2)})]
+-
+&ok.3h test_braces_fn=<{a} b{add(1,2)}>
+-
+&tr.tc003 test_braces_fn=
+  think setq(0,<[u(me/fn.3a)]>);
+  think setq(1,<[u(me/fn.3b)]>);
+  think setq(2,<[u(me/fn.3c)]>);
+  think setq(3,<[u(me/fn.3d)]>);
+  think setq(4,<[u(me/fn.3e)]>);
+  think setq(5,<[u(me/fn.3f)]>);
+  think setq(6,<[u(me/fn.3g)]>);
+  think setq(7,<[u(me/fn.3h)]>);
+  @if cand(
+        not(comp(%q0,get(me/ok.3a),a)),
+        not(comp(%q1,get(me/ok.3b),a)),
+        not(comp(%q2,get(me/ok.3c),a)),
+        not(comp(%q3,get(me/ok.3d),a)),
+        not(comp(%q4,get(me/ok.3e),a)),
+        not(comp(%q5,get(me/ok.3f),a)),
+        not(comp(%q6,get(me/ok.3g),a)),
+        not(comp(%q7,get(me/ok.3h),a))
+      )=
+  {
+    @log smoke=TC003: other functions that evaluate their text. Succeeded.
+  },
+  {
+    @log smoke=TC003: other functions that evaluate their text. Failed (0=%q0 1=%q1 2=%q2 3=%q3 4=%q4 5=%q5 6=%q6 7=%q7).
+  }
+-
+#
+# Test Case #4 - a call after a comma that is text.
+#
+&fn.4a test_braces_fn=[ucstr(a,add(1,2))]
+-
+&ok.4a test_braces_fn=<A,ADD(1,2)>
+-
+&fn.4b test_braces_fn=[ucstr(add(1,2),add(1,2))]
+-
+&ok.4b test_braces_fn=<3,ADD(1,2)>
+-
+&fn.4c test_braces_fn=[ucstr(a,[add(1,2)])]
+-
+&ok.4c test_braces_fn=<A,3>
+-
+&fn.4d test_braces_fn=[strlen(a,add(1,2))]
+-
+&ok.4d test_braces_fn=<10>
+-
+&fn.4e test_braces_fn=[capstr(a,add(1,2),mul(2,3))]
+-
+&ok.4e test_braces_fn=<A,add(1,2),mul(2,3)>
+-
+&fn.4f test_braces_fn=[ucstr(a,{add(1,2)})]
+-
+&ok.4f test_braces_fn=<A,{ADD(1,2)}>
+-
+&fn.4g test_braces_fn=[lit( a b )]
+-
+&ok.4g test_braces_fn=<a b>
+-
+&fn.4h test_braces_fn=[lit(a, b)]
+-
+&ok.4h test_braces_fn=<a, b>
+-
+&tr.tc004 test_braces_fn=
+  think setq(0,<[u(me/fn.4a)]>);
+  think setq(1,<[u(me/fn.4b)]>);
+  think setq(2,<[u(me/fn.4c)]>);
+  think setq(3,<[u(me/fn.4d)]>);
+  think setq(4,<[u(me/fn.4e)]>);
+  think setq(5,<[u(me/fn.4f)]>);
+  think setq(6,<[u(me/fn.4g)]>);
+  think setq(7,<[u(me/fn.4h)]>);
+  @if cand(
+        not(comp(%q0,get(me/ok.4a),a)),
+        not(comp(%q1,get(me/ok.4b),a)),
+        not(comp(%q2,get(me/ok.4c),a)),
+        not(comp(%q3,get(me/ok.4d),a)),
+        not(comp(%q4,get(me/ok.4e),a)),
+        not(comp(%q5,get(me/ok.4f),a)),
+        not(comp(%q6,get(me/ok.4g),a)),
+        not(comp(%q7,get(me/ok.4h),a))
+      )=
+  {
+    @log smoke=TC004: a call after a comma that is text. Succeeded.;
+    @trig me/tr.done
+  },
+  {
+    @log smoke=TC004: a call after a comma that is text. Failed (0=%q0 1=%q1 2=%q2 3=%q3 4=%q4 5=%q5 6=%q6 7=%q7).;
+    @trig me/tr.done
+  }
+-
+&tr.done test_braces_fn=
+  @log smoke=End brace test cases.;
+  @notify smoke
+-
+drop test_braces_fn
+-
+#
+# End of Test Cases
+#

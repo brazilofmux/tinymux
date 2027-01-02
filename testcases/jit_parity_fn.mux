@@ -161,13 +161,13 @@
 &tr.tc011 test_jit_parity_fn=
   @if cand(
         strmatch(sha1(abc,def), B9C58B99E102D8B50B76D23E71E9C155E5C3195F),
-        strmatch(sha1(abc,strcat(d,ef)), B9C58B99E102D8B50B76D23E71E9C155E5C3195F)
+        strmatch(sha1(abc,[strcat(d,ef)]), B9C58B99E102D8B50B76D23E71E9C155E5C3195F)
       )=
   {
     @log smoke=TC011: maxArgsParsed comma-catenation (JIT route). Succeeded.
   },
   {
-    @log smoke=TC011: maxArgsParsed comma-catenation (JIT route). Failed (const=[sha1(abc,def)] dyn=[sha1(abc,strcat(d,ef))]).
+    @log smoke=TC011: maxArgsParsed comma-catenation (JIT route). Failed (const=[sha1(abc,def)] dyn=[sha1(abc,[strcat(d,ef)])]).
   }
 -
 #

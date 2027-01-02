@@ -742,6 +742,7 @@ struct eval_ctx {
 // HIR lowering (hir_lower.cpp).
 struct ASTNode;
 int hir_lower_node(hir_program &h, rv_compiler &rc, const ASTNode *node);
+int hir_lower_text(hir_program &h, rv_compiler &rc, const ASTNode *node);
 void qreg_init();
 bool returns_int(const std::string &upper);
 
