@@ -2262,7 +2262,7 @@ void GanlAdapter::prepare_for_restart() {
     // 6b. #1823: Steady-state sockets are CLOEXEC (accept4 / setNonBlocking).
     // Planned @restart must clear CLOEXEC only on the bounded survivor set
     // about to be written into restart.db (listeners + remaining plain telnet).
-    // PanicRestart never reaches here, so it still inherits nothing.
+    // After a crash, panic_save_connections() does this.
     //
     auto clear_cloexec = [](SOCKET s) -> bool {
         const int fd = static_cast<int>(s);
@@ -2480,6 +2480,15 @@ void GanlAdapter::run_main_loop() {
 #else
         avail_descriptors = sysconf(_SC_OPEN_MAX) - 7;
 #endif
+    }
+
+    // Players who stayed through a restart are told that it is finished.  On a
+    // quiet server, it would be sent much later.
+    //
+    for (auto it = g_descriptors_list.begin(); it != g_descriptors_list.end(); ) {
+        DESC* d = *it;
+        ++it;
+        process_output(d, false);
     }
 
     while (!g_shutdown_flag) {

@@ -3805,40 +3805,26 @@ bool mux_subnets::isSuspect(MUX_SOCKADDR *msa)
 }
 
 #if defined(HAVE_WORKING_FORK)
-/* ---------------------------------------------------------------------------
- * dump_restart_db: Writes out socket information.
- */
-bool dump_restart_db(void)
+// TLS, WebSocket and a protocol which is not known yet have a state inside the
+// process, so these connections cannot go on in the next one.
+//
+static bool survives_restart(const DESC *d)
 {
-    FILE *f;
-    DESC *d;
-    int version = 5;
-
-    // Publish only a file that was written completely (#2041).
-    //
-    // stdio surfaces a failed write at flush time, not at the putref() that
-    // filled the buffer, and nothing here used to look.  So a dump that ran
-    // out of disk left a file with a valid header and a truncated body and
-    // returned normally.  getref() reads EOF as 0 rather than failing, so the
-    // successor restored num_main_game_ports == 0, bound no listener, and
-    // exited with "No GANL listeners successfully started" -- @restart on a
-    // full disk made the game disappear.
-    //
-    // Written under a temporary name and renamed only once the writes are
-    // confirmed.  rename() is atomic within a filesystem, so no reader can
-    // observe a partial file.  On failure nothing is published: load_restart_db()
-    // removes restart.db once it has consumed it, so there is no stale
-    // generation to fall back onto and the successor cold starts -- sessions
-    // are lost, which is the honest outcome when their state could not be
-    // written, but the game comes up.
-    //
-    if (!mux_fopen(&f, T("restart.db.tmp"), T("wb")))
+#ifdef UNIX_SSL
+    if (d->ss != SocketState::Accepted)
     {
-        STARTLOG(LOG_ALWAYS, "RST", "DUMP");
-        g_pILog->log_text(T("Could not create restart.db.tmp; the restart will be declined."));
-        ENDLOG;
         return false;
     }
+#endif
+    return !IS_INVALID_SOCKET(d->socket)
+        && 0 == (d->flags & (DS_TLS | DS_WEBSOCKET | DS_WEBSOCKET_HS | DS_NEED_PROTO));
+}
+
+// This is also used after a crash, so it must not allocate memory or log.
+//
+static void write_restart_db(FILE *f, bool bPanic)
+{
+    const int version = 5;
     mux_fprintf(f, T("+V%d\n"), version);
     putref(f, num_main_game_ports);
     for (int i = 0; i < num_main_game_ports; i++)
@@ -3867,7 +3853,11 @@ bool dump_restart_db(void)
     putref(f, nRestartCount);
     for (auto it = g_descriptors_list.begin(); it != g_descriptors_list.end(); ++it)
     {
-        d = *it;
+        DESC *d = *it;
+        if (bPanic && !survives_restart(d))
+        {
+            continue;
+        }
         putref(f, d->socket);
         putref(f, d->flags);
         putref64(f, d->connected_at.ReturnSeconds());
@@ -3895,6 +3885,41 @@ bool dump_restart_db(void)
         putstring(f, d->username);
     }
     putref(f, 0);
+}
+
+/* ---------------------------------------------------------------------------
+ * dump_restart_db: Writes out socket information.
+ */
+bool dump_restart_db(void)
+{
+    FILE *f;
+
+    // Publish only a file that was written completely (#2041).
+    //
+    // stdio surfaces a failed write at flush time, not at the putref() that
+    // filled the buffer, and nothing here used to look.  So a dump that ran
+    // out of disk left a file with a valid header and a truncated body and
+    // returned normally.  getref() reads EOF as 0 rather than failing, so the
+    // successor restored num_main_game_ports == 0, bound no listener, and
+    // exited with "No GANL listeners successfully started" -- @restart on a
+    // full disk made the game disappear.
+    //
+    // Written under a temporary name and renamed only once the writes are
+    // confirmed.  rename() is atomic within a filesystem, so no reader can
+    // observe a partial file.  On failure nothing is published: load_restart_db()
+    // removes restart.db once it has consumed it, so there is no stale
+    // generation to fall back onto and the successor cold starts -- sessions
+    // are lost, which is the honest outcome when their state could not be
+    // written, but the game comes up.
+    //
+    if (!mux_fopen(&f, T("restart.db.tmp"), T("wb")))
+    {
+        STARTLOG(LOG_ALWAYS, "RST", "DUMP");
+        g_pILog->log_text(T("Could not create restart.db.tmp; the restart will be declined."));
+        ENDLOG;
+        return false;
+    }
+    write_restart_db(f, false);
 
     // fflush first: mux_fclose() returns void, so a flush failure inside it
     // would be invisible.  Checking ferror() as well catches an error that
@@ -3918,6 +3943,195 @@ bool dump_restart_db(void)
         return false;
     }
     return true;
+}
+
+// After a crash, the memory may be damaged, and locks may be held, also the one
+// of malloc().  So, what is needed then is made now.
+//
+static FILE *panic_file = nullptr;
+
+void panic_prepare(void)
+{
+    static char buffer[65536];
+    if (  nullptr == panic_file
+       && mux_fopen(&panic_file, T("/dev/null"), T("wb")))
+    {
+        setvbuf(panic_file, buffer, _IOFBF, sizeof(buffer));
+        fcntl(fileno(panic_file), F_SETFD, FD_CLOEXEC);
+    }
+}
+
+// fork() waits for the lock of malloc(), which the crashed code may hold.
+//
+pid_t panic_fork(void)
+{
+#if defined(__GLIBC__) && defined(__GLIBC_PREREQ)
+#if __GLIBC_PREREQ(2, 34)
+    return _Fork();
+#else
+    return fork();
+#endif
+#else
+    return fork();
+#endif
+}
+
+static void panic_send(const DESC *d, const UTF8 *pText)
+{
+    // Players whose client does not use UTF-8 get the ASCII part only.
+    //
+    char line[GBUF_SIZE + 100];
+    size_t n = 0;
+    for (const UTF8 *p = T("\r\nGAME: "); '\0' != *p; p++)
+    {
+        line[n++] = static_cast<char>(*p);
+    }
+    for (; '\0' != *pText && n < sizeof(line) - 2; pText++)
+    {
+        if (*pText < 0x80 || CHARSET_UTF8 == d->encoding)
+        {
+            line[n++] = static_cast<char>(*pText);
+        }
+    }
+    line[n++] = '\r';
+    line[n++] = '\n';
+    (void)!send(d->socket, line, n, MSG_DONTWAIT);
+}
+
+static void panic_child(int fdReport, const UTF8 *pSignal)
+{
+    const int fd = open("restart.db.tmp", O_WRONLY|O_CREAT|O_TRUNC, 0600);
+    if (  nullptr == panic_file
+       || fd < 0
+       || dup2(fd, fileno(panic_file)) < 0)
+    {
+        _exit(1);
+    }
+    g_GanlAdapter.record_listeners_for_restart();
+    write_restart_db(panic_file, true);
+    if (  0 != fflush(panic_file)
+       || 0 != ferror(panic_file)
+       || 0 != rename("restart.db.tmp", "restart.db"))
+    {
+        _exit(1);
+    }
+
+    // The next process gets only the sockets which are named here.
+    //
+    for (int i = 0; i < num_main_game_ports; i++)
+    {
+        const int s = static_cast<int>(main_game_ports[i].socket);
+        (void)!write(fdReport, &s, sizeof(s));
+    }
+    for (const DESC *d : g_descriptors_list)
+    {
+        if (survives_restart(d))
+        {
+            const int s = static_cast<int>(d->socket);
+            (void)!write(fdReport, &s, sizeof(s));
+        }
+    }
+
+    UTF8 text[SBUF_SIZE + 50];
+    UTF8 *p = text;
+    for (const UTF8 *q : { T("Fatal signal "), pSignal, T(" caught, restarting.") })
+    {
+        while ('\0' != *q && p < text + sizeof(text) - 1)
+        {
+            *p++ = *q++;
+        }
+    }
+    *p = '\0';
+    for (const DESC *d : g_descriptors_list)
+    {
+        if (survives_restart(d))
+        {
+            panic_send(d, text);
+            if ('\0' != g_dc.crash_msg[0])
+            {
+                panic_send(d, g_dc.crash_msg);
+            }
+        }
+    }
+    _exit(0);
+}
+
+// Called by the signal handler after a crash, before the next process starts.
+// A child does the work, because it may crash again, or never end.  Then, the
+// game starts without the connections.
+//
+void panic_save_connections(const UTF8 *pSignal)
+{
+    int fds[2];
+    if (0 != pipe(fds))
+    {
+        return;
+    }
+    fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+    fcntl(fds[0], F_SETFL, O_NONBLOCK);
+    fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+
+    const pid_t child = panic_fork();
+    if (0 == child)
+    {
+        for (int sig : { SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL })
+        {
+            signal(sig, SIG_DFL);
+        }
+
+        // The signal which is handled now is blocked.
+        //
+        sigset_t none;
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, nullptr);
+        panic_child(fds[1], pSignal);
+    }
+    close(fds[1]);
+
+    bool bSaved = false;
+    const struct timespec slice = { 0, 10000000 };
+    for (int i = 0; 0 < child && i < 300; i++)
+    {
+        int s;
+        while (sizeof(s) == read(fds[0], &s, sizeof(s)))
+        {
+            const int flags = fcntl(s, F_GETFD);
+            if (0 <= flags)
+            {
+                fcntl(s, F_SETFD, flags & ~FD_CLOEXEC);
+            }
+        }
+        if (bSaved)
+        {
+            break;
+        }
+
+        int status = 0;
+        const pid_t pid = waitpid(child, &status, WNOHANG);
+        if (pid == child)
+        {
+            if (!WIFEXITED(status) || 0 != WEXITSTATUS(status))
+            {
+                break;
+            }
+
+            // Once more for the rest of the pipe.
+            //
+            bSaved = true;
+            continue;
+        }
+        nanosleep(&slice, nullptr);
+    }
+    close(fds[0]);
+    if (!bSaved)
+    {
+        if (0 < child)
+        {
+            kill(child, SIGKILL);
+        }
+        unlink("restart.db.tmp");
+        unlink("restart.db");
+    }
 }
 
 void load_restart_db(void)

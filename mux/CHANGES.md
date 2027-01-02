@@ -33,6 +33,13 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
    and UTF-8 was lost at the next `@set me=!ascii` or `LOGOUT`.
  - `@restart` is refused when `bin/netmux` cannot be run.  The game went down.
 
+## Restart after a crash
+
+ - Players stay connected when the game crashes and starts again, as in 2.13.
+   They were disconnected.  As before, TLS and WebSocket connections are closed.
+   Players are told of the crash and of the end of the restart.
+ - "Restart finished" is sent at once, also when nothing else happens.
+
 ## Email
 
  - `@email` connects to `mail_server`, and sends the subject.  It connected to

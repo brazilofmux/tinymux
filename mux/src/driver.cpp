@@ -696,6 +696,7 @@ int DCL_CDECL main(int argc, char *argv[])
 
 #if defined(HAVE_WORKING_FORK)
     load_restart_db();
+    panic_prepare();
     if (!g_restarting)
 #endif // HAVE_WORKING_FORK
     {

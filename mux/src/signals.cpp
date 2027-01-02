@@ -477,6 +477,9 @@ static void DCL_CDECL sighandler(int sig)
                     T("-e"), g_dc.log_dir,
                     nullptr
                 };
+#if defined(HAVE_WORKING_FORK)
+                panic_save_connections(signames[sig].pShortName);
+#endif // HAVE_WORKING_FORK
                 g_pIPlatform->PanicRestart(T("bin/netmux"), argv, 7);
             }
             // PanicRestart returned — exec failed.
@@ -547,6 +550,9 @@ static void DCL_CDECL sighandler(int sig)
                     T("-e"), g_dc.log_dir,
                     nullptr
                 };
+#if defined(HAVE_WORKING_FORK)
+                panic_save_connections(signames[sig].pShortName);
+#endif // HAVE_WORKING_FORK
                 g_pIPlatform->PanicRestart(T("bin/netmux"), argv, 7);
             }
             // PanicRestart returned — exec failed.  Fall through and at
