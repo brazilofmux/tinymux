@@ -3615,6 +3615,24 @@ MUX_RESULT CComsysMod::GetRevision(int *pRev)
     return MUX_S_OK;
 }
 
+MUX_RESULT CComsysMod::GetArrival(const UTF8 *pChannel, dbref who,
+    uint64_t *pnArrival)
+{
+    if (  nullptr == pChannel
+       || nullptr == pnArrival)
+    {
+        return MUX_E_INVALIDARG;
+    }
+    struct channel *ch = select_channel(pChannel);
+    struct comuser *user = (nullptr != ch) ? select_user(ch, who) : nullptr;
+    if (nullptr == user)
+    {
+        return MUX_E_NOTFOUND;
+    }
+    *pnArrival = user->nArrival;
+    return MUX_S_OK;
+}
+
 // ---------------------------------------------------------------------------
 // Alias management.
 // ---------------------------------------------------------------------------

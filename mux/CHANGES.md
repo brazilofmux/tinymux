@@ -77,6 +77,12 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
    - `@clist` ignored wildcards and descriptions, and the `who` of a channel
      ignored titles and hidden players.
  - Renaming mail folder 1 no longer removes the name of folder 11.
+ - `cwho()` returned only the first player.  It returns all of them again, the
+   newest arrival first.
+ - Somebody who is on a private channel can use `crecall()`, `cstatus()`,
+   `cusers()`, and the like for it.  The answer was #-1 CHANNEL NOT FOUND.
+ - `chanusers()`, `chanuser()`, `cstatus()`, and `cflags()` do not show hidden
+   players to others, as the `who` of a channel does not.
  - A channel whose object is being destroyed showed `#-1 BAD EXECUTOR` in place
    of what was said.
  - ``MOGRIFY`NOBUFFER`` no longer takes the channel object away from the channel.

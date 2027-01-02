@@ -200,7 +200,7 @@ FUNCTION(fun_cwho)
                 }
                 if (pg_limit > 0 && count >= pg_limit)
                     break;
-                if (ItemToList_AddInteger(&list_context, user.who))
+                if (!ItemToList_AddInteger(&list_context, user.who))
                     break;
                 count++;
                 pos++;
@@ -209,9 +209,11 @@ FUNCTION(fun_cwho)
     }
     else
     {
-        for (auto &kv : ch->users)
+        // The newest arrival is first, as in the 'who' of a channel.
+        //
+        for (const comuser *pUser : users_by_arrival(ch))
         {
-            const comuser &user = kv.second;
+            const comuser &user = *pUser;
             if (  user.bConnected
                && (Connected(user.who) || isThing(user.who))
                && (  (match_type == CWHO_ON && user.bUserIsOn)
@@ -224,7 +226,7 @@ FUNCTION(fun_cwho)
                 }
                 if (pg_limit > 0 && count >= pg_limit)
                     break;
-                if (ItemToList_AddInteger(&list_context, user.who))
+                if (!ItemToList_AddInteger(&list_context, user.who))
                     break;
                 count++;
                 pos++;

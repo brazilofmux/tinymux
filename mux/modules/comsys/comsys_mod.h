@@ -317,6 +317,8 @@ public:
     MUX_RESULT ProcessCommand(dbref executor, const UTF8 *pCmd,
         bool *pbHandled) override;
     MUX_RESULT GetRevision(int *pRev) override;
+    MUX_RESULT GetArrival(const UTF8 *pChannel, dbref who,
+        uint64_t *pnArrival) override;
     MUX_RESULT SaveAll(void) override;
 
     // mux_IServerEventsSink

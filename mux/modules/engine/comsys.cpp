@@ -2617,6 +2617,32 @@ static void ensure_comsys_softcode_sync(void)
     s_seen_rev = rev;
 }
 
+// The users of a channel, the newest arrival first.  The module knows when they
+// came, and the database does not.
+//
+std::vector<const comuser *> users_by_arrival(const struct channel *ch)
+{
+    std::vector<std::pair<uint64_t, const comuser *>> order;
+    for (const auto &kv : ch->users)
+    {
+        uint64_t nArrival = kv.second.nArrival;
+        if (nullptr != mudstate.pIComsysControl)
+        {
+            (void)mudstate.pIComsysControl->GetArrival(ch->name, kv.first, &nArrival);
+        }
+        order.emplace_back(nArrival, &kv.second);
+    }
+    std::stable_sort(order.begin(), order.end(),
+        [](const auto &a, const auto &b) { return a.first > b.first; });
+
+    std::vector<const comuser *> users;
+    for (const auto &item : order)
+    {
+        users.push_back(item.second);
+    }
+    return users;
+}
+
 // Find struct channel entry by name with the channel_name hash table.
 //
 struct channel* select_channel(const UTF8* channel_name)
@@ -4644,6 +4670,27 @@ FUNCTION(fun_comalias)
     safe_str(S_("#-1 OBJECT NOT ON THAT CHANNEL"), buff, bufc);
 }
 
+// The channels that softcode shows to somebody: public ones, their own, and
+// those that they are on.
+//
+static bool can_see_channel(dbref executor, struct channel *ch)
+{
+    return (ch->type & CHANNEL_PUBLIC)
+        || Comm_All(executor)
+        || Controls(executor, ch->charge_who)
+        || nullptr != select_user(ch, executor);
+}
+
+// As in the 'who' of a channel, a hidden player is not shown.
+//
+static bool can_see_user(dbref executor, dbref who)
+{
+    return executor == who
+        || !Hidden(who)
+        || Wizard_Who(executor)
+        || See_Hidden(executor);
+}
+
 // Returns a list of channels.
 //
 FUNCTION(fun_channels)
@@ -4685,10 +4732,7 @@ FUNCTION(fun_channels)
     {
         const auto ch = it->second;
 
-        if (  (Comm_All(executor)
-                || (ch->type & CHANNEL_PUBLIC)
-                || Controls(executor, ch->charge_who)
-                || nullptr != select_user(ch, executor))
+        if (  can_see_channel(executor, ch)
             && (who == NOTHING
                 || Controls(who, ch->charge_who)))
         {
@@ -4760,11 +4804,7 @@ FUNCTION(fun_cowner)
         return;
     }
 
-    // Visibility check.
-    //
-    if (  !(ch->type & CHANNEL_PUBLIC)
-       && !Comm_All(executor)
-       && !Controls(executor, ch->charge_who))
+    if (!can_see_channel(executor, ch))
     {
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
@@ -4793,9 +4833,7 @@ FUNCTION(fun_cmogrifier)
         return;
     }
 
-    if (  !(ch->type & CHANNEL_PUBLIC)
-       && !Comm_All(executor)
-       && !Controls(executor, ch->charge_who))
+    if (!can_see_channel(executor, ch))
     {
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
@@ -4826,9 +4864,7 @@ FUNCTION(fun_cusers)
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
     }
-    if (  !(ch->type & CHANNEL_PUBLIC)
-       && !Comm_All(executor)
-       && !Controls(executor, ch->charge_who))
+    if (!can_see_channel(executor, ch))
     {
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
@@ -4852,9 +4888,7 @@ FUNCTION(fun_cmsgs)
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
     }
-    if (  !(ch->type & CHANNEL_PUBLIC)
-       && !Comm_All(executor)
-       && !Controls(executor, ch->charge_who))
+    if (!can_see_channel(executor, ch))
     {
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
@@ -4878,9 +4912,7 @@ FUNCTION(fun_cbuffer)
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
     }
-    if (  !(ch->type & CHANNEL_PUBLIC)
-       && !Comm_All(executor)
-       && !Controls(executor, ch->charge_who))
+    if (!can_see_channel(executor, ch))
     {
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
@@ -4919,9 +4951,7 @@ FUNCTION(fun_cdesc)
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
     }
-    if (  !(ch->type & CHANNEL_PUBLIC)
-       && !Comm_All(executor)
-       && !Controls(executor, ch->charge_who))
+    if (!can_see_channel(executor, ch))
     {
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
@@ -4955,9 +4985,7 @@ FUNCTION(fun_cflags)
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
     }
-    if (  !(ch->type & CHANNEL_PUBLIC)
-       && !Comm_All(executor)
-       && !Controls(executor, ch->charge_who))
+    if (!can_see_channel(executor, ch))
     {
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
@@ -4974,7 +5002,8 @@ FUNCTION(fun_cflags)
             return;
         }
         struct comuser *user = select_user(ch, target);
-        if (nullptr == user)
+        if (  nullptr == user
+           || !can_see_user(executor, target))
         {
             safe_str(S_("#-1 NOT ON CHANNEL"), buff, bufc);
             return;
@@ -5019,9 +5048,7 @@ FUNCTION(fun_cstatus)
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
     }
-    if (  !(ch->type & CHANNEL_PUBLIC)
-       && !Comm_All(executor)
-       && !Controls(executor, ch->charge_who))
+    if (!can_see_channel(executor, ch))
     {
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
@@ -5035,7 +5062,8 @@ FUNCTION(fun_cstatus)
     }
 
     struct comuser *user = select_user(ch, target);
-    if (nullptr == user)
+    if (  nullptr == user
+       || !can_see_user(executor, target))
     {
         safe_str(T("Off"), buff, bufc);
         return;
@@ -5069,9 +5097,7 @@ FUNCTION(fun_crecall)
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
     }
-    if (  !(ch->type & CHANNEL_PUBLIC)
-       && !Comm_All(executor)
-       && !Controls(executor, ch->charge_who))
+    if (!can_see_channel(executor, ch))
     {
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
@@ -5185,10 +5211,7 @@ FUNCTION(fun_chaninfo)
         return;
     }
 
-    if (  !(ch->type & CHANNEL_PUBLIC)
-       && !Comm_All(executor)
-       && !Controls(executor, ch->charge_who)
-       && nullptr == select_user(ch, executor))
+    if (!can_see_channel(executor, ch))
     {
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
@@ -5331,10 +5354,7 @@ FUNCTION(fun_chanfind)
         {
             // Visibility check.
             //
-            if (  (ch->type & CHANNEL_PUBLIC)
-               || Comm_All(executor)
-               || Controls(executor, ch->charge_who)
-               || nullptr != select_user(ch, executor))
+            if (can_see_channel(executor, ch))
             {
                 safe_str(ch->name, buff, bufc);
                 return;
@@ -5375,10 +5395,7 @@ FUNCTION(fun_chanusers)
         return;
     }
 
-    if (  !(ch->type & CHANNEL_PUBLIC)
-       && !Comm_All(executor)
-       && !Controls(executor, ch->charge_who)
-       && nullptr == select_user(ch, executor))
+    if (!can_see_channel(executor, ch))
     {
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
@@ -5445,6 +5462,10 @@ FUNCTION(fun_chanusers)
     bool bFirst = true;
     for (const auto &kv : ch->users)
     {
+        if (!can_see_user(executor, kv.first))
+        {
+            continue;
+        }
         if (pos < pg_offset)
         {
             pos++;
@@ -5544,12 +5565,7 @@ FUNCTION(fun_chanuser)
         return;
     }
 
-    // Channel visibility: subscriber-aware.
-    //
-    if (  !(ch->type & CHANNEL_PUBLIC)
-       && !Comm_All(executor)
-       && !Controls(executor, ch->charge_who)
-       && nullptr == select_user(ch, executor))
+    if (!can_see_channel(executor, ch))
     {
         safe_str(S_("#-1 CHANNEL NOT FOUND"), buff, bufc);
         return;
@@ -5621,7 +5637,8 @@ FUNCTION(fun_chanuser)
     // Look up the target's user record on this channel.
     //
     struct comuser *user = select_user(ch, victim);
-    if (nullptr == user)
+    if (  nullptr == user
+       || !can_see_user(executor, victim))
     {
         safe_str(S_("#-1 NOT ON CHANNEL"), buff, bufc);
         return;
