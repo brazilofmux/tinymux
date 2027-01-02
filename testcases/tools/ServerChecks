@@ -1065,6 +1065,70 @@ panic => sub {
 },
 
 storage => \&storage,
+'routes' => sub {
+    my $s = login('#1', 'potrzebie');
+    my %n;
+    my $number = sub { my ($n) = ask($s, "think num($_[0])") =~ /#(\d+)/; $n{$_[0]} = '#' . ($n // '?') };
+    ask($s, 'think [iter(A B C D P,create(R_##,,r))]');
+    for my $room (qw(A B C D P)) {
+        ask($s, "think setq(0,search(rooms=R_$room))[set(%q0,NAVIGABLE)]", "\@tel me=[search(rooms=R_$room)]");
+        my ($n) = ask($s, 'think loc(me)') =~ /#(\d+)/;
+        $n{$room} = '#' . ($n // '?');
+    }
+    my $open = sub {
+        my ($name, $from, $to) = @_;
+        ask($s, "\@tel me=$n{$from}", "\@open $name=$n{$to}");
+        $number->($name);
+    };
+    $open->('ab', 'A', 'B');
+    $open->('bc', 'B', 'C');
+    $open->('cd', 'C', 'D');
+    my $path = sub {
+        my $out = ask($s, "think <[route($n{$_[0]},$n{$_[1]},path)]>");
+        my ($p) = $out =~ /<([^>]*)>/;
+        my %r = reverse %n;
+        $p //= $out;
+        $p =~ s/(#\d+)/$r{$1} \/\/ $1/ge;
+        $p;
+    };
+    my $try = sub {
+        my ($what, $from, $to, $want) = @_;
+        my $got = $path->($from, $to);
+        check($what, $got eq $want, $got);
+    };
+    $try->('a route of three exits', 'A', 'D', 'ab bc cd');
+    $try->('no way back', 'D', 'A', '#-1 NO ROUTE');
+    ask($s, "\@tel $n{bc}=$n{D}");
+    $try->('an exit is teleported away', 'A', 'D', '#-1 NO ROUTE');
+    $try->('and used from its new place', 'D', 'C', 'bc');
+    ask($s, "\@tel $n{bc}=$n{B}");
+    ask($s, "\@unlink $n{cd}");
+    $try->('an exit without a destination', 'A', 'D', '#-1 NO ROUTE');
+    ask($s, "\@link $n{cd}=$n{D}");
+    $open->('pa', 'P', 'A');
+    ask($s, "\@parent $n{D}=$n{P}");
+    $try->('an exit of the parent', 'D', 'B', 'pa ab');
+    ask($s, "\@parent $n{D}=");
+    $try->('no parent any more', 'D', 'B', '#-1 NO ROUTE');
+    ask($s, "\@set $n{B}=!NAVIGABLE");
+    $try->('a room which is not NAVIGABLE', 'A', 'D', '#-1 NO ROUTE');
+    ask($s, "\@set $n{B}=NAVIGABLE", 'think create(Zone,10)');
+    ask($s, "\@chzone $n{C}=Zone");
+    $try->('through another zone', 'A', 'D', 'ab bc cd');
+    $open->('short', 'A', 'D');
+    $try->('the shortest', 'A', 'D', 'short');
+
+    ask($s, 'think create(Bot,10)');
+    $number->('Bot');
+    ask($s, "\@tel $n{Bot}=$n{A}", "\@walk $n{Bot}=$n{C}");
+    my $out = until_text($s, qr/has arrived/, 10);
+    $out .= ask($s, "think loc($n{Bot})");
+    check('@walk', $out =~ /$n{C}\b/, $out);
+    ask($s, "\@tel $n{Bot}=$n{A}", "\@walk $n{Bot}=$n{P}", "\@patrol $n{Bot}=$n{A} $n{P}");
+    ask($s, "\@destroy/instant $n{P}", '@dbck', 'think create(Again,,r)');
+    sleep(2);
+    check('a room of a patrol is destroyed', ask($s, 'think ok[add(1,2)]') =~ /ok3/);
+},
 'modules-storage' => \&storage,
 'modules-mail' => sub { same_with_modules($files{mail}) },
 'modules-channels' => sub { same_with_modules($files{channels}) },

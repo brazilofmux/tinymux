@@ -25,6 +25,7 @@ void walk_shutdown(void);
 // Cancel all walk/patrol entries for a given object.
 //
 void walk_clr(dbref npc);
+void walk_forget(dbref obj);
 
 // Command handlers.
 //

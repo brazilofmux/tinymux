@@ -926,7 +926,7 @@ static void release_dbref_links(dbref obj)
     ufun_clr(obj);
     addcommand_clr(obj);
     cron_clear_object(obj);
-    walk_clr(obj);
+    walk_forget(obj);
     ClearConfigurationDbrefs(obj);
 }
 

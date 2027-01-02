@@ -183,6 +183,11 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
 
 ## Commands
 
+ - `route()`, `@walk`, and `@patrol` also find a route that leaves its zone and
+   comes back.  They notice when an exit is teleported to another room, and when
+   a room gets or loses a parent.
+ - They need far less memory: 126 MB for 1,600 rooms before, and about 1 MB now.
+ - `@walk`, `@patrol`, and the NAVIGABLE flag are in the help.
  - `##`, `#@`, and `#$` have their values in commands that are run later by
    `@wait`, `@if`, `@break`, `@assert`, and `@force`.  They were empty there:
    `@dolist a b=@wait 1=think ##` showed two empty lines.

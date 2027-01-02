@@ -72,6 +72,14 @@ void walk_shutdown(void)
     }
 }
 
+static void walk_remove_at(WALKTAB **pp)
+{
+    WALKTAB *wp = *pp;
+    scheduler.CancelTask(dispatch_WalkEntry, wp, 0);
+    *pp = wp->next;
+    delete wp;
+}
+
 void walk_clr(dbref npc)
 {
     WALKTAB **pp = &walk_head;
@@ -79,15 +87,58 @@ void walk_clr(dbref npc)
     {
         if ((*pp)->npc == npc)
         {
-            WALKTAB *wp = *pp;
-            scheduler.CancelTask(dispatch_WalkEntry, wp, 0);
-            *pp = wp->next;
-            delete wp;
+            walk_remove_at(pp);
         }
         else
         {
             pp = &(*pp)->next;
         }
+    }
+}
+
+// An object is going away.  Its number can be used again for another one.
+//
+void walk_forget(dbref obj)
+{
+    walk_clr(obj);
+
+    WALKTAB **pp = &walk_head;
+    while (*pp)
+    {
+        WALKTAB *wp = *pp;
+        if (wp->executor == obj)
+        {
+            wp->executor = NOTHING;
+        }
+
+        if (wp->destination == obj)
+        {
+            walk_remove_at(pp);
+            continue;
+        }
+
+        for (int i = static_cast<int>(wp->waypoints.size()) - 1; 0 <= i; i--)
+        {
+            if (wp->waypoints[i] == obj)
+            {
+                wp->waypoints.erase(wp->waypoints.begin() + i);
+                if (i < wp->current_wp)
+                {
+                    wp->current_wp--;
+                }
+            }
+        }
+        if (  NOTHING == wp->destination
+           && wp->waypoints.size() < 2)
+        {
+            walk_remove_at(pp);
+            continue;
+        }
+        if (static_cast<int>(wp->waypoints.size()) <= wp->current_wp)
+        {
+            wp->current_wp = 0;
+        }
+        pp = &wp->next;
     }
 }
 
