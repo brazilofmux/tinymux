@@ -21,6 +21,9 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
 
  - On Windows, two servers could share one port.  The second one now stops with
    an error.
+ - A client keeps GMCP and its character set after a `@restart`.  GMCP stopped,
+   and UTF-8 was lost at the next `@set me=!ascii` or `LOGOUT`.
+ - `@restart` is refused when `bin/netmux` cannot be run.  The game went down.
 
 ## Email
 
