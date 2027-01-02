@@ -717,11 +717,11 @@ network => sub {
     ask($s, '@pcreate Joe=joepassword', '@pcreate Ann=annpassword');
 
     # What a client sent is dropped when it goes, if it has not run yet.  There
-    # are more commands here than the quota lets run at once.
+    # are more commands here than the quota (1000) lets run at once.
     my $raw = login('Joe', 'joepassword');
     ask($raw, '&RAN me=0');
     my $began = time;
-    print $raw "think x\n" x 300, "&RAN me=LAST\n";
+    print $raw "think x\n" x 3000, "&RAN me=LAST\n";
     shutdown($raw, 1);
     until_text($raw, qr/never there/, 5);
     check('the server closes its side', time - $began < 5);
