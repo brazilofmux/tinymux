@@ -133,6 +133,7 @@ void cache_store_attrnum_list(dbref thing, const vector<int> &attrnums)
 // OP_CODE_CACHE_PUT is keyed by source_hash, not Aname (#1284 residual).
 static unordered_map<string, size_t> s_code_cache_write_index;
 static bool s_flush_scheduled = false;
+static bool s_flush_failed = false;
 static const size_t WRITE_QUEUE_THRESHOLD = 50;
 
 // Forward declaration.
@@ -173,6 +174,11 @@ static void schedule_flush(void)
     }
 }
 
+bool cache_flush_failed(void)
+{
+    return s_flush_failed;
+}
+
 bool cache_flush_writes(void)
 {
     if (s_write_queue.empty() || !g_pSQLiteBackend)
@@ -200,6 +206,7 @@ bool cache_flush_writes(void)
         if (!db.Begin())
         {
             Log.tinyprintf(T("cache_flush_writes: Begin failed" ENDLINE));
+            s_flush_failed = true;
             return false;
         }
     }
@@ -277,8 +284,11 @@ bool cache_flush_writes(void)
             db.Rollback();
         }
         Log.tinyprintf(T("cache_flush_writes: SQLite write failed" ENDLINE));
+        s_flush_failed = true;
         return false;
     }
+
+    s_flush_failed = false;
 
     // Unpin flushed entries: tombstones are removed from cache entirely;
     // dirty puts are cleared and moved from pinned list to LRU list.

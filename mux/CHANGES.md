@@ -50,8 +50,16 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
  - An attribute that was new while the disk was full was lost at the next start,
    also when it was set again after the disk had space.  Now it cannot be made
    until its name can be saved.
- - After a failed write to the database, the server tries again every 10
-   seconds.  It waited for the next change.
+ - Changes to objects, channels and mail that were made while the disk was full
+   were lost at the next start: owners, powers, flags, parents, links, new
+   channels, new messages.  Now the server tries to save them every 10 seconds,
+   and before a `@dump`, a `@shutdown` and a `@restart`.
+ - Attributes, too, are tried again every 10 seconds.  The server waited for
+   the next change.
+ - Wizards are told when the database cannot be written, and when it can be
+   written again.
+ - With the optional `comsys_mod` or `mail_mod`, changes to channels or mail are
+   not saved again.  Wizards are told that some were lost.
 
 ## Network
 

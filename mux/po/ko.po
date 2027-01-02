@@ -48,7 +48,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: TinyMUX 2.14\n"
 "Report-Msgid-Bugs-To: tinymux@googlegroups.com\n"
-"POT-Creation-Date: 2027-01-02 02:14+0000\n"
+"POT-Creation-Date: 2027-01-02 12:39+0000\n"
 "PO-Revision-Date: 2026-07-27 00:00+0000\n"
 "Last-Translator: unassigned <tinymux@googlegroups.com>\n"
 "Language-Team: Korean <tinymux@googlegroups.com>\n"
@@ -4631,4 +4631,16 @@ msgstr ""
 
 #: modules/engine/predicates.cpp:1589
 msgid "The program bin/netmux cannot be run."
+msgstr ""
+
+#: modules/engine/db.cpp:3694 modules/engine/db.cpp:3711
+msgid "GAME: Some changes to channels or mail were not saved."
+msgstr ""
+
+#: modules/engine/db.cpp:3740
+msgid "GAME: Changes can be saved again."
+msgstr ""
+
+#: modules/engine/db.cpp:3730
+msgid "GAME: Changes cannot be saved.  The disk may be full."
 msgstr ""

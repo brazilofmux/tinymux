@@ -889,6 +889,54 @@ storage => sub {
     $s = login('#1', 'potrzebie');
     $out = ask($s, 'think N=[get(me/NEWNAME)] O=[get(me/OLDNAME)] [hasattr(me,OTHER)]');
     check('the attributes are there after the next start', $out =~ /N=two O=x 0/, $out);
+
+    # When the database cannot be written, the game goes on.  What is changed
+    # then must be saved later.
+    my $sql = sub {
+        open(my $fh, '|-', 'python3', '-c', "import sqlite3, sys\n"
+            . "c = sqlite3.connect('$dir/d/t.sqlite', timeout=20, isolation_level=None)\nc.executescript(sys.stdin.read())\n") or die $!;
+        print $fh @_;
+        return close($fh);
+    };
+    my @tables = qw(objects attributes channels channel_users player_channels mail_headers mail_bodies metadata);
+    my ($refuse, $accept) = ('', '');
+    for my $t (@tables) {
+        for my $op (qw(INSERT UPDATE DELETE)) {
+            $refuse .= "CREATE TRIGGER no_${t}_$op BEFORE $op ON $t BEGIN SELECT RAISE(ABORT, 'refused'); END;\n";
+            $accept .= "DROP TRIGGER no_${t}_$op;\n";
+        }
+    }
+    ask($s, '@pcreate Ann=annpassword', '@ccreate Old', 'addcom old=Old', '@mail/quick me/First=one');
+    for my $how ('crash', 'shutdown') {
+        my ($box) = ask($s, "\@create Box$how", "\&KEPT Box$how=$how", "think box=[num(Box$how)].") =~ /box=(#\d+)\./;
+        ask($s, 'give Ann=1000', "\@create Bin$how", "\@ccreate Gone$how");
+        my $trash = (ask($s, '@create Trash', 'think trash=[num(Trash)].') =~ /trash=(#\d+)\./)[0];
+        select(undef, undef, undef, 1);
+        check("writes are refused ($how)", $sql->($refuse));
+        ask($s, "\@set $box=dark", "\@parent $box=Bin$how", "\@chown $box=Ann", '@power *Ann=builder', "\@destroy/instant $trash",
+            "\@ccreate New$how", "\@cdestroy Gone$how", "comtitle old=Title$how", "\@mail/quick me/While$how=two");
+        my $state = "think [hasflag($box,dark)] [name(parent($box))] [name(owner($box))] [get($box/KEPT)] [haspower(*Ann,builder)] [type($trash)] [mail()] [comtitle(me,Old)] [channels()]";
+        my $now = ask($s, $state);
+        check("the changes are made ($how)", $now =~ /^1 Bin$how Ann $how 1 #-1 NOT FOUND \d+ Title$how .*New$how/ && $now !~ /Gone/, $now);
+        if ($how eq 'crash') {
+            my $told = until_text($s, qr/cannot be saved/, 25);
+            check('wizards are told that nothing is saved', $told =~ /cannot be saved/, $told);
+            $sql->($accept);
+            $told = until_text($s, qr/can be saved again/, 25);
+            check('wizards are told that it works again', $told =~ /can be saved again/, $told);
+            kill('KILL', $pid);
+        } else {
+            $sql->($accept);
+            print $s "\@shutdown\n";
+        }
+        waitpid($pid, 0);
+        start();
+        $s = login('#1', 'potrzebie');
+        $out = ask($s, $state);
+        check("the changes are there after the $how", $out eq $now, "$now / $out");
+        $out = ask($s, '@mail');
+        check("the mail is there after the $how", $out =~ /First/ && $out =~ /While$how/, $out);
+    }
 },
 
 restart => sub {

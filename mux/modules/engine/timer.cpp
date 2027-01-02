@@ -203,6 +203,35 @@ void dispatch_CheckEvents(void *pUnused, int iUnused)
     scheduler.DeferTask(mudstate.events_counter, PRIORITY_SYSTEM, dispatch_CheckEvents, 0, 0);
 }
 
+// Wizards are told when the database cannot be written, and it is saved again
+// when it can.  On a large game that takes a while, so do not spend more than
+// one percent of the time on it.
+//
+static void dispatch_SaveUnsaved(void *pUnused, int iUnused)
+{
+    UNUSED_PARAMETER(pUnused);
+    UNUSED_PARAMETER(iUnused);
+
+    const UTF8 *cmdsave = g_debug_cmd;
+    g_debug_cmd = T("< saveunsaved >");
+
+    CLinearTimeAbsolute ltaStart;
+    ltaStart.GetUTC();
+    run_task_body([]() { sqlite_save_unsaved(); }, T("saveunsaved"));
+    CLinearTimeAbsolute ltaNow;
+    ltaNow.GetUTC();
+
+    CLinearTimeDelta ltdNext;
+    ltdNext.SetSeconds(10);
+    CLinearTimeDelta ltdPause = (ltaNow - ltaStart) * 100;
+    if (ltdNext < ltdPause)
+    {
+        ltdNext = ltdPause;
+    }
+    scheduler.DeferTask(ltaNow + ltdNext, PRIORITY_SYSTEM, dispatch_SaveUnsaved, 0, 0);
+    g_debug_cmd = cmdsave;
+}
+
 void dispatch_CacheTick(void *pUnused, int iUnused)
 {
     UNUSED_PARAMETER(pUnused);
@@ -283,6 +312,9 @@ void init_timer(void)
     }
     scheduler.DeferTask(ltaNow+mudconf.cache_tick_period, PRIORITY_SYSTEM,
         dispatch_CacheTick, 0, 0);
+
+    ltd.SetSeconds(10);
+    scheduler.DeferTask(ltaNow + ltd, PRIORITY_SYSTEM, dispatch_SaveUnsaved, 0, 0);
 
     // Setup one-shot task to enable restarting 15 seconds after startmux.
     //
