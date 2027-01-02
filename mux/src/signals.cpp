@@ -387,7 +387,12 @@ void LogStatBuf(int stat_buf, const char *Name)
 
 #endif  // UNIX_SIGNALS
 
-static void DCL_CDECL sighandler(int sig)
+static void DCL_CDECL sighandler(int sig);
+
+// What a signal asks for.  This logs, allocates memory, and takes locks, so a
+// signal handler must not call it, except when there is nothing left to lose.
+//
+static void handle_signal(int sig)
 {
 #if defined(UNIX_SIGNALS)
     int stat_buf;
@@ -691,6 +696,54 @@ static void DCL_CDECL sighandler(int sig)
     }
     signal(sig, CAST_SIGNAL_FUNC sighandler);
     mudstate.panicking = false;
+}
+
+static const int deferred_signals[] =
+{
+    SIGINT,
+    SIGTERM,
+#if defined(UNIX_SIGNALS)
+    SIGCHLD,
+    SIGHUP,
+    SIGQUIT,
+    SIGUSR1,
+    SIGUSR2,
+#endif // UNIX_SIGNALS
+#ifdef SIGXCPU
+    SIGXCPU,
+#endif // SIGXCPU
+};
+constexpr size_t nDeferred = sizeof(deferred_signals)/sizeof(deferred_signals[0]);
+static volatile sig_atomic_t signal_pending[nDeferred];
+
+// The interrupted code may hold a lock.  The server used to wait for its own
+// lock forever, when a helper ended while the time was looked up for the log.
+// So, only remember the signal.  The main loop does the rest.
+//
+static void DCL_CDECL sighandler(int sig)
+{
+    for (size_t i = 0; i < nDeferred; i++)
+    {
+        if (deferred_signals[i] == sig)
+        {
+            signal_pending[i] = 1;
+            signal(sig, CAST_SIGNAL_FUNC sighandler);
+            return;
+        }
+    }
+    handle_signal(sig);
+}
+
+void process_signals(void)
+{
+    for (size_t i = 0; i < nDeferred; i++)
+    {
+        if (signal_pending[i])
+        {
+            signal_pending[i] = 0;
+            handle_signal(deferred_signals[i]);
+        }
+    }
 }
 
 NAMETAB sigactions_nametab[] =
