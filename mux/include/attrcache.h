@@ -25,6 +25,7 @@ void cache_close(void);
 void cache_tick(void);
 bool cache_sync(void);
 bool cache_flush_writes(void);
+bool cache_flush_failed(void);
 void cache_discard_writes(void);
 // Drop pending OP_CODE_CACHE_PUT ops only (keep attribute put/del).
 // Used by jitstats(flush) so a subsequent DELETE FROM code_cache is not

@@ -4652,3 +4652,15 @@ msgstr ""
 #: modules/engine/predicates.cpp:1589
 msgid "The program bin/netmux cannot be run."
 msgstr ""
+
+#: modules/engine/db.cpp
+msgid "GAME: Some changes to channels or mail were not saved."
+msgstr ""
+
+#: modules/engine/db.cpp
+msgid "GAME: Changes can be saved again."
+msgstr ""
+
+#: modules/engine/db.cpp
+msgid "GAME: Changes cannot be saved.  The disk may be full."
+msgstr ""

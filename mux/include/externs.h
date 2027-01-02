@@ -1754,6 +1754,7 @@ void pcache_trim(void);
 class CSQLiteBackend;
 extern CSQLiteBackend *g_pSQLiteBackend;
 bool sqlite_sync_runtime(void);
+bool sqlite_save_unsaved(void);
 int sqlite_load_game(void);
 void db_validate_refs(void);
 bool sqlite_sync_comsys(void);

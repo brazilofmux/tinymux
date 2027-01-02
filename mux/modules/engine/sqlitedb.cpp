@@ -1251,6 +1251,19 @@ void CSQLiteDB::FinalizeStatements()
 // Object metadata operations
 // ---------------------------------------------------------------------------
 
+// Remember that a write failed.  A row which refers to something that does not
+// exist is not worth another attempt.
+//
+bool CSQLiteDB::Wrote(bool bOk, int areas)
+{
+    if (  !bOk
+       && SQLITE_CONSTRAINT_FOREIGNKEY != sqlite3_extended_errcode(m_db))
+    {
+        m_unsaved |= areas;
+    }
+    return bOk;
+}
+
 bool CSQLiteDB::InsertObject(const ObjectRecord &obj)
 {
     sqlite3_bind_int(m_stmtObjInsert, 1, obj.dbref_val);
@@ -1279,7 +1292,7 @@ bool CSQLiteDB::InsertObject(const ObjectRecord &obj)
     }
     fprintf(stderr, "CSQLiteDB::InsertObject(#%d): %s\n",
         obj.dbref_val, sqlite3_errmsg(m_db));
-    return false;
+    return Wrote(false, UNSAVED_OBJECTS);
 }
 
 bool CSQLiteDB::DeleteObject(dbref obj)
@@ -1293,12 +1306,12 @@ bool CSQLiteDB::DeleteObject(dbref obj)
         m_stats.obj_deletes++;
         return true;
     }
-    return false;
+    return Wrote(false, UNSAVED_OBJECTS);
 }
 
 bool CSQLiteDB::ClearObjectTable()
 {
-    return SQLITE_OK == sqlite3_exec(m_db, "DELETE FROM objects;", nullptr, nullptr, nullptr);
+    return Wrote(SQLITE_OK == sqlite3_exec(m_db, "DELETE FROM objects;", nullptr, nullptr, nullptr), UNSAVED_OBJECTS);
 }
 
 bool CSQLiteDB::LoadObject(dbref obj, ObjectRecord &rec)
@@ -1389,7 +1402,7 @@ bool CSQLiteDB::UpdateSingleField(sqlite3_stmt *stmt, dbref obj, int val)
         m_stats.obj_updates++;
         return true;
     }
-    return false;
+    return Wrote(false, UNSAVED_OBJECTS);
 }
 
 bool CSQLiteDB::UpdateLocation(dbref obj, dbref val) { return UpdateSingleField(m_stmtUpdateLocation, obj, val); }
@@ -1416,7 +1429,7 @@ bool CSQLiteDB::UpdateFlags(dbref obj, FLAG f1, FLAG f2, FLAG f3)
         m_stats.obj_updates++;
         return true;
     }
-    return false;
+    return Wrote(false, UNSAVED_OBJECTS);
 }
 
 bool CSQLiteDB::UpdatePowers(dbref obj, POWER p1, POWER p2)
@@ -1432,7 +1445,7 @@ bool CSQLiteDB::UpdatePowers(dbref obj, POWER p1, POWER p2)
         m_stats.obj_updates++;
         return true;
     }
-    return false;
+    return Wrote(false, UNSAVED_OBJECTS);
 }
 
 // ---------------------------------------------------------------------------
@@ -1758,7 +1771,7 @@ bool CSQLiteDB::PutAttrName(int attrnum, const char *name, int flags)
     int rc = sqlite3_step(m_stmtAttrNamePut);
     sqlite3_reset(m_stmtAttrNamePut);
 
-    return SQLITE_DONE == rc;
+    return Wrote(SQLITE_DONE == rc, UNSAVED_OBJECTS);
 }
 
 bool CSQLiteDB::DelAttrName(int attrnum)
@@ -1768,12 +1781,12 @@ bool CSQLiteDB::DelAttrName(int attrnum)
     int rc = sqlite3_step(m_stmtAttrNameDel);
     sqlite3_reset(m_stmtAttrNameDel);
 
-    return SQLITE_DONE == rc;
+    return Wrote(SQLITE_DONE == rc, UNSAVED_OBJECTS);
 }
 
 bool CSQLiteDB::ClearAttrNames()
 {
-    return SQLITE_OK == sqlite3_exec(m_db, "DELETE FROM attrnames;", nullptr, nullptr, nullptr);
+    return Wrote(SQLITE_OK == sqlite3_exec(m_db, "DELETE FROM attrnames;", nullptr, nullptr, nullptr), UNSAVED_OBJECTS);
 }
 
 bool CSQLiteDB::LoadAllAttrNames(AttrNameCallback cb)
@@ -1823,7 +1836,10 @@ bool CSQLiteDB::PutMeta(const char *key, int value)
     int rc = sqlite3_step(m_stmtMetaPut);
     sqlite3_reset(m_stmtMetaPut);
 
-    return SQLITE_DONE == rc;
+    return Wrote(SQLITE_DONE == rc,
+        (0 == strcmp(key, "has_comsys"))  ? UNSAVED_COMSYS
+      : (0 == strcmp(key, "mail_db_top")) ? UNSAVED_MAIL
+      : UNSAVED_OBJECTS);
 }
 
 CSQLiteDB::MetaGetResult CSQLiteDB::GetMetaEx(const char *key, int *value)
@@ -1864,7 +1880,7 @@ bool CSQLiteDB::Begin()
 
 bool CSQLiteDB::Commit()
 {
-    return SQLITE_OK == sqlite3_exec(m_db, "COMMIT", nullptr, nullptr, nullptr);
+    return Wrote(SQLITE_OK == sqlite3_exec(m_db, "COMMIT", nullptr, nullptr, nullptr), UNSAVED_OBJECTS);
 }
 
 bool CSQLiteDB::Rollback()
@@ -2302,9 +2318,9 @@ bool CSQLiteDB::Optimize()
 
 bool CSQLiteDB::ClearComsysTables()
 {
-    return SQLITE_OK == sqlite3_exec(m_db,
+    return Wrote(SQLITE_OK == sqlite3_exec(m_db,
         "DELETE FROM channels; DELETE FROM channel_users; DELETE FROM player_channels;",
-        nullptr, nullptr, nullptr);
+        nullptr, nullptr, nullptr), UNSAVED_COMSYS);
 }
 
 bool CSQLiteDB::SyncChannel(const UTF8 *name, const UTF8 *header,
@@ -2325,7 +2341,7 @@ bool CSQLiteDB::SyncChannel(const UTF8 *name, const UTF8 *header,
 
     int rc = sqlite3_step(m_stmtChannelSync);
     sqlite3_reset(m_stmtChannelSync);
-    return SQLITE_DONE == rc;
+    return Wrote(SQLITE_DONE == rc, UNSAVED_COMSYS);
 }
 
 bool CSQLiteDB::SyncChannelUser(const UTF8 *channel_name, int who,
@@ -2341,7 +2357,7 @@ bool CSQLiteDB::SyncChannelUser(const UTF8 *channel_name, int who,
 
     int rc = sqlite3_step(m_stmtChannelUserSync);
     sqlite3_reset(m_stmtChannelUserSync);
-    return SQLITE_DONE == rc;
+    return Wrote(SQLITE_DONE == rc, UNSAVED_COMSYS);
 }
 
 bool CSQLiteDB::SyncPlayerChannel(int who, const UTF8 *alias,
@@ -2353,7 +2369,7 @@ bool CSQLiteDB::SyncPlayerChannel(int who, const UTF8 *alias,
 
     int rc = sqlite3_step(m_stmtPlayerChannelSync);
     sqlite3_reset(m_stmtPlayerChannelSync);
-    return SQLITE_DONE == rc;
+    return Wrote(SQLITE_DONE == rc, UNSAVED_COMSYS);
 }
 
 bool CSQLiteDB::DeleteChannel(const UTF8 *name)
@@ -2361,7 +2377,7 @@ bool CSQLiteDB::DeleteChannel(const UTF8 *name)
     sqlite3_bind_text(m_stmtChannelDelete, 1, reinterpret_cast<const char *>(name), -1, SQLITE_STATIC);
     int rc = sqlite3_step(m_stmtChannelDelete);
     sqlite3_reset(m_stmtChannelDelete);
-    return SQLITE_DONE == rc;
+    return Wrote(SQLITE_DONE == rc, UNSAVED_COMSYS);
 }
 
 bool CSQLiteDB::DeleteChannelUser(const UTF8 *channel_name, int who)
@@ -2370,7 +2386,7 @@ bool CSQLiteDB::DeleteChannelUser(const UTF8 *channel_name, int who)
     sqlite3_bind_int(m_stmtChannelUserDelete, 2, who);
     int rc = sqlite3_step(m_stmtChannelUserDelete);
     sqlite3_reset(m_stmtChannelUserDelete);
-    return SQLITE_DONE == rc;
+    return Wrote(SQLITE_DONE == rc, UNSAVED_COMSYS);
 }
 
 bool CSQLiteDB::DeletePlayerChannel(int who, const UTF8 *alias)
@@ -2379,7 +2395,7 @@ bool CSQLiteDB::DeletePlayerChannel(int who, const UTF8 *alias)
     sqlite3_bind_text(m_stmtPlayerChannelDelete, 2, reinterpret_cast<const char *>(alias), -1, SQLITE_STATIC);
     int rc = sqlite3_step(m_stmtPlayerChannelDelete);
     sqlite3_reset(m_stmtPlayerChannelDelete);
-    return SQLITE_DONE == rc;
+    return Wrote(SQLITE_DONE == rc, UNSAVED_COMSYS);
 }
 
 bool CSQLiteDB::DeleteAllPlayerChannels(int who)
@@ -2387,7 +2403,7 @@ bool CSQLiteDB::DeleteAllPlayerChannels(int who)
     sqlite3_bind_int(m_stmtPlayerChannelDeleteAll, 1, who);
     int rc = sqlite3_step(m_stmtPlayerChannelDeleteAll);
     sqlite3_reset(m_stmtPlayerChannelDeleteAll);
-    return SQLITE_DONE == rc;
+    return Wrote(SQLITE_DONE == rc, UNSAVED_COMSYS);
 }
 
 bool CSQLiteDB::LoadAllChannels(ChannelCallback cb)
@@ -2493,16 +2509,16 @@ bool CSQLiteDB::LoadAllPlayerChannels(PlayerChannelCallback cb)
 
 bool CSQLiteDB::ClearMailAliases()
 {
-    return SQLITE_OK == sqlite3_exec(m_db,
+    return Wrote(SQLITE_OK == sqlite3_exec(m_db,
         "DELETE FROM mail_aliases;",
-        nullptr, nullptr, nullptr);
+        nullptr, nullptr, nullptr), UNSAVED_MAIL);
 }
 
 bool CSQLiteDB::ClearMailTables()
 {
-    return SQLITE_OK == sqlite3_exec(m_db,
+    return Wrote(SQLITE_OK == sqlite3_exec(m_db,
         "DELETE FROM mail_headers; DELETE FROM mail_bodies; DELETE FROM mail_aliases;",
-        nullptr, nullptr, nullptr);
+        nullptr, nullptr, nullptr), UNSAVED_MAIL);
 }
 
 bool CSQLiteDB::SyncMailHeader(int to_player, int from_player, int body_number,
@@ -2519,7 +2535,7 @@ bool CSQLiteDB::SyncMailHeader(int to_player, int from_player, int body_number,
 
     int rc = sqlite3_step(m_stmtMailHeaderSync);
     sqlite3_reset(m_stmtMailHeaderSync);
-    return SQLITE_DONE == rc;
+    return Wrote(SQLITE_DONE == rc, UNSAVED_MAIL);
 }
 
 bool CSQLiteDB::SyncMailBody(int number, const UTF8 *message)
@@ -2529,7 +2545,7 @@ bool CSQLiteDB::SyncMailBody(int number, const UTF8 *message)
 
     int rc = sqlite3_step(m_stmtMailBodySync);
     sqlite3_reset(m_stmtMailBodySync);
-    return SQLITE_DONE == rc;
+    return Wrote(SQLITE_DONE == rc, UNSAVED_MAIL);
 }
 
 int64_t CSQLiteDB::InsertMailHeaderReturningId(int to_player, int from_player,
@@ -2551,6 +2567,7 @@ int64_t CSQLiteDB::InsertMailHeaderReturningId(int to_player, int from_player,
     {
         return sqlite3_last_insert_rowid(m_db);
     }
+    Wrote(false, UNSAVED_MAIL);
     return -1;
 }
 
@@ -2560,7 +2577,7 @@ bool CSQLiteDB::UpdateMailReadFlags(int64_t rowid, int read_flags)
     sqlite3_bind_int64(m_stmtMailHeaderUpdateFlags, 2, rowid);
     int rc = sqlite3_step(m_stmtMailHeaderUpdateFlags);
     sqlite3_reset(m_stmtMailHeaderUpdateFlags);
-    return SQLITE_DONE == rc;
+    return Wrote(SQLITE_DONE == rc, UNSAVED_MAIL);
 }
 
 bool CSQLiteDB::DeleteMailHeader(int64_t rowid)
@@ -2568,7 +2585,7 @@ bool CSQLiteDB::DeleteMailHeader(int64_t rowid)
     sqlite3_bind_int64(m_stmtMailHeaderDelete, 1, rowid);
     int rc = sqlite3_step(m_stmtMailHeaderDelete);
     sqlite3_reset(m_stmtMailHeaderDelete);
-    return SQLITE_DONE == rc;
+    return Wrote(SQLITE_DONE == rc, UNSAVED_MAIL);
 }
 
 bool CSQLiteDB::DeleteAllMailHeaders(int to_player)
@@ -2576,7 +2593,7 @@ bool CSQLiteDB::DeleteAllMailHeaders(int to_player)
     sqlite3_bind_int(m_stmtMailHeaderDeleteAll, 1, to_player);
     int rc = sqlite3_step(m_stmtMailHeaderDeleteAll);
     sqlite3_reset(m_stmtMailHeaderDeleteAll);
-    return SQLITE_DONE == rc;
+    return Wrote(SQLITE_DONE == rc, UNSAVED_MAIL);
 }
 
 bool CSQLiteDB::DeleteMailBody(int number)
@@ -2584,7 +2601,7 @@ bool CSQLiteDB::DeleteMailBody(int number)
     sqlite3_bind_int(m_stmtMailBodyDelete, 1, number);
     int rc = sqlite3_step(m_stmtMailBodyDelete);
     sqlite3_reset(m_stmtMailBodyDelete);
-    return SQLITE_DONE == rc;
+    return Wrote(SQLITE_DONE == rc, UNSAVED_MAIL);
 }
 
 bool CSQLiteDB::SyncMailAlias(int owner, const UTF8 *name, const UTF8 *desc,
@@ -2598,7 +2615,7 @@ bool CSQLiteDB::SyncMailAlias(int owner, const UTF8 *name, const UTF8 *desc,
 
     int rc = sqlite3_step(m_stmtMailAliasSync);
     sqlite3_reset(m_stmtMailAliasSync);
-    return SQLITE_DONE == rc;
+    return Wrote(SQLITE_DONE == rc, UNSAVED_MAIL);
 }
 
 bool CSQLiteDB::LoadAllMailHeaders(MailHeaderCallback cb)
