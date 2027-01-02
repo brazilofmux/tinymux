@@ -87,16 +87,6 @@ msgstr ""
 msgid "Lost"
 msgstr ""
 
-#: modules/comsys/comsys_mod.cpp:585
-#, c-format
-msgid "%s %s has connected."
-msgstr "%s %s님이 접속했습니다."
-
-#: modules/comsys/comsys_mod.cpp:631
-#, c-format
-msgid "%s %s has disconnected."
-msgstr "%s %s님이 접속을 종료했습니다."
-
 #: modules/comsys/comsys_mod.cpp:664 modules/comsys/comsys_mod.cpp:674
 #: modules/comsys/comsys_mod.cpp:2622 modules/engine/comsys.cpp:3209
 #: modules/engine/comsys.cpp:3472 modules/engine/comsys.cpp:3478
@@ -187,10 +177,6 @@ msgstr "재갈이 물린 플레이어는 채널에서 말할 수 없습니다."
 #: modules/comsys/comsys_mod.cpp:2143 modules/engine/comsys.cpp:1723
 msgid "That channel type cannot be transmitted on."
 msgstr "그 유형의 채널에서는 송신할 수 없습니다."
-
-#: modules/comsys/comsys_mod.cpp:2155
-msgid "You don’t have enough coins."
-msgstr "동전이 충분하지 않습니다."
 
 #: modules/comsys/comsys_mod.cpp:2212 modules/engine/speech.cpp:228
 #: modules/engine/speech.cpp:230 modules/engine/speech.cpp:1226
@@ -308,14 +294,6 @@ msgstr "-- 채널 목록 끝 --"
 msgid "Description"
 msgstr ""
 
-#: modules/comsys/comsys_mod.cpp:2990
-msgid "No description."
-msgstr "설명이 없습니다."
-
-#: modules/comsys/comsys_mod.cpp:3038
-msgid "You must specify a channel."
-msgstr "채널을 지정해야 합니다."
-
 #: modules/comsys/comsys_mod.cpp:3079 modules/comsys/comsys_mod.cpp:3213
 #: modules/comsys/comsys_mod.cpp:3269 modules/comsys/comsys_mod.cpp:3600
 #: modules/engine/command.cpp:685 modules/engine/match.cpp:19
@@ -379,11 +357,6 @@ msgstr "@cset: 채널 %s에서 위장을 허용하지 않습니다."
 msgid "Channel %s is now disassociated from any channel object."
 msgstr "채널 %s이(가) 더 이상 어떤 사물과도 연결되어 있지 않습니다."
 
-#: modules/comsys/comsys_mod.cpp:3351
-#, c-format
-msgid "Channel %s is now using %s(#%d) as channel object."
-msgstr "채널 %1$s이(가) 이제 %2$s(#%3$d)을(를) 채널 사물로 사용합니다."
-
 #: modules/comsys/comsys_mod.cpp:3359
 #, c-format
 msgid "%d is not a valid channel object."
@@ -407,11 +380,6 @@ msgstr ""
 #, c-format
 msgid "@cset: Channel %s maximum history set."
 msgstr "@cset: 채널 %s의 최대 기록을 설정했습니다."
-
-#: modules/comsys/comsys_mod.cpp:3520 modules/comsys/comsys_mod.cpp:3536
-#, c-format
-msgid "@cset: Failed.  Is logging enabled for %s?"
-msgstr ""
 
 #: modules/comsys/comsys_mod.cpp:3556
 #, c-format
@@ -439,11 +407,6 @@ msgstr "%2$s 채널에서 %1$s님을 내보냈습니다."
 #, c-format
 msgid "%s boots you off channel %s."
 msgstr "%1$s님이 %2$s 채널에서 당신을 내보냈습니다."
-
-#: modules/comsys/comsys_mod.cpp:3847
-#, c-format
-msgid "%s %s boots %s off the channel."
-msgstr ""
 
 #: modules/comsys/comsys_mod.cpp:3922 modules/comsys/comsys_mod.cpp:3944
 #: modules/engine/comsys.cpp:2577 modules/engine/comsys.cpp:2587
@@ -495,35 +458,14 @@ msgstr "그 별칭을 찾을 수 없습니다."
 msgid "You must specify a channel to create."
 msgstr "만들 채널을 지정해야 합니다."
 
-#: modules/comsys/comsys_mod.cpp:4145
-msgid "You do not have permission to create channels."
-msgstr "채널을 만들 권한이 없습니다."
-
-#: modules/comsys/comsys_mod.cpp:4163
-#, c-format
-msgid "Channel names must be at most %d characters."
-msgstr ""
-
-#: modules/comsys/comsys_mod.cpp:4177
-msgid "That channel already exists."
-msgstr "그 채널은 이미 존재합니다."
-
 #: modules/comsys/comsys_mod.cpp:4209 modules/engine/comsys.cpp:2847
 #, c-format
 msgid "Channel %s created."
 msgstr "채널 %s을(를) 만들었습니다."
 
-#: modules/comsys/comsys_mod.cpp:4224
-msgid "You must specify a channel to destroy."
-msgstr "삭제할 채널을 지정해야 합니다."
-
 #: modules/comsys/comsys_mod.cpp:4235 modules/engine/comsys.cpp:4161
 msgid "That channel does not exist."
 msgstr "그 채널이 존재하지 않습니다."
-
-#: modules/comsys/comsys_mod.cpp:4255
-msgid "You do not have permission to destroy that channel."
-msgstr "그 채널을 삭제할 권한이 없습니다."
 
 #: modules/comsys/comsys_mod.cpp:4303 modules/engine/comsys.cpp:2904
 #, c-format
@@ -2965,11 +2907,6 @@ msgstr ""
 msgid "MAIL: Number of mail aliases defined: %d"
 msgstr ""
 
-#: modules/engine/mail.cpp:5231
-#, c-format
-msgid "MAIL: Vector capacity: %d"
-msgstr ""
-
 #: modules/engine/mail.cpp:5339 modules/mail/mail_mod.cpp:2447
 msgid "MAIL: Mail retracted."
 msgstr ""
@@ -4548,16 +4485,6 @@ msgstr ""
 msgid "MAIL: Out of memory, message not sent."
 msgstr ""
 
-#: modules/mail/mail_mod.cpp:3979
-#, c-format
-msgid "MAIL: To: %s"
-msgstr ""
-
-#: modules/mail/mail_mod.cpp:3983
-#, c-format
-msgid "MAIL: Subject: %s"
-msgstr ""
-
 #: modules/mail/mail_mod.cpp:4026
 msgid "MAIL: Nothing to edit."
 msgstr ""
@@ -4631,10 +4558,6 @@ msgstr ""
 
 #: modules/engine/predicates.cpp:1589
 msgid "The program bin/netmux cannot be run."
-msgstr ""
-
-#: modules/engine/db.cpp:3694 modules/engine/db.cpp:3711
-msgid "GAME: Some changes to channels or mail were not saved."
 msgstr ""
 
 #: modules/engine/db.cpp:3740

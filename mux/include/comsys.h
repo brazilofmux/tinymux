@@ -148,6 +148,8 @@ void del_comsys(dbref who);
 //! \param player - dbref of player to add
 //! \param ch - comsys channel pointer to add to
 void do_joinchannel(dbref player, struct channel *ch);
+void ChannelMOTD(dbref executor, dbref enactor, int attr);
+UTF8 *eval_channel_attr(dbref obj, dbref enactor, const UTF8 *aname, const UTF8 *args[], int nargs);
 
 //! \brief Remove disconnecting player from the active user list for all channels
 //! \param player - dbref to remove

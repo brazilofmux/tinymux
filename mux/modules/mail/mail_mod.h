@@ -24,8 +24,6 @@
 
 const MUX_CID CID_MailMod = UINT64_C(0x00000002D7A3E1B5);
 
-#define MOD_LBUF_SIZE   8000
-
 // #1875: soft caps for @malias growth (process memory + SQLite rewrite cost).
 // Enforced on create/add and when loading persisted aliases.
 //
@@ -41,6 +39,12 @@ const MUX_CID CID_MailMod = UINT64_C(0x00000002D7A3E1B5);
 #define MOD_A_MAILMSG     206
 #define MOD_A_MAILSUB     207
 #define MOD_A_MAILFLAGS   211
+#define MOD_A_MAILCURF    208
+#define MOD_A_MAILFOLDERS 96
+
+// Room for a name with colors.
+//
+#define MOD_NAME_SIZE     512
 
 // Mail message flags (mirrored from mail.h).
 //
@@ -246,12 +250,11 @@ private:
     void set_player_folder(dbref player, int fnum);
     // Attribute write that reports a refusal instead of discarding it
     // (#1620).  All four Mailcurf/Mailfolders writes go through this.
-    void set_attr_checked(dbref player, const UTF8 *pAttr,
-        const UTF8 *pValue, const UTF8 *pWhere);
 
     const UTF8 *get_folder_name(dbref player, int fld);
     int  get_folder_number(dbref player, const UTF8 *name);
     int  parse_folder(dbref player, const UTF8 *folder_string);
+    std::vector<std::pair<int, std::string>> get_folders(dbref player);
     void add_folder_name(dbref player, int fld, const UTF8 *name);
     bool mail_to_player(dbref player, struct mail *mp);
     bool mail_from_player(dbref player, struct mail *mp);
@@ -264,6 +267,7 @@ private:
     static UTF8 *status_chars(struct mail *mp);
     UTF8 *mail_list_time(const UTF8 *the_time);
     void get_player_name(dbref who, UTF8 *buf, size_t bufsize);
+    dbref find_player(dbref player, const UTF8 *pName);
     bool is_connected_visible(dbref who, dbref viewer);
 
     // Command implementations.
@@ -272,7 +276,8 @@ private:
         mail_flag flag, bool negate);
     void do_mail_purge(dbref player);
     void do_mail_list(dbref player, const UTF8 *arg1,
-        const UTF8 *arg2);
+        const UTF8 *arg2, bool sub);
+    void do_mail_debug(dbref player, const UTF8 *action, const UTF8 *victim);
     void do_mail_read(dbref player, const UTF8 *arg1,
         const UTF8 *arg2);
     void do_mail_next(dbref player);
@@ -381,6 +386,7 @@ private:
     void sqlite_wt_mail_body(int number, const UTF8 *message);
     void sqlite_wt_delete_mail_body(int number);
     void sqlite_wt_sync_all_aliases(void);
+    bool save_aliases(void);
 
 public:
     // mux_IUnknown
@@ -407,6 +413,7 @@ public:
         int *pRead, int *pUnread, int *pCleared) override;
     MUX_RESULT DestroyPlayerMail(dbref player) override;
     MUX_RESULT GetRevision(int *pRev) override;
+    MUX_RESULT SaveAll(void) override;
     MUX_RESULT SoftcodeSend(dbref player, const UTF8 *recipients,
         const UTF8 *subject, const UTF8 *message, const UTF8 **ppError) override;
 

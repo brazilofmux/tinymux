@@ -1,0 +1,408 @@
+# Commands for the "modules" groups of tools/ServerChecks, which runs them
+# with the built-in code and with the modules, and compares what the players
+# see.  W is the wizard, A is Ann, B is Bea, and O is Box, an object.
+#
+W @ccreate Public
+W @ccreate Public
+W @ccreate Bad Name
+W @ccreate
+W @ccreate [repeat(x,120)]
+W @ccreate Staff
+W @ccreate [ansi(r,Red)]
+W @clist
+W @clist/full
+W @clist P*
+W addcom pub=Public
+A addcom pub=Public
+B addcom p=Public
+A addcom pub=Staff
+A addcom x=Nosuch
+A addcom =Public
+A addcom y=
+A addcom bad alias=Public
+A addcom [repeat(a,20)]=Public
+A addcom two=Public
+A pub hello
+A pub :waves
+A pub ;'s here
+A pub
+A pub who
+A pub on
+A pub off
+A pub hidden
+A pub on
+A pub last
+A pub last 3
+A pub last 0
+A pub last bogus
+A pub last 99
+W @cset/log Public=5
+W @cset/log Public=bogus
+W @cset/timestamp_logs Public=on
+W @cset/timestamp_logs Public=off
+A pub one
+B p two
+B p :three
+A pub last
+A pub last 2
+B p last 50
+A comlist
+A comlist pub
+A comtitle pub=[ansi(r,Boss)]
+A pub titled
+A comtitle pub=[repeat(t,300)]
+A pub longtitle
+A comtitle pub=Short
+A comtitle/off pub
+A pub title off
+A comtitle/on pub
+A comtitle nosuch=x
+A comtitle pub=
+A comtitle
+W @cset/private Public
+W @clist
+A @clist
+W @cset/public Public
+W @cset/loud Public
+W @cset/quiet Public
+W @cset/spoof Public
+A pub spoofed
+W @cset/nospoof Public
+W @cset/object Public=Box
+W @cset/header Public=<Pub>
+W @cset/bogus Public
+W @cset Public
+W @cset/header Nosuch=x
+W @cset/header Public
+A pub header
+W @clist/full
+W @clist/header
+W @cwho Public
+W @cwho/all Public
+W @cwho Nosuch
+A @cwho Staff
+A @cwho
+W @cchown Public=Ann
+W @cchown Public=Nobody
+W @cchown Nosuch=Ann
+W @clist
+A @cset/header Public=Mine
+B @cset/header Public=Hers
+B @cdestroy Public
+W @ccharge Public=5
+W @ccharge Public=bogus
+W @ccharge Nosuch=1
+B p costs
+W @cset/charge Public
+W @cpattr Public=!join
+W @cpattr Public=!transmit
+W @cpflags Public=!join
+W @coflags Public=!transmit
+W @cpflags Public
+W @cpflags Public=bogus
+W @cpflags Public=join
+W @clist
+W @clist/comm
+W @lock Box=Ann
+B p locked?
+W @unlock Box
+W @cemit Public=Emitted
+W @cemit/noheader Public=Bare
+W @cemit Nosuch=x
+W @cemit Public=
+B @cemit Public=NotAllowed
+A @cemit Public=Owner
+W @cboot Public=Bea
+W @cboot/quiet Public=Ann
+W @cboot Public=Ann
+W @cboot Public=Nobody
+W @cboot Nosuch=Ann
+W @cboot Staff=Ann
+B p after boot
+B addcom p=Public
+A addcom pub=Public
+A allcom who
+A allcom off
+A pub closed
+A allcom on
+A allcom hi
+A allcom bogus
+A allcom
+A delcom two
+A delcom nosuch
+A delcom
+A clearcom
+A comlist
+A addcom pub=Public
+A addcom s=Staff
+B addcom s=Staff
+B +help
+W think [channels()] | [channels(Public)] | [channels(Ann)] | [channels(me)] | [cwho(Public)] | [cwho(Public,all)] | [cwho(Nosuch)] | [cwho(Public,off)]
+W think [comalias(Ann,Public)] | [comalias(me,Public)] | [comtitle(Ann,Public)] | [comalias(Ann,Nosuch)] | [chanobj(Public)] | [chaninfo(Public)] | [crecall(Public)] | [chanusers(Public)] | [chanfind(Ann)]
+A think [cemit(Public,viafn)] | [comalias(Bea,Public)] | [channels()] | [cwho(Staff)]
+W &CHATFORMAT Box=CF %0|%1|%2|%3|%4
+A pub formatted
+W &CHATFORMAT Box
+W &MOGRIFY`MESSAGE Box=M:%0
+W &MOGRIFY`PLAYERNAME Box=N:%0
+W &MOGRIFY`CHANNAME Box=C:%0
+W &MOGRIFY`TITLE Box=T:%0
+W &MOGRIFY`FORMAT Box=F:%0|%1|%2|%3|%4|%5|%6
+A pub mogrified
+W &MOGRIFY`BLOCK Box=no!
+A pub blocked
+W @wipe Box
+A @name me=Annie
+A pub renamed
+W @nuke Bea
+W @cwho Public
+W @destroy/instant Box
+A pub noobj
+W @clist
+W @cdestroy Public
+A pub gone
+A comlist
+W @cdestroy Nosuch
+W @cdestroy
+W @clist
+W @ccreate Talk
+W @ccreate [ansi(r,Red,g,Green)]
+W @ccreate [repeat(x,51)]
+W @ccreate [repeat(x,120)]
+W @ccreate Talk
+W @ccreate talk
+A @ccreate Mine
+W @clist/full
+W @clist/headers
+W addcom t=Talk
+A addcom t=Talk
+B addcom t=talk
+A addcom t2=Talk
+A t hello there
+A t :waves
+A t ;'s here
+A t : spaced
+A t :
+A t last x
+A t lastly this
+A t last 3
+A comtitle t=The [ansi(hr,Great)]
+A t titled
+A t who
+W t who
+B t who
+A comtitle t=[repeat(long,70)]
+A t long title
+A comtitle t=x%ty%rz
+A t who
+B comtitle/off t
+A t hidden title
+B comtitle/gag t
+A t off
+A t on
+B comtitle/ungag t
+A t off
+A t who
+A t hello
+A t on
+W @cset/spoof Talk
+A t spoofed
+A t :poses spoofed
+A t who
+W t who
+A comtitle t
+A t no title spoofed
+B comtitle/off t
+W @cset/nospoof Talk
+W @set me=dark
+W t off
+W t on
+W t who
+B t who
+W @cwho Talk
+W @cwho Talk/all
+W @set me=!dark
+W @create Obj
+W @cset/object Talk=Obj
+W @cset/object Talk=#1
+W @cset/object Talk=#99999
+W @cset/object Talk=here
+W @cset/object Talk=Obj
+W @cset/log Talk=5
+W @cset/log Talk=-3
+W @cset/log Talk=201
+W @cset/log Talk=5x
+W @cset/log Talk=5
+A t one
+A t two
+A t last
+A t last 1
+A t last 0
+A t last -4
+A t last 99999999999
+W t last
+W @cset/timestamp_logs Talk=1
+A t stamped
+B t last 2
+W @cset/timestamp_logs Talk=2
+W @cset/timestamp_logs Talk=0
+W @set Obj/HISTORY_1=dark
+W @cset/log Talk=2
+A t last
+W @desc Obj=A talking channel
+W @clist
+A @clist
+W @clist T*
+W @clist t?lk
+W @clist/full *e*
+A comlist T*
+A comlist *l?
+W @comjoin Obj=Welcome, %N! [name(%#)]
+W @comleave Obj=Bye %N.
+W @comon Obj=Back %N.
+W @comoff Obj=Resting %N.
+A t off
+A t on
+A delcom t2
+A delcom t
+A addcom t=Talk
+W @speechmod Obj=[ucstr(%0)] (%1)
+A t speech changed
+A t :poses changed
+A t ;semi
+A t off
+A t on
+W @speechmod Obj=
+W @saystring Obj=chatters
+A t say changed
+W @saystring Obj=
+W @saystring Ann=whispers
+A t mine
+W @speechmod Ann=<%0>
+A t mine too
+B t bea
+W @speechmod Ann=
+W @saystring Ann=
+W &MOGRIFY`MESSAGE Obj=\[%0\|%1\|%2\]
+A t mogrified
+W &MOGRIFY`MESSAGE Obj=
+W &MOGRIFY`FORMAT Obj=F:%1
+A t formatted
+W &CHATFORMAT Bea=Bea sees %1 from %2 on %0
+A t both
+W &MOGRIFY`OVERRIDE Obj=0.0
+A t zero override
+W &MOGRIFY`OVERRIDE Obj=1
+A t override
+W &MOGRIFY`OVERRIDE Obj=
+W &MOGRIFY`FORMAT Obj=
+A t chatformat only
+W &CHATFORMAT Bea=[null(%1)]
+A t empty chatformat
+W &CHATFORMAT Bea=
+W @create Par
+W &MOGRIFY`BLOCK Par=[if(strmatch(%2,*bad*),No %0 %1 %3 %4)]
+W @parent Obj=Par
+A t a bad word
+A t a fine word
+W &MOGRIFY`NOBUFFER Obj=1
+A t not kept
+A t last
+W &MOGRIFY`NOBUFFER Obj=
+W @parent Obj=
+W @cset/log Talk=0
+A t last
+O addcom b=Talk
+O b I am a box
+W @listen Box=*ping*
+W @ahear Box=b pong %0
+A t ping me
+W think waited
+W think waited
+W &heard Box=^*code*:@pemit %#=I heard %0
+W @set Box=monitor
+A t code word
+W think waited
+W t who
+W @set Box=puppet
+A t puppet sees
+W @set Box=!puppet
+W @set Box=!monitor
+W @cemit Talk=Emit
+W @cemit/noheader Talk=Emit
+W @cemit Talk=[repeat(0123456789,1500)]
+W @cemit/noheader Talk=[repeat(0123456789,3000)]
+W @cemit None=x
+A @cemit Talk=x
+A t [repeat(0123456789,400)]
+W @ccharge Talk=5
+W &money me=[money(Ann)]
+A t costs
+W think [sub(money(Ann),get(me/money))]
+W @ccharge Talk=30000
+A t too much
+W @ccharge Talk=40000
+W @ccharge Talk=0
+W @set Ann=gagged
+A t gagged
+A t who
+A t off
+A t last
+W @set Ann=!gagged
+W @cset/object Talk=
+W @cset/object Talk=Obj
+W @cpflags Talk=!join
+W @cpflags Talk=!transmit
+W @coflags Talk=receive
+W @coflags Talk=bogus
+A t not allowed
+W @lock/use Obj=*Ann
+A t allowed by lock
+B t not allowed
+W @cpflags Talk=transmit
+W @cpflags Talk=join
+W @cset/loud Talk
+W @cchown Talk=Ann
+W @cchown Talk=Box
+W @cchown Talk=#1
+W @cchown Talk=Nobody
+W @cchown Talk=me
+W @cboot Talk=Bea
+B t back
+B addcom t=Talk
+W comtitle t=Sir
+W @cboot/quiet Talk=Bea
+B addcom t=Talk
+W @cboot Talk=Nobody
+W @cboot Talk=Bob
+A @cboot Talk=Bea
+W @cboot Nope=Bea
+W @cset/header Talk=<[ansi(b,T)]>
+A t header
+W @cset/header Talk=
+A t no header
+W @cset/private Talk
+A @clist
+B comlist
+B clearcom
+B @clist
+A @clist/full
+W addcom r=Red Green
+W addcom r=RedGreen
+W r colored
+W allcom who
+W allcom off
+W allcom on
+W allcom x
+A delcom zz
+W @destroy Obj
+W @dbck
+W think waited
+A t after destroy
+W @cdestroy talk
+W @cdestroy Talk
+A t gone
+A comlist
+A allcom who
+W @nuke Ann
+W @clist

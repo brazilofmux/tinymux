@@ -3684,17 +3684,13 @@ bool sqlite_save_unsaved(void)
         }
     }
 
-    // A module has its own copy of the channels or the mail.  The one here is
-    // old, and must not replace it.
+    // A module has its own copy of the channels or the mail, and writes it.
     //
     if (unsaved & CSQLiteDB::UNSAVED_COMSYS)
     {
-        if (nullptr != mudstate.pIComsysControl)
-        {
-            raw_broadcast(WIZARD, M_("GAME: Some changes to channels or mail were not saved."));
-            sqldb.ClearUnsaved(CSQLiteDB::UNSAVED_COMSYS);
-        }
-        else if (sqlite_sync_comsys())
+        if (  (nullptr != mudstate.pIComsysControl)
+            ? MUX_SUCCEEDED(mudstate.pIComsysControl->SaveAll())
+            : sqlite_sync_comsys())
         {
             sqldb.ClearUnsaved(CSQLiteDB::UNSAVED_COMSYS);
         }
@@ -3706,12 +3702,9 @@ bool sqlite_save_unsaved(void)
 
     if (unsaved & CSQLiteDB::UNSAVED_MAIL)
     {
-        if (nullptr != mudstate.pIMailControl)
-        {
-            raw_broadcast(WIZARD, M_("GAME: Some changes to channels or mail were not saved."));
-            sqldb.ClearUnsaved(CSQLiteDB::UNSAVED_MAIL);
-        }
-        else if (sqlite_sync_mail())
+        if (  (nullptr != mudstate.pIMailControl)
+            ? MUX_SUCCEEDED(mudstate.pIMailControl->SaveAll())
+            : sqlite_sync_mail())
         {
             sqldb.ClearUnsaved(CSQLiteDB::UNSAVED_MAIL);
         }

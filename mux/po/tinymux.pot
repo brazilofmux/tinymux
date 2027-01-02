@@ -48,16 +48,6 @@ msgstr ""
 msgid "Lost"
 msgstr ""
 
-#: modules/comsys/comsys_mod.cpp:585
-#, c-format
-msgid "%s %s has connected."
-msgstr ""
-
-#: modules/comsys/comsys_mod.cpp:631
-#, c-format
-msgid "%s %s has disconnected."
-msgstr ""
-
 #: modules/comsys/comsys_mod.cpp:664 modules/comsys/comsys_mod.cpp:674
 #: modules/comsys/comsys_mod.cpp:2622 modules/engine/comsys.cpp:3209
 #: modules/engine/comsys.cpp:3472 modules/engine/comsys.cpp:3478
@@ -147,10 +137,6 @@ msgstr ""
 
 #: modules/comsys/comsys_mod.cpp:2143 modules/engine/comsys.cpp:1723
 msgid "That channel type cannot be transmitted on."
-msgstr ""
-
-#: modules/comsys/comsys_mod.cpp:2155
-msgid "You don’t have enough coins."
 msgstr ""
 
 #: modules/comsys/comsys_mod.cpp:2212 modules/engine/speech.cpp:228
@@ -269,14 +255,6 @@ msgstr ""
 msgid "Description"
 msgstr ""
 
-#: modules/comsys/comsys_mod.cpp:2990
-msgid "No description."
-msgstr ""
-
-#: modules/comsys/comsys_mod.cpp:3038
-msgid "You must specify a channel."
-msgstr ""
-
 #: modules/comsys/comsys_mod.cpp:3079 modules/comsys/comsys_mod.cpp:3213
 #: modules/comsys/comsys_mod.cpp:3269 modules/comsys/comsys_mod.cpp:3600
 #: modules/engine/command.cpp:685 modules/engine/match.cpp:19
@@ -340,11 +318,6 @@ msgstr ""
 msgid "Channel %s is now disassociated from any channel object."
 msgstr ""
 
-#: modules/comsys/comsys_mod.cpp:3351
-#, c-format
-msgid "Channel %s is now using %s(#%d) as channel object."
-msgstr ""
-
 #: modules/comsys/comsys_mod.cpp:3359
 #, c-format
 msgid "%d is not a valid channel object."
@@ -367,11 +340,6 @@ msgstr ""
 #: modules/comsys/comsys_mod.cpp:3491 modules/engine/comsys.cpp:3999
 #, c-format
 msgid "@cset: Channel %s maximum history set."
-msgstr ""
-
-#: modules/comsys/comsys_mod.cpp:3520 modules/comsys/comsys_mod.cpp:3536
-#, c-format
-msgid "@cset: Failed.  Is logging enabled for %s?"
 msgstr ""
 
 #: modules/comsys/comsys_mod.cpp:3556
@@ -399,11 +367,6 @@ msgstr ""
 #: modules/comsys/comsys_mod.cpp:3836 modules/engine/comsys.cpp:4107
 #, c-format
 msgid "%s boots you off channel %s."
-msgstr ""
-
-#: modules/comsys/comsys_mod.cpp:3847
-#, c-format
-msgid "%s %s boots %s off the channel."
 msgstr ""
 
 #: modules/comsys/comsys_mod.cpp:3922 modules/comsys/comsys_mod.cpp:3944
@@ -456,34 +419,13 @@ msgstr ""
 msgid "You must specify a channel to create."
 msgstr ""
 
-#: modules/comsys/comsys_mod.cpp:4145
-msgid "You do not have permission to create channels."
-msgstr ""
-
-#: modules/comsys/comsys_mod.cpp:4163
-#, c-format
-msgid "Channel names must be at most %d characters."
-msgstr ""
-
-#: modules/comsys/comsys_mod.cpp:4177
-msgid "That channel already exists."
-msgstr ""
-
 #: modules/comsys/comsys_mod.cpp:4209 modules/engine/comsys.cpp:2847
 #, c-format
 msgid "Channel %s created."
 msgstr ""
 
-#: modules/comsys/comsys_mod.cpp:4224
-msgid "You must specify a channel to destroy."
-msgstr ""
-
 #: modules/comsys/comsys_mod.cpp:4235 modules/engine/comsys.cpp:4161
 msgid "That channel does not exist."
-msgstr ""
-
-#: modules/comsys/comsys_mod.cpp:4255
-msgid "You do not have permission to destroy that channel."
 msgstr ""
 
 #: modules/comsys/comsys_mod.cpp:4303 modules/engine/comsys.cpp:2904
@@ -2942,11 +2884,6 @@ msgstr ""
 msgid "MAIL: Number of mail aliases defined: %d"
 msgstr ""
 
-#: modules/engine/mail.cpp:5231
-#, c-format
-msgid "MAIL: Vector capacity: %d"
-msgstr ""
-
 #: modules/engine/mail.cpp:5339 modules/mail/mail_mod.cpp:2447
 msgid "MAIL: Mail retracted."
 msgstr ""
@@ -4534,16 +4471,6 @@ msgstr ""
 msgid "MAIL: Out of memory, message not sent."
 msgstr ""
 
-#: modules/mail/mail_mod.cpp:3979
-#, c-format
-msgid "MAIL: To: %s"
-msgstr ""
-
-#: modules/mail/mail_mod.cpp:3983
-#, c-format
-msgid "MAIL: Subject: %s"
-msgstr ""
-
 #: modules/mail/mail_mod.cpp:4026
 msgid "MAIL: Nothing to edit."
 msgstr ""
@@ -4617,10 +4544,6 @@ msgstr ""
 
 #: modules/engine/predicates.cpp:1589
 msgid "The program bin/netmux cannot be run."
-msgstr ""
-
-#: modules/engine/db.cpp:3694 modules/engine/db.cpp:3711
-msgid "GAME: Some changes to channels or mail were not saved."
 msgstr ""
 
 #: modules/engine/db.cpp:3740

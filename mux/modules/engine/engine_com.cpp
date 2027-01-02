@@ -2409,6 +2409,7 @@ public:
     virtual MUX_RESULT IsComposing(dbref player, bool *pResult);
     virtual MUX_RESULT SetComposing(dbref player, bool bComposing);
     virtual MUX_RESULT ThrottleCheck(dbref player, bool *pResult);
+    virtual MUX_RESULT KeepsAllMail(dbref player, bool *pResult);
 
     CMailDelivery(void);
     virtual ~CMailDelivery();
@@ -2620,6 +2621,16 @@ MUX_RESULT CMailDelivery::ThrottleCheck(dbref player, bool *pResult)
         return MUX_E_INVALIDARG;
     }
     *pResult = ThrottleMail(player);
+    return MUX_S_OK;
+}
+
+MUX_RESULT CMailDelivery::KeepsAllMail(dbref player, bool *pResult)
+{
+    if (nullptr == pResult)
+    {
+        return MUX_E_INVALIDARG;
+    }
+    *pResult = Good_obj(player) && No_Mail_Expire(player);
     return MUX_S_OK;
 }
 
@@ -5475,6 +5486,23 @@ public:
     virtual MUX_RESULT ClearComsysTables(void);
     virtual MUX_RESULT SetChannelAttr(const UTF8 *channel_name,
         const UTF8 *pAttrName, const UTF8 *pValue);
+    virtual MUX_RESULT EvalAttr(dbref obj, dbref enactor,
+        const UTF8 *pAttrName, const UTF8 *args[], int nargs,
+        UTF8 *pResult, size_t nResultMax);
+    virtual MUX_RESULT ModSpeech(dbref obj, const UTF8 *pMessage, bool bWhich,
+        const UTF8 *pCommand, UTF8 *pResult, size_t nResultMax);
+    virtual MUX_RESULT ShowChannelMOTD(dbref obj, dbref player, int attr);
+    virtual MUX_RESULT NotifyComsys(dbref target, dbref sender,
+        const UTF8 *pMessage);
+    virtual MUX_RESULT IsTrue(const UTF8 *pText, bool *pResult);
+    virtual MUX_RESULT WildMatch(const UTF8 *pPattern, const UTF8 *pText,
+        bool *pResult);
+    virtual MUX_RESULT MatchEverything(dbref executor, const UTF8 *pName,
+        dbref *pResult);
+
+    virtual MUX_RESULT Begin(void);
+    virtual MUX_RESULT Commit(void);
+    virtual MUX_RESULT Rollback(void);
 
     CComsysStorage(void);
     virtual ~CComsysStorage();
@@ -5645,6 +5673,107 @@ MUX_RESULT CComsysStorage::SetChannelAttr(const UTF8 *channel_name,
     return MUX_S_OK;
 }
 
+MUX_RESULT CComsysStorage::EvalAttr(dbref obj, dbref enactor,
+    const UTF8 *pAttrName, const UTF8 *args[], int nargs,
+    UTF8 *pResult, size_t nResultMax)
+{
+    if (  nullptr == pAttrName
+       || nullptr == pResult
+       || 0 == nResultMax)
+    {
+        return MUX_E_INVALIDARG;
+    }
+    pResult[0] = '\0';
+    LBufPtr result = LBufPtr_Adopt(eval_channel_attr(obj, enactor, pAttrName, args, nargs));
+    if (!result)
+    {
+        return MUX_S_FALSE;
+    }
+    mux_strncpy(pResult, result, nResultMax - 1);
+    return MUX_S_OK;
+}
+
+MUX_RESULT CComsysStorage::ModSpeech(dbref obj, const UTF8 *pMessage,
+    bool bWhich, const UTF8 *pCommand, UTF8 *pResult, size_t nResultMax)
+{
+    if (  !Good_obj(obj)
+       || nullptr == pMessage
+       || nullptr == pResult
+       || 0 == nResultMax)
+    {
+        return MUX_E_INVALIDARG;
+    }
+    pResult[0] = '\0';
+    LBufPtr result = LBufPtr_Adopt(modSpeech(obj, pMessage, bWhich, pCommand));
+    if (!result)
+    {
+        return MUX_S_FALSE;
+    }
+    mux_strncpy(pResult, result, nResultMax - 1);
+    return MUX_S_OK;
+}
+
+MUX_RESULT CComsysStorage::ShowChannelMOTD(dbref obj, dbref player, int attr)
+{
+    ChannelMOTD(obj, player, attr);
+    return MUX_S_OK;
+}
+
+MUX_RESULT CComsysStorage::NotifyComsys(dbref target, dbref sender,
+    const UTF8 *pMessage)
+{
+    if (  !Good_obj(target)
+       || nullptr == pMessage)
+    {
+        return MUX_E_INVALIDARG;
+    }
+    notify_with_cause_ooc(target, sender, pMessage, MSG_SRC_COMSYS);
+    return MUX_S_OK;
+}
+
+MUX_RESULT CComsysStorage::IsTrue(const UTF8 *pText, bool *pResult)
+{
+    if (  nullptr == pText
+       || nullptr == pResult)
+    {
+        return MUX_E_INVALIDARG;
+    }
+    *pResult = xlate(pText);
+    return MUX_S_OK;
+}
+
+MUX_RESULT CComsysStorage::WildMatch(const UTF8 *pPattern, const UTF8 *pText,
+    bool *pResult)
+{
+    if (  nullptr == pPattern
+       || nullptr == pText
+       || nullptr == pResult)
+    {
+        return MUX_E_INVALIDARG;
+    }
+    *pResult = quick_wild(pPattern, pText);
+    return MUX_S_OK;
+}
+
+MUX_RESULT CComsysStorage::MatchEverything(dbref executor, const UTF8 *pName,
+    dbref *pResult)
+{
+    if (nullptr == pResult)
+    {
+        return MUX_E_INVALIDARG;
+    }
+    *pResult = NOTHING;
+    if (  !Good_obj(executor)
+       || nullptr == pName)
+    {
+        return MUX_E_INVALIDARG;
+    }
+    init_match(executor, pName, NOTYPE);
+    match_everything(0);
+    *pResult = match_result();
+    return MUX_S_OK;
+}
+
 MUX_RESULT CComsysStorage::SyncChannelUser(const UTF8 *channel_name, int who,
     bool is_on, bool comtitle_status, bool gag_join_leave, const UTF8 *title)
 {
@@ -5719,6 +5848,40 @@ MUX_RESULT CComsysStorage::DeleteAllPlayerChannels(int who)
 
     bool ok = pDb->DeleteAllPlayerChannels(who);
     return ok ? MUX_S_OK : MUX_E_FAIL;
+}
+
+MUX_RESULT CComsysStorage::Begin(void)
+{
+    CSQLiteDB *pDb = sqlite_storage_db();
+    if (nullptr == pDb)
+    {
+        return MUX_E_FAIL;
+    }
+    return pDb->Begin() ? MUX_S_OK : MUX_E_FAIL;
+}
+
+MUX_RESULT CComsysStorage::Commit(void)
+{
+    CSQLiteDB *pDb = sqlite_storage_db();
+    if (nullptr == pDb)
+    {
+        return MUX_E_FAIL;
+    }
+    if (!pDb->PutMeta("has_comsys", 1))
+    {
+        return MUX_E_FAIL;
+    }
+    return pDb->Commit() ? MUX_S_OK : MUX_E_FAIL;
+}
+
+MUX_RESULT CComsysStorage::Rollback(void)
+{
+    CSQLiteDB *pDb = sqlite_storage_db();
+    if (nullptr == pDb)
+    {
+        return MUX_E_FAIL;
+    }
+    return pDb->Rollback() ? MUX_S_OK : MUX_E_FAIL;
 }
 
 MUX_RESULT CComsysStorage::ClearComsysTables(void)
@@ -5807,6 +5970,10 @@ public:
         const UTF8 *desc, int desc_width, const UTF8 *members);
     virtual MUX_RESULT ClearMailAliases(void);
     virtual MUX_RESULT ClearMailTables(void);
+
+    virtual MUX_RESULT Begin(void);
+    virtual MUX_RESULT Commit(void);
+    virtual MUX_RESULT Rollback(void);
 
     CMailStorage(void);
     virtual ~CMailStorage();
@@ -6027,6 +6194,36 @@ MUX_RESULT CMailStorage::ClearMailAliases(void)
 
     bool ok = pDb->ClearMailAliases();
     return ok ? MUX_S_OK : MUX_E_FAIL;
+}
+
+MUX_RESULT CMailStorage::Begin(void)
+{
+    CSQLiteDB *pDb = sqlite_storage_db();
+    if (nullptr == pDb)
+    {
+        return MUX_E_FAIL;
+    }
+    return pDb->Begin() ? MUX_S_OK : MUX_E_FAIL;
+}
+
+MUX_RESULT CMailStorage::Commit(void)
+{
+    CSQLiteDB *pDb = sqlite_storage_db();
+    if (nullptr == pDb)
+    {
+        return MUX_E_FAIL;
+    }
+    return pDb->Commit() ? MUX_S_OK : MUX_E_FAIL;
+}
+
+MUX_RESULT CMailStorage::Rollback(void)
+{
+    CSQLiteDB *pDb = sqlite_storage_db();
+    if (nullptr == pDb)
+    {
+        return MUX_E_FAIL;
+    }
+    return pDb->Rollback() ? MUX_S_OK : MUX_E_FAIL;
 }
 
 MUX_RESULT CMailStorage::ClearMailTables(void)

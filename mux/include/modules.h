@@ -418,12 +418,12 @@ public:
 // database.  Modules call these instead of linking sqlite3 directly.
 //
 const MUX_CID CID_ComsysStorage         = UINT64_C(0x00000002A3B4C5D6);
-const MUX_IID IID_IComsysStorage        = UINT64_C(0x00000002B4C5D6E7);
+const MUX_IID IID_IComsysStorage        = UINT64_C(0x00000002B4C5D6E8);
 const MUX_CID CID_MailStorage           = UINT64_C(0x00000002C5D6E7F8);
 // IID bumped ..F809 -> ..F80A when PutMeta was added to the vtable
 // (#1192): a stale mail_mod.so must fail discovery, not mis-dispatch
 // through shifted slots (the #817 pattern).
-const MUX_IID IID_IMailStorage          = UINT64_C(0x00000002D6E7F80A);
+const MUX_IID IID_IMailStorage          = UINT64_C(0x00000002D6E7F80B);
 
 // Callback typedefs for bulk-load operations (C function pointers for
 // ABI safety across .so boundaries).
@@ -506,6 +506,37 @@ public:
     //
     virtual MUX_RESULT SetChannelAttr(const UTF8 *channel_name,
         const UTF8 *pAttrName, const UTF8 *pValue) = 0;
+
+    // What the engine does for its own channels, for the module's channels.
+    //
+    // EvalAttr evaluates an attribute of obj, or of its parents, as obj.
+    // ModSpeech applies SPEECHMOD (bWhich) or SAYSTRING of obj.  Both return
+    // MUX_S_FALSE without a result when there is no such attribute.
+    //
+    virtual MUX_RESULT EvalAttr(dbref obj, dbref enactor,
+        const UTF8 *pAttrName, const UTF8 *args[], int nargs,
+        UTF8 *pResult, size_t nResultMax) = 0;
+    virtual MUX_RESULT ModSpeech(dbref obj, const UTF8 *pMessage, bool bWhich,
+        const UTF8 *pCommand, UTF8 *pResult, size_t nResultMax) = 0;
+    virtual MUX_RESULT ShowChannelMOTD(dbref obj, dbref player, int attr) = 0;
+    virtual MUX_RESULT NotifyComsys(dbref target, dbref sender,
+        const UTF8 *pMessage) = 0;
+    virtual MUX_RESULT IsTrue(const UTF8 *pText, bool *pResult) = 0;
+    virtual MUX_RESULT WildMatch(const UTF8 *pPattern, const UTF8 *pText,
+        bool *pResult) = 0;
+
+    // Anything nearby or anywhere, without a message.  The result may be
+    // NOTHING or AMBIGUOUS.
+    //
+    virtual MUX_RESULT MatchEverything(dbref executor, const UTF8 *pName,
+        dbref *pResult) = 0;
+
+    // For writing everything again after a change could not be written: all
+    // of it, or nothing.
+    //
+    virtual MUX_RESULT Begin(void) = 0;
+    virtual MUX_RESULT Commit(void) = 0;
+    virtual MUX_RESULT Rollback(void) = 0;
 };
 
 interface mux_IMailStorage : public mux_IUnknown
@@ -539,6 +570,13 @@ public:
         const UTF8 *desc, int desc_width, const UTF8 *members) = 0;
     virtual MUX_RESULT ClearMailAliases(void) = 0;
     virtual MUX_RESULT ClearMailTables(void) = 0;
+
+    // For writing everything again after a change could not be written: all
+    // of it, or nothing.
+    //
+    virtual MUX_RESULT Begin(void) = 0;
+    virtual MUX_RESULT Commit(void) = 0;
+    virtual MUX_RESULT Rollback(void) = 0;
 };
 
 // Comsys module — channel system provided by loadable module.
@@ -550,7 +588,7 @@ const MUX_CID CID_Comsys                = UINT64_C(0x00000002C5A2F193);
 // IID bumped ..63D7 -> ..63D8 when GetRevision was added to the vtable
 // (#1191): a stale comsys_mod.so must fail discovery rather than be
 // called through a slot it does not implement (the #817 pattern).
-const MUX_IID IID_IComsysControl        = UINT64_C(0x000000028E4B63D8);
+const MUX_IID IID_IComsysControl        = UINT64_C(0x000000028E4B63D9);
 
 interface mux_IComsysControl : public mux_IUnknown
 {
@@ -609,6 +647,11 @@ public:
     // module-owned store.
     //
     virtual MUX_RESULT GetRevision(int *pRev) = 0;
+
+    // Write all of it to the database again, because a change could not be
+    // written.
+    //
+    virtual MUX_RESULT SaveAll(void) = 0;
 };
 
 // Attribute read/write with built-in permission checks.
@@ -628,7 +671,7 @@ public:
 const MUX_CID CID_Mail                  = UINT64_C(0x00000002D7A3E1B5);
 // IID bumped ..4D62 -> ..4D63 when GetRevision/SoftcodeSend were added
 // to the vtable (#1191); see the comsys note above.
-const MUX_IID IID_IMailControl          = UINT64_C(0x00000002F9C84D63);
+const MUX_IID IID_IMailControl          = UINT64_C(0x00000002F9C84D64);
 
 interface mux_IMailControl : public mux_IUnknown
 {
@@ -666,6 +709,11 @@ public:
     virtual MUX_RESULT GetRevision(int *pRev) = 0;
     virtual MUX_RESULT SoftcodeSend(dbref player, const UTF8 *recipients,
         const UTF8 *subject, const UTF8 *message, const UTF8 **ppError) = 0;
+
+    // Write all of it to the database again, because a change could not be
+    // written.
+    //
+    virtual MUX_RESULT SaveAll(void) = 0;
 };
 
 // Mail delivery — server-provided interface for mail permission checks,
@@ -673,7 +721,7 @@ public:
 // the server handles lock evaluation, attribute triggers, flag management,
 // and throttling.
 //
-const MUX_IID IID_IMailDelivery        = UINT64_C(0x00000002A1B7C3D4);
+const MUX_IID IID_IMailDelivery        = UINT64_C(0x00000002A1B7C3D5);
 
 interface mux_IMailDelivery : public mux_IUnknown
 {
@@ -699,6 +747,11 @@ public:
     // Throttle check (has player sent too much mail recently?).
     //
     virtual MUX_RESULT ThrottleCheck(dbref player, bool *pResult) = 0;
+
+    // Does this player's mail stay for ever and without a limit (a wizard, or the
+    // no_mail_expire power)?
+    //
+    virtual MUX_RESULT KeepsAllMail(dbref player, bool *pResult) = 0;
 };
 
 // Help system — server-provided interface exposing the in-game help
