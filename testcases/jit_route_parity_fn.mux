@@ -383,7 +383,7 @@
         strmatch(strcat(nosuchfn(add(1,2))), nosuchfn%(add%(1\,2%)%)),
         strmatch(nosuchfn(add(1,2)), nosuchfn%(add%(1\,2%)%)),
         strmatch(strcat(nosuchfn(x,[add(3,4)])), nosuchfn%(x\,7%)),
-        strmatch(strcat(nosuchfn(me, get(me/fn.plain))), nosuchfn%(me\,get%(me/fn.plain%)%)),
+        strmatch(strcat(nosuchfn(me, get(me/fn.plain))), nosuchfn%(me\, get%(me/fn.plain%)%)),
         strmatch(strcat([nosuchfn(1)]), #-1 FUNCTION %(NOSUCHFN%) NOT FOUND)
       )=
   {

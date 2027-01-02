@@ -1,0 +1,197 @@
+#
+# text_spaces_fn.mux - Spaces, braces and conditions in function arguments.
+#
+@create test_text_spaces_fn
+-
+@set test_text_spaces_fn=INHERIT QUIET
+-
+#
+# Beginning of Test Cases
+#
+&tr.tc000 test_text_spaces_fn=
+  @log smoke=Beginning text and spaces test cases.
+-
+#
+# Test Case #1 - spaces beside a comma in text stay.
+#
+&tr.tc001 test_text_spaces_fn=
+  think setq(0,[strcat(foo(a, b))]);
+  think setq(1,[strcat(foo( a , b ))]);
+  think setq(2,[strcat(I like foo(a, b) a lot)]);
+  think setq(3,[strcat(x foo([add(1,2)], [add(3,4)]))]);
+  think setq(4,[strcat(x foo(a bar(c, d), e))]);
+  @if cand(
+        not(comp(<%q0>,<foo%(a%, b%)>,a)),
+        not(comp(<%q1>,<foo%( a %, b %)>,a)),
+        not(comp(<%q2>,<I like foo%(a%, b%) a lot>,a)),
+        not(comp(<%q3>,<x foo%(3%, 7%)>,a)),
+        not(comp(<%q4>,<x foo%(a bar%(c%, d%)%, e%)>,a))
+      )=
+  {
+    @log smoke=TC001: spaces beside a comma in text stay. Succeeded.
+  },
+  {
+    @log smoke=TC001: spaces beside a comma in text stay. Failed (0=<%q0> 1=<%q1> 2=<%q2> 3=<%q3> 4=<%q4>).
+  }
+-
+#
+# Test Case #2 - a last argument keeps its commas and spaces.
+#
+&tr.tc002 test_text_spaces_fn=
+  think setq(0,[ucstr(a, b, c)]);
+  think setq(1,[reverse(a, b)]);
+  think setq(2,[lcstr( A, [add(1,2)], B )]);
+  think setq(3,[strlen(a, b)]);
+  think setq(4,[ucstr(x foo(a, b), c)]);
+  @if cand(
+        not(comp(<%q0>,<A%, B%, C>,a)),
+        not(comp(<%q1>,<b %,a>,a)),
+        not(comp(<%q2>,<a%, 3%, b>,a)),
+        not(comp(<%q3>,<4>,a)),
+        not(comp(<%q4>,<X FOO%(A%, B%)%, C>,a))
+      )=
+  {
+    @log smoke=TC002: a last argument keeps its commas and spaces. Succeeded.
+  },
+  {
+    @log smoke=TC002: a last argument keeps its commas and spaces. Failed (0=<%q0> 1=<%q1> 2=<%q2> 3=<%q3> 4=<%q4>).
+  }
+-
+#
+# Test Case #3 - only the start of an argument is a call.
+#
+&tr.tc003 test_text_spaces_fn=
+  think setq(0,[strcat( x add(1,2))]);
+  think setq(1,[if(1, x add(1,2))]);
+  think setq(2,[switch(a,a, x add(1,2))]);
+  think setq(3,[iter(a b, x add(1,2))]);
+  think setq(4,[if(1, add(1,2))]);
+  @if cand(
+        not(comp(<%q0>,<x add%(1%,2%)>,a)),
+        not(comp(<%q1>,<x add%(1%,2%)>,a)),
+        not(comp(<%q2>,<x add%(1%,2%)>,a)),
+        not(comp(<%q3>,<x add%(1%,2%) x add%(1%,2%)>,a)),
+        not(comp(<%q4>,<3>,a))
+      )=
+  {
+    @log smoke=TC003: only the start of an argument is a call. Succeeded.
+  },
+  {
+    @log smoke=TC003: only the start of an argument is a call. Failed (0=<%q0> 1=<%q1> 2=<%q2> 3=<%q3> 4=<%q4>).
+  }
+-
+#
+# Test Case #4 - spaces beside braces.
+#
+&tr.tc004 test_text_spaces_fn=
+  think setq(0,[if(1, {x y} )]);
+  think setq(1,[switch(a,a, {x y} )]);
+  think setq(2,[iter(a b, {##-x} )]);
+  think setq(3,[if(0,a, {x\, y} )]);
+  @if cand(
+        not(comp(<%q0>,<x y>,a)),
+        not(comp(<%q1>,<x y>,a)),
+        not(comp(<%q2>,<a-x b-x>,a)),
+        not(comp(<%q3>,<x%, y>,a))
+      )=
+  {
+    @log smoke=TC004: spaces beside braces. Succeeded.
+  },
+  {
+    @log smoke=TC004: spaces beside braces. Failed (0=<%q0> 1=<%q1> 2=<%q2> 3=<%q3>).
+  }
+-
+#
+# Test Case #5 - braces around conditions.
+#
+&fn.brace0 test_text_spaces_fn=[if({0},a,b)]
+-
+&fn.brace1 test_text_spaces_fn=[if({},a,b)]
+-
+&fn.brace2 test_text_spaces_fn=[if({1},a,b)]
+-
+&fn.brace3 test_text_spaces_fn=[cand({1}, {1} )]
+-
+&fn.brace4 test_text_spaces_fn=[cor({0},{1})]
+-
+&fn.brace5 test_text_spaces_fn=[switch({a}, {a} ,y,n)]
+-
+&tr.tc005 test_text_spaces_fn=
+  think setq(0,u(me/fn.brace0));
+  think setq(1,u(me/fn.brace1));
+  think setq(2,u(me/fn.brace2));
+  think setq(3,u(me/fn.brace3));
+  think setq(4,u(me/fn.brace4));
+  think setq(5,u(me/fn.brace5));
+  @if cand(
+        not(comp(<%q0>,<b>,a)),
+        not(comp(<%q1>,<b>,a)),
+        not(comp(<%q2>,<a>,a)),
+        not(comp(<%q3>,<1>,a)),
+        not(comp(<%q4>,<1>,a)),
+        not(comp(<%q5>,<y>,a))
+      )=
+  {
+    @log smoke=TC005: braces around conditions. Succeeded.
+  },
+  {
+    @log smoke=TC005: braces around conditions. Failed (0=<%q0> 1=<%q1> 2=<%q2> 3=<%q3> 4=<%q4> 5=<%q5>).
+  }
+-
+#
+# Test Case #6 - candbool() and corbool() decide by truth.
+#
+&tr.tc006 test_text_spaces_fn=
+  think setq(0,[candbool(x,1)]);
+  think setq(1,[corbool(#5)]);
+  think setq(2,[candbool(#-1,1)]);
+  think setq(3,[candbool(fdiv(1,2),1)]);
+  think setq(4,[corbool(fdiv(1,2),0)]);
+  think setq(5,[cand(fdiv(1,2),1)]);
+  think setq(6,[cand(x,1)]);
+  @if cand(
+        not(comp(<%q0>,<1>,a)),
+        not(comp(<%q1>,<1>,a)),
+        not(comp(<%q2>,<0>,a)),
+        not(comp(<%q3>,<1>,a)),
+        not(comp(<%q4>,<1>,a)),
+        not(comp(<%q5>,<0>,a)),
+        not(comp(<%q6>,<0>,a))
+      )=
+  {
+    @log smoke=TC006: candbool() and corbool() decide by truth. Succeeded.
+  },
+  {
+    @log smoke=TC006: candbool() and corbool() decide by truth. Failed (0=<%q0> 1=<%q1> 2=<%q2> 3=<%q3> 4=<%q4> 5=<%q5> 6=<%q6>).
+  }
+-
+#
+# Test Case #7 - table() starts its padding at every entry.
+#
+&tr.tc007 test_text_spaces_fn=
+  think setq(0,[table(a bc,6,13,,|,xyz)]);
+  think setq(1,[table(abcdefgh i,6,13,,|,xyz)]);
+  think setq(2,[table(a bc,6,13,,|)]);
+  @if cand(
+        not(comp(<%q0>,<axyzxy|bcxyzx>,a)),
+        not(comp(<%q1>,<abcdef|ixyzxy>,a)),
+        not(comp(<%q2>,<a[space(5)]|bc[space(4)]>,a))
+      )=
+  {
+    @log smoke=TC007: table() starts its padding at every entry. Succeeded.;
+    @trig me/tr.done
+  },
+  {
+    @log smoke=TC007: table() starts its padding at every entry. Failed (0=<%q0> 1=<%q1> 2=<%q2>).;
+    @trig me/tr.done
+  }
+-
+&tr.done test_text_spaces_fn=
+  @log smoke=End text and spaces test cases.;
+  @notify smoke
+-
+drop test_text_spaces_fn
+-
+#
+# End of Test Cases
+#

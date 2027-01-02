@@ -2147,14 +2147,30 @@ FUNCTION(fun_table)
     size_t nCurrentCol = nNumCols - 1;
     for (;;)
     {
-        // Left-justify the field with ANSI-aware padding via co_ljust.
+        // The entry, no wider than the field.
         //
         unsigned char ljBuf[LBUF_SIZE];
-        size_t nOut = co_ljust(ljBuf,
-            reinterpret_cast<const unsigned char *>(pCurrent),
-            strlen(reinterpret_cast<const char *>(pCurrent)),
-            static_cast<size_t>(nFieldWidth),
-            pFill, lenFill, 1);
+        const unsigned char *pField = reinterpret_cast<const unsigned char *>(pCurrent);
+        const size_t nField = strlen(reinterpret_cast<const char *>(pCurrent));
+        size_t nWidth = co_visual_width(pField, nField);
+        if (static_cast<size_t>(nFieldWidth) < nWidth)
+        {
+            nWidth = nFieldWidth;
+        }
+        size_t nOut = co_ljust(ljBuf, pField, nField, nWidth, nullptr, 0, 1);
+
+        // The padding begins with its first character after every entry.
+        // ljust() would count from the left edge of the field.
+        //
+        if (nWidth < static_cast<size_t>(nFieldWidth))
+        {
+            unsigned char padBuf[LBUF_SIZE];
+            const size_t nPad = co_ljust(padBuf, T(""), 0, nFieldWidth - nWidth,
+                pFill, lenFill, 1);
+            const size_t nCopy = (nPad < LBUF_SIZE - 1 - nOut) ? nPad : LBUF_SIZE - 1 - nOut;
+            memcpy(ljBuf + nOut, padBuf, nCopy);
+            nOut += nCopy;
+        }
 
         if (nOut > nBufferAvailable)
         {

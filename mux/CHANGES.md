@@ -35,6 +35,15 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
    `round()`, `wrap()`, and the widths of `table()` and `columns()`.
    `index(a|b|c,|,4294967298,1)` returned `b` (#2329).
  - `lnum()` can count beyond 2,147,483,647.
+ - The space after a comma stays in text.  `I like foo(a, b)` came out as
+   `I like foo(a,b)`, and `ucstr(a, b)` as `A,B`.
+ - `table()` starts its padding with the first character after every entry, as
+   the help says and as 2.13 does.
+ - Braces with a space beside them are removed, as in `if(1, {x y} )`, and so
+   are braces around a condition: with the JIT, `if({0},a,b)` returned `a`.
+ - With the JIT, `candbool()` and `corbool()` took a word or a dbref for false.
+ - With the JIT, text after a space was run as a function:
+   `if(1, x add(1,2))` returned `x 3` and not `x add(1,2)`.
 
 # Changes in 2.14.0.13 (2027-JAN-01):
 
