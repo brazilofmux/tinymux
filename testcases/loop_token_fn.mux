@@ -148,6 +148,31 @@
   }
 -
 #
+# Test Case #5 - ## in search(eval=), as in its help.
+#
+&fn.5a test_loop_token_fn=[search(eplayer=\[strmatch(##,#1)\])]
+-
+&fn.5b test_loop_token_fn=[search(eval=\[strmatch(name(##),test_loop_token_fn)\])]
+-
+&fn.5c test_loop_token_fn=[iter(a b,search(eval=\[strmatch(name(##),test_loop_token_fn)\]))]
+-
+&tr.tc005 test_loop_token_fn=
+  think setq(0,u(me/fn.5a));
+  think setq(1,u(me/fn.5b));
+  think setq(2,u(me/fn.5c));
+  @if cand(
+        strmatch(%q0,#1),
+        strmatch(%q1,%!),
+        not(comp(<%q2>,<%b>))
+      )=
+  {
+    @log smoke=TC005: the object in search(eval=). Succeeded.
+  },
+  {
+    @log smoke=TC005: the object in search(eval=). Failed (0=<%q0> 1=<%q1> 2=<%q2>).
+  }
+-
+#
 # Test Case #4 - commands that are run later.  Each line adds to an attribute of
 # its own; tr.poll looks until all of them are as long as they should be.
 #

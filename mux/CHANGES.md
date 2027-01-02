@@ -56,6 +56,8 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
    `iter(a b,iter(c d,##))` returns `a a b b`.  Use `itext()` and `inum()` for
    an inner loop.  An attribute that `u()` evaluates is a text of its own.  The
    value of `##` is still not evaluated.
+ - `search(eval=\[eq(money(##),1)\])` and the like find objects again.  `##` was
+   empty there.
  - Outside of a loop or a switch, `##`, `#@`, and `#$` are text.  They were
    removed.
 
