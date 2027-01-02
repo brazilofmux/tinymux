@@ -30,6 +30,8 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
  - `@email` connects to `mail_server`, and sends the subject.  It connected to
    the host in `mail_ehlo` instead, and the subject was replaced by the name of
    the mail server.
+ - `@email` waits while another email is on its way, as in 2.12.  It was
+   refused, so a `@dolist` sent only the first one.
 
 ## Functions
 

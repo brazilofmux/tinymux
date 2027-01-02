@@ -229,9 +229,12 @@ helpers => sub {
     my $post = IO::Socket::INET->new(LocalAddr => $here, LocalPort => 25,
         Listen => 1, ReuseAddr => 1, Proto => 'tcp');
     if ($post) {
-        print $s "\@email joe\@game.invalid/Good news=The body\n";
-        my ($mail, $data) = ('', 0);
-        if (IO::Select->new($post)->can_read(5) && (my $c = $post->accept())) {
+        # Three at once: each one waits for the one before it.
+        print $s "\@dolist joe ann kim=\@email ##\@game.invalid/Good news=The body for ##\n";
+        my @mails;
+        for (1 .. 3) {
+            my ($mail, $data) = ('', 0);
+            last unless IO::Select->new($post)->can_read(5) && (my $c = $post->accept());
             $c->autoflush(1);
             print $c "220 hello\r\n";
             local $SIG{ALRM} = sub { close($c) };
@@ -248,8 +251,24 @@ helpers => sub {
                 }
             }
             alarm 0;
+            push(@mails, $mail);
         }
-        check('@email: the subject and the text', $mail =~ /^Subject: Good news\r\n/m && $mail =~ /^The body\r\n/m, $mail);
+        my $mail = $mails[0] // '';
+        check('@email: the subject and the text', $mail =~ /^Subject: Good news\r\n/m && $mail =~ /^The body for joe\r\n/m, $mail);
+        check('@email: three at once are all sent', 3 == @mails && $mails[1] =~ /^To: ann@/m && $mails[2] =~ /^To: kim@/m, scalar(@mails));
+
+        # One which cannot be finished.
+        print $s "\@email joe\@game.invalid/Late=x\n\@email ann\@game.invalid/Late=x\n";
+        my $silent = IO::Select->new($post)->can_read(5) && $post->accept();
+        my $told = '';
+        for (1 .. 40) {
+            print $s "\@restart\n";
+            $told .= until_text($s, qr/Restart finished|just started/);
+            last if $told =~ /Restart finished/;
+            select(undef, undef, undef, 1);
+        }
+        check('@email: a restart says what was not sent', $told =~ /to joe\@game.invalid may not.*to ann\@game.invalid may not/s, $told);
+        close($silent) if $silent;
     }
 
     # The server may write many addresses before the slave reads, or a part.

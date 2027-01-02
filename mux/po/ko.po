@@ -4592,7 +4592,7 @@ msgid "GAME: Caught signal %s, exiting."
 msgstr ""
 
 #: src/ganl_adapter.cpp:3505
-msgid "@email: Another email is already in progress."
+msgid "@email: Too many emails are waiting to be sent."
 msgstr ""
 
 #: src/ganl_adapter.cpp:3511
