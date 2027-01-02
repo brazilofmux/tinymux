@@ -242,7 +242,7 @@ void RegAssign(reg_ref **regref, size_t nLength, const UTF8 *ptr);
 
 void NamedRegsClear(NamedRegsMap *&map);
 NamedRegsMap *NamedRegsCopy(const NamedRegsMap *src);
-void NamedRegAssign(NamedRegsMap *&map, const UTF8 *name, size_t nNameLen, size_t nValueLen, const UTF8 *value);
+bool NamedRegAssign(NamedRegsMap *&map, const UTF8 *name, size_t nNameLen, size_t nValueLen, const UTF8 *value);
 reg_ref *NamedRegRead(const NamedRegsMap *map, const UTF8 *name, size_t nNameLen);
 bool IsSingleCharReg(const UTF8 *name, int &regnum);
 bool IsValidNamedReg(const UTF8 *name, size_t len);

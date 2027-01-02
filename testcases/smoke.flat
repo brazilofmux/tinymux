@@ -3720,6 +3720,8 @@
 "@if strmatch([regmatch(abc 42,v(pat.two),whole left right)]|%q<whole>|%q<left>|%q<right>,1|abc 42|abc|42)={@log smoke=TC003: regmatch named registers. Succeeded.},{@log smoke=TC003: regmatch named registers. Failed ([regmatch(abc 42,v(pat.two),whole left right)]|%q<whole>|%q<left>|%q<right>).}"
 >261
 "rxzap abc 42"
+>262
+"@if strmatch([iter(lnum(1,101),setq(n##,##))][setr(n5,x)]%q<n100>%q<n101>[setr(q,y)],*#-1 TOO MANY REGISTERSx100y)={@log smoke=TC005: 100 named registers. Succeeded.},{@log smoke=TC005: 100 named registers. Failed.}"
 >272
 "(\\w+) (\\d+)"
 >273

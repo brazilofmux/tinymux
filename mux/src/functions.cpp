@@ -9462,7 +9462,11 @@ static FUNCTION(fun_setq)
             if (IsValidNamedReg(fargs[i], nName))
             {
                 size_t n = strlen(reinterpret_cast<char *>(fargs[i + 1]));
-                NamedRegAssign(mudstate.named_regs, fargs[i], nName, n, fargs[i + 1]);
+                if (!NamedRegAssign(mudstate.named_regs, fargs[i], nName, n, fargs[i + 1]))
+                {
+                    safe_str(T("#-1 TOO MANY REGISTERS"), buff, bufc);
+                    return;
+                }
             }
             else
             {
@@ -9506,7 +9510,11 @@ static FUNCTION(fun_setr)
             if (IsValidNamedReg(fargs[i], nName))
             {
                 size_t n = strlen(reinterpret_cast<char *>(fargs[i + 1]));
-                NamedRegAssign(mudstate.named_regs, fargs[i], nName, n, fargs[i + 1]);
+                if (!NamedRegAssign(mudstate.named_regs, fargs[i], nName, n, fargs[i + 1]))
+                {
+                    safe_str(T("#-1 TOO MANY REGISTERS"), buff, bufc);
+                    return;
+                }
                 if (i + 2 >= nfargs)
                 {
                     safe_copy_buf(fargs[i + 1], n, buff, bufc);
