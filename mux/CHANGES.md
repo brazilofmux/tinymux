@@ -84,6 +84,22 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
    `@wait`, `@if`, `@break`, `@assert`, and `@force`.  They were empty there:
    `@dolist a b=@wait 1=think ##` showed two empty lines.
 
+## Converters
+
+ - Omega keeps the locks of a PennMUSH game.  All of them were lost without a
+   warning.  `#FALSE`, which nobody passes, stays closed, and a lock that
+   cannot be converted is reported.
+ - Omega keeps the flags of a PennMUSH attribute that has more than one, such as
+   `wizard mortal_dark`.  `no_command` and `no_inherit` arrive as what they are,
+   and an object is no longer `GOING` because of `GOING_TWICE`.
+ - Omega writes the parentheses in the locks of a PennMUSH game, and the default
+   lock.
+ - From TinyMUX to RhostMUSH, players can log in with their passwords, the list
+   of zones has its end, and attributes keep `regexp`.  From RhostMUSH, objects
+   keep their zone.  From PennMUSH to RhostMUSH, the file was not valid.
+ - A color that ends at the end of the text keeps its end.
+
+
 # Changes in 2.14.0.13 (2027-JAN-01):
 
 This build ends connections the way 2.12 did, and fixes a memory error at the

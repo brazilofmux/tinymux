@@ -513,13 +513,25 @@ bool T5X_LOCKEXP::ConvertFromP6H(P6H_LOCKEXP *p)
         break;
 
     case P6H_LOCKEXP::le_true:
-        m_op = T5X_LOCKEXP::le_text;
-        m_p[0] = StringClone("1");
+        // Everybody passes: it has to be #0 or not #0.
+        //
+        m_op = T5X_LOCKEXP::le_or;
+        m_le[0] = new T5X_LOCKEXP;
+        m_le[0]->SetRef(0);
+        m_le[1] = new T5X_LOCKEXP;
+        m_le[1]->SetNot(new T5X_LOCKEXP);
+        m_le[1]->m_le[0]->SetRef(0);
         break;
 
     case P6H_LOCKEXP::le_false:
-        m_op = T5X_LOCKEXP::le_text;
-        m_p[0] = StringClone("0");
+        // Nobody passes: it has to be #0 and not #0.
+        //
+        m_op = T5X_LOCKEXP::le_and;
+        m_le[0] = new T5X_LOCKEXP;
+        m_le[0]->SetRef(0);
+        m_le[1] = new T5X_LOCKEXP;
+        m_le[1]->SetNot(new T5X_LOCKEXP);
+        m_le[1]->m_le[0]->SetRef(0);
         break;
 
     default:
@@ -1910,8 +1922,9 @@ static struct
 
 static NameMask p6h_attr_flags[] =
 {
-    { "no_command",     T5X_AF_NOCMD    },
+    { "no_command",     T5X_AF_NOPROG   },
     { "private",        T5X_AF_PRIVATE  },
+    { "no_inherit",     T5X_AF_PRIVATE  },
     { "no_clone",       T5X_AF_NOCLONE  },
     { "wizard",         T5X_AF_WIZARD   },
     { "visual",         T5X_AF_VISUAL   },
@@ -2088,7 +2101,7 @@ void T5X_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_flags1)/sizeof(p6h_convert_obj_flags1[0]); i++)
             {
-                if (NULL != strcasestr(pFlags, p6h_convert_obj_flags1[i].pName))
+                if (HasWord(pFlags, p6h_convert_obj_flags1[i].pName))
                 {
                     flags1 |= p6h_convert_obj_flags1[i].mask;
                 }
@@ -2098,7 +2111,7 @@ void T5X_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_flags2)/sizeof(p6h_convert_obj_flags2[0]); i++)
             {
-                if (NULL != strcasestr(pFlags, p6h_convert_obj_flags2[i].pName))
+                if (HasWord(pFlags, p6h_convert_obj_flags2[i].pName))
                 {
                     flags2 |= p6h_convert_obj_flags2[i].mask;
                 }
@@ -2116,7 +2129,7 @@ void T5X_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_powers1)/sizeof(p6h_convert_obj_powers1[0]); i++)
             {
-                if (NULL != strcasestr(pPowers, p6h_convert_obj_powers1[i].pName))
+                if (HasWord(pPowers, p6h_convert_obj_powers1[i].pName))
                 {
                     powers1 |= p6h_convert_obj_powers1[i].mask;
                 }
@@ -2126,7 +2139,7 @@ void T5X_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_powers2)/sizeof(p6h_convert_obj_powers2[0]); i++)
             {
-                if (NULL != strcasestr(pPowers, p6h_convert_obj_powers2[i].pName))
+                if (HasWord(pPowers, p6h_convert_obj_powers2[i].pName))
                 {
                     powers2 |= p6h_convert_obj_powers2[i].mask;
                 }
@@ -2134,7 +2147,7 @@ void T5X_GAME::ConvertFromP6H()
 
             // Immortal power is special.
             //
-            if (NULL != strcasestr(pPowers, "Immortal"))
+            if (HasWord(pPowers, "Immortal"))
             {
                 flags1 |= T5X_IMMORTAL;
             }
@@ -2221,7 +2234,7 @@ void T5X_GAME::ConvertFromP6H()
                     int iAttrFlags = 0;
                     for (int i = 0; i < sizeof(p6h_attr_flags)/sizeof(p6h_attr_flags[0]); i++)
                     {
-                        if (strcasecmp(p6h_attr_flags[i].pName, pAttrFlags) == 0)
+                        if (HasWord(pAttrFlags, p6h_attr_flags[i].pName))
                         {
                             iAttrFlags |= p6h_attr_flags[i].mask;
                         }
@@ -2234,7 +2247,10 @@ void T5X_GAME::ConvertFromP6H()
                         int iNum = AttrNamesKnown[pAttrName];
                         if (T5X_A_PASS == iNum)
                         {
-                            std::string passbuf = std::string("$P6H$$") + ((*itAttr)->m_pValue ? (*itAttr)->m_pValue : "");
+                            // A password which begins with '$' came from here.
+                            //
+                            const char *pPass = (*itAttr)->m_pValue ? (*itAttr)->m_pValue : "";
+                            std::string passbuf = std::string('$' == pPass[0] ? "" : "$P6H$$") + pPass;
                                                         pai->SetNumOwnerFlagsAndValue(AttrNamesKnown[pAttrName], (*itAttr)->m_dbOwner, iAttrFlags, StringClone(passbuf.c_str()));
                         }
                         else
@@ -2288,7 +2304,12 @@ void T5X_GAME::ConvertFromP6H()
                         }
                     }
 
-                    if (fFound)
+                    if (  !fFound
+                       || iLock < 0)
+                    {
+                        fprintf(stderr, "WARNING: '%s' lock on #%d has no counterpart.\n", (*itLock)->m_pType, it->first);
+                    }
+                    else
                     {
                         T5X_LOCKEXP *pLock = new T5X_LOCKEXP;
                         if (pLock->ConvertFromP6H((*itLock)->m_pKeyTree))
@@ -3296,6 +3317,10 @@ int convert_r7h_attr_flags(int f)
     {
         g |= T5X_AF_NOPARSE;
     }
+    if (f & R7H_AF_REGEXP)
+    {
+        g |= T5X_AF_REGEXP;
+    }
 
     return g;
 }
@@ -3488,6 +3513,20 @@ void T5X_GAME::ConvertFromR7H()
         if (it->second->m_fZone)
         {
             poi->SetZone(it->second->m_dbZone);
+        }
+        else if (  NULL != it->second->m_pvz
+                && 0 < it->second->m_pvz->size()
+                && 0 <= it->second->m_pvz->front())
+        {
+            // RhostMUSH keeps a list of zones, which ends with -1.  An object
+            // has only one zone here.
+            //
+            poi->SetZone(it->second->m_pvz->front());
+            if (  2 <= it->second->m_pvz->size()
+               && 0 <= (*it->second->m_pvz)[1])
+            {
+                fprintf(stderr, "WARNING: #%d is in several zones. Only #%d is kept.\n", it->first, it->second->m_pvz->front());
+            }
         }
         else
         {
@@ -7323,7 +7362,7 @@ const UTF8 *ConvertColorToRhostSoftcode(const UTF8 *pString)
 
     // Reset at end if we're not in normal state.
     //
-    if (csNext != CS_NORMAL)
+    if (csCurrent != CS_NORMAL)
     {
         memcpy(pBuffer, "%cn", 3);
         pBuffer += 3;
@@ -7456,7 +7495,7 @@ const UTF8 *ConvertColorToPennMarkup(const UTF8 *pString)
         pString = utf8_NextCodePoint(pString);
     }
 
-    if (csNext != CS_NORMAL)
+    if (csCurrent != CS_NORMAL)
     {
         pBuffer = EmitPennCode(pBuffer, "n");
     }
@@ -7558,7 +7597,7 @@ const UTF8 *ConvertColorToANSI24(const UTF8 *pString)
         pString = utf8_NextCodePoint(pString);
     }
 
-    if (csNext != CS_NORMAL)
+    if (csCurrent != CS_NORMAL)
     {
         memcpy(pBuffer, "\x1B[0m", 4);
         pBuffer += 4;
@@ -8128,7 +8167,7 @@ const UTF8 *RestrictToColor16(const UTF8 *pString)
         pString = utf8_NextCodePoint(pString);
     }
 
-    if (csNext != CS_NORMAL)
+    if (csPrev != CS_NORMAL)
     {
         memcpy(pBuffer, COLOR_RESET, sizeof(COLOR_RESET));
         pBuffer += sizeof(COLOR_RESET);

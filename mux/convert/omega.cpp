@@ -7,6 +7,26 @@
 // --------------------------------------------------------------------------
 // StringCloneLen: allocate memory and copy string
 //
+// Is the word in a list which is separated by spaces?  Case is ignored.
+//
+bool HasWord(const char *pList, const char *pWord)
+{
+    const size_t n = strlen(pWord);
+    while (  NULL != pList
+          && '\0' != *pList)
+    {
+        const size_t m = strcspn(pList, " ");
+        if (  m == n
+           && strncasecmp(pList, pWord, n) == 0)
+        {
+            return true;
+        }
+        pList += m;
+        pList += strspn(pList, " ");
+    }
+    return false;
+}
+
 char *StringCloneLen(const char *str, size_t nStr)
 {
     char *buff = (char *)malloc(nStr+1);

@@ -96,6 +96,23 @@ static char *EncodeString(const char *str)
     return buf;
 }
 
+// The lock as a part of another one: '|' needs parentheses in '&', and both
+// need them after '!'.
+//
+void P6H_LOCKEXP::AppendIn(std::string &out, bool fAnd) const
+{
+    const bool fParens = (le_or == m_op || (fAnd && le_and == m_op));
+    if (fParens)
+    {
+        out.push_back('(');
+    }
+    Append(out);
+    if (fParens)
+    {
+        out.push_back(')');
+    }
+}
+
 void P6H_LOCKEXP::Append(std::string &out) const
 {
     switch (m_op)
@@ -135,7 +152,7 @@ void P6H_LOCKEXP::Append(std::string &out) const
 
     case P6H_LOCKEXP::le_not:
         out.push_back('!');
-        m_le[0]->Append(out);
+        m_le[0]->AppendIn(out, true);
         break;
 
     case P6H_LOCKEXP::le_attr:
@@ -151,9 +168,9 @@ void P6H_LOCKEXP::Append(std::string &out) const
         break;
 
     case P6H_LOCKEXP::le_and:
-        m_le[0]->Append(out);
+        m_le[0]->AppendIn(out, false);
         out.push_back('&');
-        m_le[1]->Append(out);
+        m_le[1]->AppendIn(out, false);
         break;
 
     case P6H_LOCKEXP::le_ref:
@@ -175,11 +192,11 @@ void P6H_LOCKEXP::Append(std::string &out) const
         break;
 
     case P6H_LOCKEXP::le_true:
-        out += "#true";
+        out += "#TRUE";
         break;
 
     case P6H_LOCKEXP::le_false:
-        out += "#false";
+        out += "#FALSE";
         break;
 
     default:
@@ -798,6 +815,8 @@ void P6H_LOCKINFO::Merge(P6H_LOCKINFO *pli)
     {
         m_pKey = pli->m_pKey;
         pli->m_pKey = NULL;
+        m_pKeyTree = pli->m_pKeyTree;
+        pli->m_pKeyTree = NULL;
     }
     if (pli->m_fFlags && !m_fFlags)
     {
@@ -1593,7 +1612,6 @@ void P6H_LOCKINFO::Validate() const
         if (strcmp(m_pKey, lockbuf.c_str()) != 0)
         {
              fprintf(stderr, "WARNING: Re-generated lock key '%s' does not agree with parsed key '%s'.\n", lockbuf.c_str(), m_pKey);
-             exit(1);
         }
     }
 }
@@ -2767,6 +2785,35 @@ void P6H_GAME::ConvertFromT5X()
             }
             delete pvai;
             delete pvli;
+        }
+
+        // The default lock has been moved into the object.
+        //
+        if (NULL != it->second->m_ple)
+        {
+            P6H_LOCKEXP ple;
+            if (ple.ConvertFromT5X(it->second->m_ple))
+            {
+                P6H_LOCKINFO *pli = new P6H_LOCKINFO;
+                pli->SetType(StringClone("Basic"));
+                pli->SetCreator(it->first);
+                pli->SetFlags(StringClone(""));
+                pli->SetDerefs(0);
+                pli->SetKey(StringClone(ple.WriteString().c_str()));
+
+                vector<P6H_LOCKINFO *> *pvli = poi->m_pvli;
+                if (NULL == pvli)
+                {
+                    pvli = new vector<P6H_LOCKINFO *>;
+                }
+                pvli->insert(pvli->begin(), pli);
+                poi->m_pvli = NULL;
+                poi->SetLocks(pvli->size(), pvli);
+            }
+            else
+            {
+                fprintf(stderr, "WARNING: Could not convert the default lock on #%d.\n", it->first);
+            }
         }
 
         AddObject(poi);

@@ -61,6 +61,8 @@ Fixtures (in fixtures/):
                      hand and loaded by a TinyMUSH 4 server.  It has names that
                      TinyMUSH 3.2 does not know, and a character that is not in
                      Windows-1252.
+  p6h-locks.flat     A small PennMUSH flatfile, written by hand, with the forms of
+                     locks and lists of flags that omega itself does not write.
   r7h-v7.flat        The base cross-converted to RhostMUSH (v7).
   r7h-color.flat     A RhostMUSH flatfile with 24-bit color (%c<#..>) in a user
                      attribute, for the rhost->t5x color-import round-trip.
