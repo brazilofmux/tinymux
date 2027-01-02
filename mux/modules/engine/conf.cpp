@@ -1078,41 +1078,8 @@ static CF_HAND(cf_string_dyn)
 }
 
 // ---------------------------------------------------------------------------
-// cf_alias: define a generic hash table alias.
-//
-static CF_HAND(cf_alias)
-{
-    UNUSED_PARAMETER(pExtra);
-    UNUSED_PARAMETER(nExtra);
-
-    string_token st(str, T(" \t=,"));
-    const UTF8* alias = st.parse();
-    UTF8* orig = st.parse();
-
-    if (orig)
-    {
-        size_t nCased;
-        const UTF8 *pCased = mux_strupr(orig, nCased);
-        auto pMap = reinterpret_cast<StringPtrMap*>(vp);
-        auto it = pMap->find(std::vector<UTF8>(pCased, pCased + nCased));
-        if (it == pMap->end())
-        {
-            cf_log_notfound(player, cmd, T("Entry"), orig);
-            return -1;
-        }
-        void *cp = it->second;
-
-        pCased = mux_strupr(alias, nCased);
-        if (pMap->find(std::vector<UTF8>(pCased, pCased + nCased)) == pMap->end())
-        {
-            pMap->emplace(std::vector<UTF8>(pCased, pCased + nCased), cp);
-        }
-        return 0;
-    }
-    return -1;
-}
-
-// The driver keeps the commands of the login screen.
+// cf_logout_alias: define an alias for a command of the login screen.  The
+// driver keeps these.
 //
 static CF_HAND(cf_logout_alias)
 {
