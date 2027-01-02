@@ -254,6 +254,11 @@ Two distinct goals, in priority order:
 
 ### Goal 1: Correctness—Parse bboard code like 2.13 does
 
+**Done in 2.14.0.14.** `ast_collect_raw()` in `ast.cpp` does the first reading of
+every argument of a FN_NOEVAL function, not only of brace groups, and the JIT
+leaves such a call to the interpreter when the argument has a backslash.
+`testcases/branch_escape_fn.mux` has the answers of 2.12 and 2.13.
+
 This is a **regression fix**, not a feature. Root cause confirmed
 via debugger trace of 2.13.0.12.
 

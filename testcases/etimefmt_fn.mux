@@ -84,7 +84,7 @@
 #
 &tr.tc004 test_etimefmt_fn=
   @if cand(
-        strmatch(timefmt($A\, $B $d\, $Y\, $I:$M $p,#-1 INVALID DATE), #-1 INVALID DATE),
+        strmatch(timefmt($A%, $B $d%, $Y%, $I:$M $p,#-1 INVALID DATE), #-1 INVALID DATE),
         strmatch(timefmt($Y, not-a-number), #-1 INVALID DATE),
         strmatch(timefmt($Y, xyzzy), #-1 INVALID DATE)
       )=

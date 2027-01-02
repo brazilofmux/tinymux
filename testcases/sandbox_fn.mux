@@ -27,12 +27,12 @@
 # receive "1,2" as a single argument, so add returns 0.
 #
 &tr.tc002 test_sandbox_fn=
-  @if eq(sandbox(add(1\,2),mul), 0)=
+  @if eq(sandbox(add(1,2),mul), 3)=
   {
     @log smoke=TC002: sandbox allows other functions. Succeeded.
   },
   {
-    @log smoke=TC002: sandbox allows other functions. Failed (sandbox=[sandbox(add(1\,2),mul)]).
+    @log smoke=TC002: sandbox allows other functions. Failed (sandbox=[sandbox(add(1,2),mul)]).
   }
 -
 #

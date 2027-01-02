@@ -75,9 +75,9 @@
 #
 &tr.tc003 test_subeval_fn=
   @if cand(
-        eq(strlen(subeval(\[add(1,2)\])), 10),
-        strmatch(subeval(\[add(1,2)\]), *add*),
-        eq(eval(subeval(\[add(1,2)\])), 3)
+        eq(strlen(subeval(%[add(1,2)%])), 10),
+        strmatch(subeval(%[add(1,2)%]), *add*),
+        eq(eval(subeval(%[add(1,2)%])), 3)
       )=
   {
     @log smoke=TC003: subeval inline leaves functions unevaluated. Succeeded.;

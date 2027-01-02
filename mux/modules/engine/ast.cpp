@@ -172,7 +172,8 @@ namespace
 class ASTParser {
 public:
     ASTParser(const std::vector<ASTToken> &tokens)
-        : m_tokens(tokens), m_pos(0), m_bracketDepth(0), m_braceDepth(0) {}
+        : m_tokens(tokens), m_pos(0), m_bracketDepth(0), m_braceDepth(0),
+          m_unclosed(tokens.size(), false) {}
 
     std::unique_ptr<ASTNode> parse()
     {
@@ -184,6 +185,18 @@ private:
     size_t m_pos;
     int m_bracketDepth;
     int m_braceDepth;
+    std::vector<bool> m_unclosed;   // '[' and '{' tokens that nothing closes.
+
+    // As in 2.13, a '[' or '{' that nothing closes is text, and what follows
+    // is read again without it.  Each one is found out only once, so the
+    // second reading does not try the ones after it again.
+    //
+    std::unique_ptr<ASTNode> unclosedAsText(size_t start)
+    {
+        m_unclosed[start] = true;
+        m_pos = start + 1;
+        return std::make_unique<ASTNode>(AST_LITERAL, m_tokens[start].text);
+    }
 
     const ASTToken &peek() const { return m_tokens[m_pos]; }
     ASTToken advance() { return m_tokens[m_pos++]; }
@@ -410,6 +423,11 @@ private:
 
     std::unique_ptr<ASTNode> parseEvalBracket()
     {
+        const size_t start = m_pos;
+        if (m_unclosed[start])
+        {
+            return unclosedAsText(start);
+        }
         advance(); // consume LBRACK
         m_bracketDepth++;
 
@@ -423,7 +441,8 @@ private:
         }
         else
         {
-            bracket->has_close_bracket = false;
+            m_bracketDepth--;
+            return unclosedAsText(start);
         }
         m_bracketDepth--;
         return bracket;
@@ -431,6 +450,11 @@ private:
 
     std::unique_ptr<ASTNode> parseBraceGroup()
     {
+        const size_t start = m_pos;
+        if (m_unclosed[start])
+        {
+            return unclosedAsText(start);
+        }
         advance(); // consume LBRACE
         m_braceDepth++;
 
@@ -444,7 +468,8 @@ private:
         }
         else
         {
-            group->has_close_brace = false;
+            m_braceDepth--;
+            return unclosedAsText(start);
         }
         m_braceDepth--;
         return group;
@@ -703,12 +728,71 @@ static void ast_eval_argument(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     dbref executor, dbref caller, dbref enactor,
     int eval, const UTF8 *cargs[], int ncargs);
 
-// Evaluate a selected argument from a FN_NOEVAL function using the
-// 2.13-style noeval pass followed by reparse/re-eval.
+// 2.12 and 2.13 read the argument of a FN_NOEVAL function twice: once without
+// evaluating it when they collect the arguments, and again when the function
+// evaluates it.  This is the first time.  It removes one layer of backslashes,
+// also in square brackets, and the spaces at the edges of braces.  A percent
+// sign and the character after it stay as they are.
 //
-// This replicates the two-pass behavior observed in 2.13:
-//   Pass 1: noeval -- parse/evaluate the deferred region under ASTLEX_NOEVAL
-//   Pass 2: eval -- re-tokenize the result and evaluate it
+static std::string ast_collect_raw(const std::string &raw, int eval)
+{
+    if (std::string::npos == raw.find_first_of("\\{"))
+    {
+        return raw;
+    }
+
+    const bool bCompress = mudconf.space_compress
+                        && !(eval & EV_NO_COMPRESS);
+    std::string out;
+    out.reserve(raw.size());
+    size_t nKeep = 0;   // Spaces before this are not at the edge of braces.
+    for (size_t i = 0; i < raw.size(); i++)
+    {
+        const char ch = raw[i];
+        if ('\\' == ch)
+        {
+            if (++i < raw.size())
+            {
+                out += raw[i];
+            }
+            nKeep = out.size();
+        }
+        else if (  '%' == ch
+                && i + 1 < raw.size())
+        {
+            out += ch;
+            out += raw[++i];
+            nKeep = out.size();
+        }
+        else
+        {
+            if (  '}' == ch
+               && bCompress)
+            {
+                while (  nKeep < out.size()
+                      && ' ' == out.back())
+                {
+                    out.pop_back();
+                }
+            }
+            out += ch;
+            if ('{' == ch)
+            {
+                nKeep = out.size();
+                while (  bCompress
+                      && i + 1 < raw.size()
+                      && ' ' == raw[i + 1])
+                {
+                    i++;
+                }
+            }
+        }
+    }
+    return out;
+}
+
+// Evaluate the argument of a FN_NOEVAL function from its source: collect it,
+// and then parse and evaluate the result.
 //
 static void ast_eval_deferred_region(const ASTNode *node,
     const std::string *rawText, UTF8 *buff,
@@ -722,31 +806,9 @@ static void ast_eval_deferred_region(const ASTNode *node,
         return;
     }
 
-    // Pass 1.  iter() arrives here once per element with the same text,
-    // so the tree comes from the parse cache.
-    //
-    std::shared_ptr<ASTNode> noevalAst = ast_parse_cached(
-        reinterpret_cast<const UTF8 *>(rawText->c_str()), rawText->size(),
-        ASTLEX_NOEVAL);
-    if (!noevalAst)
-    {
-        return;
-    }
+    const std::string text = ast_collect_raw(*rawText, eval);
 
-    std::string text;
-    {
-        LBuf temp = LBuf_Src("ast_noeval_region");
-        UTF8 *tp = temp;
-        ast_eval_node(noevalAst.get(), temp, &tp,
-            executor, caller, enactor,
-            ((eval & ~(EV_EVAL | EV_TOP | EV_FMAND | EV_STRIP_CURLY | EV_FCHECK))
-                | EV_NOFCHECK),
-            cargs, ncargs);
-        *tp = '\0';
-        text.assign(reinterpret_cast<const char *>(temp.get()), tp - temp);
-    }
-
-    // Pass 2: re-tokenize the selected region in EVAL mode and
+    // Re-tokenize the selected region in EVAL mode and
     // evaluate the resulting subtree directly. This is the first
     // concrete use of the parser-controlled region-parse API.
     //
@@ -1539,6 +1601,27 @@ static void ast_eval_branch(const ASTNode *callNode, int childIndex,
         executor, caller, enactor, eval, cargs, ncargs);
 }
 
+// Evaluate a condition, a pattern, or a list of a FN_NOEVAL function.  Without
+// a backslash, the tree that the parser made gives the same result.
+//
+static void ast_eval_noeval_argument(const ASTNode *callNode, int childIndex,
+    UTF8 *buff, UTF8 **bufc,
+    dbref executor, dbref caller, dbref enactor,
+    int eval, const UTF8 *cargs[], int ncargs)
+{
+    const ASTNode *child = callNode->children[childIndex].get();
+    const std::string *rawText = ast_call_raw_arg(callNode, childIndex);
+    if (  rawText
+       && std::string::npos != rawText->find('\\'))
+    {
+        ast_eval_branch(callNode, childIndex, child, buff, bufc,
+            executor, caller, enactor, eval, cargs, ncargs);
+        return;
+    }
+    ast_eval_argument(child, buff, bufc,
+        executor, caller, enactor, eval, cargs, ncargs);
+}
+
 // Native cand/candbool: short-circuit AND.
 //
 static void ast_noeval_cand(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
@@ -1552,7 +1635,7 @@ static void ast_noeval_cand(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     for (int i = 0; i < nfargs && val && !alarm_clock.alarmed; i++)
     {
         UTF8 *bp = temp;
-        ast_eval_argument(node->children[i].get(), temp, &bp,
+        ast_eval_noeval_argument(node, i, temp, &bp,
             executor, caller, enactor,
             eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
         *bp = '\0';
@@ -1574,7 +1657,7 @@ static void ast_noeval_cor(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     for (int i = 0; i < nfargs && !val && !alarm_clock.alarmed; i++)
     {
         UTF8 *bp = temp;
-        ast_eval_argument(node->children[i].get(), temp, &bp,
+        ast_eval_noeval_argument(node, i, temp, &bp,
             executor, caller, enactor,
             eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
         *bp = '\0';
@@ -1595,7 +1678,7 @@ static void ast_noeval_ifelse(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     //
     LBuf lbuff = LBuf_Src("ast_noeval_if");
     UTF8 *bp = lbuff;
-    ast_eval_argument(node->children[0].get(), lbuff, &bp,
+    ast_eval_noeval_argument(node, 0, lbuff, &bp,
         executor, caller, enactor,
         eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
     *bp = '\0';
@@ -1628,7 +1711,7 @@ static void ast_noeval_switch(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     //
     LBuf mbuff = LBuf_Src("ast_noeval_switch");
     UTF8 *bp = mbuff;
-    ast_eval_argument(node->children[0].get(), mbuff, &bp,
+    ast_eval_noeval_argument(node, 0, mbuff, &bp,
         executor, caller, enactor,
         eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
     *bp = '\0';
@@ -1644,7 +1727,7 @@ static void ast_noeval_switch(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     for (i = 1; i < nfargs - 1 && !alarm_clock.alarmed; i += 2)
     {
         bp = tbuff;
-        ast_eval_argument(node->children[i].get(), tbuff, &bp,
+        ast_eval_noeval_argument(node, i, tbuff, &bp,
             executor, caller, enactor,
             eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
         *bp = '\0';
@@ -1684,7 +1767,7 @@ static void ast_noeval_switchall(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     //
     LBuf mbuff = LBuf_Src("ast_noeval_switchall");
     UTF8 *bp = mbuff;
-    ast_eval_argument(node->children[0].get(), mbuff, &bp,
+    ast_eval_noeval_argument(node, 0, mbuff, &bp,
         executor, caller, enactor,
         eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
     *bp = '\0';
@@ -1700,7 +1783,7 @@ static void ast_noeval_switchall(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     for (i = 1; i < nfargs - 1 && !alarm_clock.alarmed; i += 2)
     {
         bp = tbuff;
-        ast_eval_argument(node->children[i].get(), tbuff, &bp,
+        ast_eval_noeval_argument(node, i, tbuff, &bp,
             executor, caller, enactor,
             eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
         *bp = '\0';
@@ -1814,7 +1897,7 @@ static void ast_noeval_iter(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     //
     LBuf curr = LBuf_Src("ast_noeval_iter");
     UTF8 *dp = curr;
-    ast_eval_argument(node->children[0].get(), curr, &dp,
+    ast_eval_noeval_argument(node, 0, curr, &dp,
         executor, caller, enactor,
         eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
     *dp = '\0';
@@ -2424,7 +2507,20 @@ static void ast_eval_funccall(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
                         }
                         *bp = '\0';
                     }
-                    ast_trim_raw_argument(fargs[i], eval);
+
+                    // A space alone can be a separator, as in allof(1,2, ).
+                    //
+                    if (  ' ' != fargs[i][0]
+                       || '\0' != fargs[i][strspn(
+                              reinterpret_cast<const char *>(fargs[i]), " ")]
+                       || 0 == strcmp(reinterpret_cast<const char *>(fp->name), "LIT"))
+                    {
+                        ast_trim_raw_argument(fargs[i], eval);
+                    }
+
+                    std::string text = ast_collect_raw(
+                        reinterpret_cast<const char *>(fargs[i]), eval);
+                    memcpy(fargs[i], text.c_str(), text.size() + 1);
                 }
             }
             else

@@ -249,8 +249,8 @@
 -
 &tr.tc010 test_jit_route_parity_fn=
   @if cand(
-        strmatch(u(#1/fn.noev,2,3), add\(*\)),
-        strmatch(u([num(#1)]/fn.noev,2,3), add\(*\)),
+        strmatch(u(#1/fn.noev,2,3), add%(*%)),
+        strmatch(u([num(#1)]/fn.noev,2,3), add%(*%)),
         strmatch(u(#1/fn.noev,2,3), u([num(#1)]/fn.noev,2,3)),
         strmatch(u(#1/fn.plain,2,3), 5)
       )=
@@ -380,10 +380,10 @@
 #
 &tr.tc013 test_jit_route_parity_fn=
   @if cand(
-        strmatch(strcat(nosuchfn(add(1,2))), nosuchfn%(add%(1\,2%)%)),
-        strmatch(nosuchfn(add(1,2)), nosuchfn%(add%(1\,2%)%)),
-        strmatch(strcat(nosuchfn(x,[add(3,4)])), nosuchfn%(x\,7%)),
-        strmatch(strcat(nosuchfn(me, get(me/fn.plain))), nosuchfn%(me\, get%(me/fn.plain%)%)),
+        strmatch(strcat(nosuchfn(add(1,2))), nosuchfn%(add%(1%,2%)%)),
+        strmatch(nosuchfn(add(1,2)), nosuchfn%(add%(1%,2%)%)),
+        strmatch(strcat(nosuchfn(x,[add(3,4)])), nosuchfn%(x%,7%)),
+        strmatch(strcat(nosuchfn(me, get(me/fn.plain))), nosuchfn%(me%, get%(me/fn.plain%)%)),
         strmatch(strcat([nosuchfn(1)]), #-1 FUNCTION %(NOSUCHFN%) NOT FOUND)
       )=
   {

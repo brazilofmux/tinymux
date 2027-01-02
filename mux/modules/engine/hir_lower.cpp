@@ -1670,6 +1670,17 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
         return r;
     }
 
+    // A function that evaluates its own arguments reads their source twice, and
+    // each time removes a layer of backslashes.  See ast_collect_raw().
+    //
+    for (const auto &raw : node->raw_args) {
+        if (std::string::npos != raw.find('\\')) {
+            rc.out_exhausted = true;  // force AST fallback (escapes)
+            uint64_t addr = rc.pool_str("");
+            return h.emit_sconst(addr, "");
+        }
+    }
+
     // ---------------------------------------------------------------
     // %q register operations (compile-time tracking for single block).
     // ---------------------------------------------------------------
