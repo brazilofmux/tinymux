@@ -191,6 +191,8 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
  - `##`, `#@`, and `#$` have their values in commands that are run later by
    `@wait`, `@if`, `@break`, `@assert`, and `@force`.  They were empty there:
    `@dolist a b=@wait 1=think ##` showed two empty lines.
+ - Windows: `@log` lost its line when another program had the file open at that
+   moment, for example a backup.
 
 ## Converters
 
