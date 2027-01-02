@@ -5824,6 +5824,22 @@ int hir_lower_node(hir_program &h, rv_compiler &rc,
 
     case AST_EVALBRACKET:
         if (node->children.size() == 1) {
+            // Whether braces directly in the brackets stay depends on what is
+            // around them: [{x y}] keeps them, and if(1,[{x y}]) does not.
+            //
+            const ASTNode *inner = node->children[0].get();
+            bool bBraces = (AST_BRACEGROUP == inner->type);
+            if (AST_SEQUENCE == inner->type) {
+                for (const auto &child : inner->children) {
+                    bBraces = bBraces || AST_BRACEGROUP == child->type;
+                }
+            }
+            if (bBraces) {
+                rc.out_exhausted = true;  // force AST fallback (braces)
+                uint64_t addr = rc.pool_str("");
+                return h.emit_sconst(addr, "");
+            }
+
             // Eval brackets are FMAND context — function calls inside
             // [...] are always dispatched, never literal.
             bool saved_fcheck = s_fcheck_available;

@@ -4007,7 +4007,8 @@ static int ecall_invoke_fun(FUN *fp, eval_ctx *ec, rv64_ctx_t *ctx,
     // never appear as softcode-visible symbols softcode can type.
     //
     if (  fp->name[0] != '_'
-       && !check_access(ec->executor, fp->perms))
+       && (  !check_access(ec->executor, fp->perms)
+          || sandbox_forbids(ec->executor, fp)))
     {
         // mux_snprintf returns what it WROTE, not what it would have, so
         // snprintf's <0 and >=out_size clamps are gone rather than unused.
@@ -6047,10 +6048,9 @@ bool jit_eval(const UTF8 *expr, size_t nLen,
               dbref executor, dbref caller, dbref enactor,
               int eval,
               const UTF8 *cargs[], int ncargs) {
-    // sandbox() sets bSandboxActive to force AST-only evaluation,
-    // which checks fp->perms (CA_DISABLED) before each function call.
+    // Only the interpreter asks sandbox() before each function call.
     //
-    if (mudstate.bSandboxActive)
+    if (nullptr != mudstate.pSandbox)
     {
         return false;
     }

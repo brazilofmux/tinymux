@@ -329,6 +329,30 @@ commands => sub {
     $out = ask($s, 'think [strcat(a,{[},b)]', 'think [if(1,{a [ b},{x})]', 'think [iter(a b,{[}##)]', 'think [strcat({a[strlen(b)},c)]', 'think [iter(#@,10,z,5,a,b)]');
     check('a bracket in braces', $out =~ /^a\{\[\}b\r?\na \[ b\r?\n\[a \[b\r?\n\{a\[strlen\(b\)\}c\r?\n#-1 FUNCTION \(ITER\) EXPECTS/, $out);
 
+    # A long separator went past the end of a buffer.
+    ask($s, '@ccreate Hist', 'think set(create(HistObj,10),INHERIT)', '@cset/object Hist=HistObj', 'addcom hist=Hist', '@cset/log Hist=5', 'hist one', 'hist two');
+    $out = ask($s, 'think <[crecall(Hist,2,|)]> [crecall(Hist,2,repeat(x,9000))]');
+    check('crecall() with a long separator', $out =~ /one.*\|.*two.*> #-1 SEPARATOR IS TOO LARGE/s && alive(), $out);
+
+    # A sandbox does not allow what is forbidden outside of it.
+    $out = ask($s, '@admin function_access=encrypt disabled', 'think <[sandbox(encrypt(a,b),encrypt,1)]>', 'think <[sandbox(sandbox(add(1,2),add,1),add)]>', 'think <[sandbox([add(1,2)][sub(3,1)],add,1)]>', '@admin function_access=encrypt public');
+    check('a sandbox', $out =~ /<#-1 PERMISSION DENIED>\r?\n<#-1 PERMISSION DENIED>\r?\n<3#-1 PERMISSION DENIED>/, $out);
+
+    # Nor does it change the functions in the code of somebody else.
+    ask($s, '@pcreate Sandy=sandypass', 'think create(Vault,,r)', '@set [search(rooms=Vault)]=JUMP_OK',
+        '&OK [search(rooms=Vault)]=[not(hasflag(%#,UNFINDABLE))]', '@lock/tport [search(rooms=Vault)]=OK/1',
+        '&PRIV me=[if(not(hasflag(%#,UNFINDABLE)),secret,no)]', '@function/privileged priv=me/PRIV');
+    my ($vault) = ask($s, 'think V[search(rooms=Vault)]') =~ /V(#\d+)/;
+    my $sandy = login('Sandy', 'sandypass');
+    $out = ask($sandy, '@set me=UNFINDABLE', "think [sandbox(tel(me,$vault),hasflag)]", 'think <[loc(me)]>', 'think <[priv()] [sandbox(priv(),hasflag)] [sandbox(hasflag(me,UNFINDABLE),hasflag)]>');
+    check('a sandbox and the code of somebody else', $vault && $out !~ /<$vault>/ && $out =~ /<no no #-1 PERMISSION DENIED>/, $out);
+    close $sandy if $sandy;
+
+    # With the JIT, these ran in a circle.
+    $out = ask($s, '&LEN me=[if(strlen(get(me/NOPE)),a,if(strlen(get(me/NOPE2)),b,c))]', '&DEF me=[default(me/NOPE,%q0d)]',
+        'think <[u(me/LEN)]> <[setq(0,5)][u(me/DEF)]> <[default(me/NOPE,iter(1 2,##|##))]> <[if(strlen(get(me/NOPE)),a,%q0)]> <[if(strlen(get(me/NOPE)),a,x[{y z}])]>');
+    check('a branch in a branch', $out =~ /<c> <5d> <1\|1 2\|2> <5> <xy z>/, $out);
+
     # A long topic went past the end of a buffer.
     $out = ask($s, '&HELP_ONE me=text', 'think D=[dynhelp(me,repeat(x,3000))].[dynhelp(me,x,repeat(x,3000))].[dynhelp(me,on)]');
     check('dynhelp() takes a long topic', $out =~ /D=#-1 NO SUCH TOPIC\.#-1 NO SUCH TOPIC\.text/, $out);

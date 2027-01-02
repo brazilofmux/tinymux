@@ -2389,7 +2389,9 @@ static void ast_eval_funccall(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     {
         safe_str(S_("#-1 BAD EXECUTOR"), buff, bufc);
     }
-    else if (!check_access(executor, ufp ? ufp->perms : fp->perms))
+    else if (  !check_access(executor, ufp ? ufp->perms : fp->perms)
+            || (  nullptr == ufp
+               && sandbox_forbids(executor, fp)))
     {
         safe_noperm(buff, bufc);
     }

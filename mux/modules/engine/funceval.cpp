@@ -19,6 +19,7 @@
 
 extern "C" {
 #include "color_ops.h"
+#include <algorithm>
 #include <cmath>
 }
 
@@ -4558,6 +4559,37 @@ FUNCTION(fun_wrapcolumns)
 //
 //   Blocked functions return #-1 PERMISSION DENIED during evaluation.
 //
+//   This is only for code that runs with the same owner.  Otherwise, a player
+//   could block hasflag() in the lock or in the global function of somebody
+//   else, and get a different answer.
+//
+struct sandbox_context
+{
+    dbref owner;
+    bool  bReverse;
+    std::vector<const FUN *> listed;
+    sandbox_context *pOuter;
+};
+
+bool sandbox_forbids(dbref executor, const FUN *fp)
+{
+    for (const sandbox_context *p = mudstate.pSandbox; nullptr != p; p = p->pOuter)
+    {
+        if (  Good_obj(executor)
+           && Owner(executor) != p->owner)
+        {
+            continue;
+        }
+        const bool bListed = std::find(p->listed.begin(), p->listed.end(), fp)
+                          != p->listed.end();
+        if (bListed != p->bReverse)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 FUNCTION(fun_sandbox)
 {
     // sandbox() is FN_NOEVAL — we evaluate args ourselves.
@@ -4581,39 +4613,11 @@ FUNCTION(fun_sandbox)
         bReverse = xlate(rev_buf);
     }
 
-    // Collect the FUN pointers we need to modify, and save their original
-    // perms so we can restore them after evaluation.
-    //
-    // #1117: dynamic storage — fixed 512-entry table could fill (aliases +
-    // ~500 builtins) and leave unrecorded FUN* enabled in reverse mode.
-    //
-    struct sandbox_entry {
-        FUN *fp;
-        int  saved_perms;
-    };
-    std::vector<sandbox_entry> entries;
-    entries.reserve(mudstate.builtin_functions.size());
-
-    auto record_entry = [&entries](FUN *fp) -> bool
-    {
-        for (size_t i = 0; i < entries.size(); i++)
-        {
-            if (entries[i].fp == fp)
-            {
-                return false;
-            }
-        }
-        sandbox_entry e;
-        e.fp = fp;
-        e.saved_perms = fp->perms;
-        entries.push_back(e);
-        return true;
-    };
-
     // Parse the function name list.
     //
-    std::vector<FUN*> listed;
-    listed.reserve(32);
+    sandbox_context sandbox;
+    sandbox.owner = Owner(executor);
+    sandbox.bReverse = bReverse;
     {
         SEP sepSpace;
         sepSpace.n = 1;
@@ -4630,73 +4634,17 @@ FUNCTION(fun_sandbox)
                 auto it = mudstate.builtin_functions.find(name);
                 if (it != mudstate.builtin_functions.end())
                 {
-                    FUN *fp = static_cast<FUN*>(it->second);
-                    bool bSeen = false;
-                    for (size_t i = 0; i < listed.size(); i++)
-                    {
-                        if (listed[i] == fp)
-                        {
-                            bSeen = true;
-                            break;
-                        }
-                    }
-                    if (!bSeen)
-                    {
-                        listed.push_back(fp);
-                    }
+                    sandbox.listed.push_back(static_cast<FUN*>(it->second));
                 }
             }
         }
     }
 
-    if (bReverse)
-    {
-        // Reverse mode: block ALL functions except those listed.
-        // Disable everything, then re-enable the listed ones.
-        //
-        for (auto &kv : mudstate.builtin_functions)
-        {
-            FUN *fp = static_cast<FUN*>(kv.second);
-            if (record_entry(fp))
-            {
-                fp->perms |= CA_DISABLED;
-            }
-        }
-        // Re-enable the allowed functions.
-        //
-        for (size_t i = 0; i < listed.size(); i++)
-        {
-            listed[i]->perms &= ~CA_DISABLED;
-        }
-    }
-    else
-    {
-        // Normal mode: block only the listed functions.
-        //
-        for (size_t i = 0; i < listed.size(); i++)
-        {
-            if (record_entry(listed[i]))
-            {
-                listed[i]->perms |= CA_DISABLED;
-            }
-        }
-    }
-    // Force AST-only evaluation so that the permission checks in the
-    // AST evaluator (check_access on fp->perms) are respected.  The JIT
-    // compiles functions to native intrinsics that bypass fp->perms.
-    //
-    bool bSavedSandbox = mudstate.bSandboxActive;
-    mudstate.bSandboxActive = true;
+    sandbox.pOuter = mudstate.pSandbox;
+    mudstate.pSandbox = &sandbox;
 
     mux_exec(fargs[0], LBUF_SIZE-1, buff, bufc, executor, caller, enactor,
         EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
 
-    mudstate.bSandboxActive = bSavedSandbox;
-
-    // Restore original permissions.
-    //
-    for (size_t i = 0; i < entries.size(); i++)
-    {
-        entries[i].fp->perms = entries[i].saved_perms;
-    }
+    mudstate.pSandbox = sandbox.pOuter;
 }

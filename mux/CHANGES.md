@@ -32,8 +32,16 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
 
 ## Security
 
+ - With the JIT, a branch in a branch could run in a circle until the time limit,
+   as in `if(strlen(get(me/x)),a,if(strlen(get(me/y)),b,c))`, or return
+   `#-1 JIT POST-ENTRY FAIL`, as in `default(me/x,%q0)`.
  - `dynhelp()` with a long topic wrote past the end of a buffer.  Any player
-   could crash the server with it.
+   could crash the server with it.  So could `crecall()` with a long separator,
+   on a channel with a history.
+ - `sandbox()` with a list of allowed functions also allowed those that are
+   disabled in the configuration, and those that a sandbox around it forbids.
+ - `sandbox()` also took functions away from locks and global functions of other
+   players.  With `hasflag()` blocked, a lock could let the wrong player pass.
  - `decode64()`, `url_unescape()`, `garble()` and Lua could make text that is not
    valid, and the list functions never ended on it.  Any player could hang the
    server.  Such bytes now become the character U+FFFD, and control characters
@@ -61,6 +69,8 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
 
 ## As in 2.13 again
 
+ - With the JIT, braces directly in square brackets stayed in a branch:
+   `if(strlen(x),[{a b}])` returned `{a b}`.
  - A `[` without its `]`, in braces, broke the function call around the braces:
    `[strcat(a,{[},b)]`.
  - The arguments of a function are evaluated also when their number is wrong.
