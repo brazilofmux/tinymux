@@ -10,7 +10,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: TinyMUX 2.14\n"
 "Report-Msgid-Bugs-To: tinymux@googlegroups.com\n"
-"POT-Creation-Date: 2026-08-04 09:32-0600\n"
+"POT-Creation-Date: 2027-01-02 02:14+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -4613,4 +4613,8 @@ msgstr ""
 
 #: src/net.cpp:4420
 msgid "GAME: Restart finished."
+msgstr ""
+
+#: modules/engine/predicates.cpp:1589
+msgid "The program bin/netmux cannot be run."
 msgstr ""

@@ -698,6 +698,17 @@ restart => sub {
     ask($s, '@pcreate Joe=joepassword', '@ccreate Public', '@ccreate Other', 'addcom pub=Public',
         'comtitle pub=Boss', 'addcom oth=oTHER', 'pub first', '@mail/quick Joe/Subject=mailbody', '@mail/quick me/Mine=ownbody');
     my $there = login('Joe', 'joepassword');
+
+    # A client which negotiates: CHARSET with UTF-8, and GMCP.  It does not do
+    # that again after a restart.
+    ask($s, '@pcreate Kim=kimpassword', '@set *Kim=wizard');
+    my $client = login('Kim', 'kimpassword');
+    syswrite($client, "\xFF\xFB\x2A\xFF\xFA\x2A\x01;UTF-8\xFF\xF0\xFF\xFD\xC9");
+    my $utf8 = 'think len=[strlen(' . "\xC3\xA9" . ')].';
+    my $gmcp = 'think [gmcp(me,Test.X,1)]';
+    my $before = ask($client, $utf8, $gmcp);
+    check('a client has UTF-8 and GMCP', $before =~ /len=1\./ && $before =~ /\xC9Test\.X 1\xFF\xF0/, $before);
+
     for my $n (1, 2) {
         check("restart $n", restart($s));
         my $told = until_text($there, qr/Restart finished/, 5);
@@ -708,7 +719,13 @@ restart => sub {
         check("second channel after restart $n", $out =~ /\[Other\].*there/, $out);
         $out = ask($s, '@mail 1');
         check("mail after restart $n", $out =~ /ownbody/, $out);
+        ask($client, '@set me=ascii', '@set me=!ascii');
+        $out = ask($client, $utf8);
+        check("the client has UTF-8 after restart $n", $out =~ /len=1\./, $out);
+        $out = ask($client, $gmcp);
+        check("the client has GMCP after restart $n", $out =~ /\xC9Test\.X 1\xFF\xF0/, $out);
     }
+    close($client);
 
     close($there);
 
@@ -720,6 +737,14 @@ restart => sub {
     check('site rules apply to a connection kept across a restart', $out =~ /site=([^.#]+)\./ && index($out2, "site=$1.") >= 0, "$out $out2");
 
     # It must not go down if it cannot come back.
+    unlink("$dir/bin");
+    for (1 .. 40) {
+        $out = ask($s, '@restart');
+        last if $out !~ /just started/;
+        select(undef, undef, undef, 1);
+    }
+    symlink($bin, "$dir/bin");
+    check('restart is refused when the program is not there', $out =~ /cannot be run/, $out);
     mkdir "$dir/restart.db.tmp";
     for (1 .. 40) {
         print $s "\@restart\n";

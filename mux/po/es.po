@@ -4648,3 +4648,7 @@ msgstr ""
 #: src/net.cpp:4420
 msgid "GAME: Restart finished."
 msgstr ""
+
+#: modules/engine/predicates.cpp:1589
+msgid "The program bin/netmux cannot be run."
+msgstr ""

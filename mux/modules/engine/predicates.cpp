@@ -1580,6 +1580,16 @@ void do_restart(dbref executor, dbref caller, dbref enactor, int eval, int key)
         notify(executor, M_("Server just started. Please try again in a few seconds."));
         bDenied = true;
     }
+
+#if defined(UNIX_PROCESSES)
+    // There is no way back once everything is closed.
+    //
+    if (0 != access("bin/netmux", X_OK))
+    {
+        notify(executor, M_("The program bin/netmux cannot be run."));
+        bDenied = true;
+    }
+#endif // UNIX_PROCESSES
     if (bDenied)
     {
         STARTLOG(LOG_ALWAYS, "WIZ", "RSTRT");

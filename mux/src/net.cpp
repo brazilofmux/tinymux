@@ -3873,7 +3873,7 @@ bool dump_restart_db(void)
         putref64(f, d->connected_at.ReturnSeconds());
         putref(f, d->command_count);
         putref(f, d->timeout);
-        putref(f, 0);
+        putref(f, d->negotiated_encoding + 1);  // 0 in older files.
         putref(f, d->player);
         putref64(f, d->last_time.ReturnSeconds());
         putref(f, d->raw_input_state);
@@ -4106,7 +4106,7 @@ void load_restart_db(void)
         d->connected_at.SetSeconds(5 <= version ? getref64(f) : getref(f));
         d->command_count = getref(f);
         d->timeout = getref(f);
-        getref(f); // Eat host_info
+        const int iNegotiated = getref(f);
         d->player = getref(f);
         d->last_time.SetSeconds(5 <= version ? getref64(f) : getref(f));
         for (int i = 0; i < 256; i++)
@@ -4175,6 +4175,16 @@ void load_restart_db(void)
                 enc = g_dc.default_charset;
             }
             d->encoding = enc;
+
+            // The encoding of the client, which the ASCII and UNICODE flags
+            // can hide, is needed when they are cleared, and after LOGOUT.
+            //
+            d->negotiated_encoding = (1 <= iNegotiated && iNegotiated <= 256)
+                                   ? iNegotiated - 1 : enc;
+
+            // The client does not negotiate again.
+            //
+            d->gmcp_enabled = (OPTION_YES == d->nvt_us_state[TELNET_GMCP]);
         }
         else if (2 == version)
         {
