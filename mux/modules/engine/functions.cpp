@@ -4899,8 +4899,11 @@ static FUNCTION(fun_posn)
     size_t nStr = strlen(reinterpret_cast<const char *>(pStr));
 
     int64_t iN = mux_atoi64(fargs[2]);
-    if (iN < 1)
+    if (  iN < 1
+       || 0 == nPat)
     {
+        // As in pos(), an empty pattern is not found.
+        //
         safe_nothing(buff, bufc);
         return;
     }
@@ -4909,7 +4912,7 @@ static FUNCTION(fun_posn)
     size_t nRemain = nStr;
     const unsigned char *pe = pStr + nStr;
 
-    for (int i = 0; i < iN; i++)
+    for (int64_t i = 0; i < iN; i++)
     {
         const unsigned char *match = co_search(pCur, nRemain, pPat, nPat);
         if (nullptr == match)
@@ -4940,6 +4943,10 @@ static FUNCTION(fun_posn)
             else if (ch < 0xF0)  cplen = 3;
             else                 cplen = 4;
             pNext += cplen;
+        }
+        if (pe <= pNext)
+        {
+            break;
         }
         nRemain = static_cast<size_t>(pe - pNext);
         pCur = pNext;
@@ -6966,12 +6973,21 @@ static FUNCTION(fun_dynhelp)
         prefix = fargs[2];
     }
 
+    // No attribute has a name as long as this.
+    //
+    if (SBUF_SIZE <= strlen(reinterpret_cast<const char *>(prefix))
+                   + strlen(reinterpret_cast<const char *>(fargs[1])))
+    {
+        safe_str(S_("#-1 NO SUCH TOPIC"), buff, bufc);
+        return;
+    }
+
     // Build the full attribute name: PREFIX + TOPIC, uppercased.
     //
     UTF8 fullname[SBUF_SIZE];
     UTF8 *fnp = fullname;
-    safe_str(prefix, fullname, &fnp);
-    safe_str(fargs[1], fullname, &fnp);
+    safe_sb_str(prefix, fullname, &fnp);
+    safe_sb_str(fargs[1], fullname, &fnp);
     *fnp = '\0';
 
     size_t nFullname;
@@ -6997,10 +7013,12 @@ static FUNCTION(fun_dynhelp)
     size_t nPrefix;
     UTF8 prefixUpper[SBUF_SIZE];
     mux_strncpy(prefixUpper, mux_strupr(prefix, nPrefix), SBUF_SIZE-1);
+    nPrefix = strlen(reinterpret_cast<const char *>(prefixUpper));
 
     size_t nTopic;
     UTF8 topicUpper[SBUF_SIZE];
     mux_strncpy(topicUpper, mux_strupr(fargs[1], nTopic), SBUF_SIZE-1);
+    nTopic = strlen(reinterpret_cast<const char *>(topicUpper));
 
     ATTR *match = nullptr;
     bool bAmbiguous = false;
@@ -13836,16 +13854,20 @@ static FUNCTION(fun_lua)
 
     // Dispatch through the Lua module.
     //
-    UTF8 result[8000];
+    LBuf result = LBuf_Src("fun_lua.result");
     size_t nResult = 0;
     MUX_RESULT mr = mudstate.pILuaControl->CallAttr(
         executor, caller, enactor,
         obj, pAttrName, luaArgs, nLuaArgs,
-        result, sizeof(result), &nResult);
+        result, LBUF_SIZE, &nResult);
 
     if (MUX_SUCCEEDED(mr))
     {
-        safe_copy_buf(result, nResult, buff, bufc);
+        // A Lua string can hold any bytes.
+        //
+        LBuf text = LBuf_Src("fun_lua.text");
+        safe_copy_buf(text, text_from_bytes(result, nResult, text, LBUF_SIZE),
+            buff, bufc);
     }
     else
     {

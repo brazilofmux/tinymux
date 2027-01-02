@@ -1463,10 +1463,26 @@ void hir_codegen(hir_program &h, rv_compiler &rc) {
         rc.code.push_back(rv_ADDI(0, 0, 0));  // NOP placeholder
     }
 
+    // The program ends after the last block.  The block that runs last can be
+    // another one: the merge block of an if() has a lower number than the
+    // blocks of an if() in its branch.
+    //
+    std::vector<int> end_jumps;
+    auto end_block = [&](int b) {
+        if (  b + 1 < h.n_blocks
+           && 0 == h.block_nsucc[b]) {
+            end_jumps.push_back(static_cast<int>(rc.code.size()));
+            rc.code.push_back(rv_JAL(0, 0));
+        }
+    };
+
     // Process blocks in layout order.
     for (int b = 0; b < h.n_blocks; b++) {
         block_offset[b] = static_cast<int>(rc.code.size());
-        if (h.block_first[b] > h.block_last[b]) continue;
+        if (h.block_first[b] > h.block_last[b]) {
+            end_block(b);
+            continue;
+        }
 
         for (int i = h.block_first[b]; i <= h.block_last[b]; i++) {
             if (h.blk[i] != b) continue;
@@ -2682,6 +2698,16 @@ void hir_codegen(hir_program &h, rv_compiler &rc) {
                 break;
             }
         }
+        end_block(b);
+    }
+
+    for (int at : end_jumps) {
+        const int32_t rel = static_cast<int32_t>(
+            (static_cast<int>(rc.code.size()) - at) * 4);
+        if (!rv_jal_offset_ok(rel)) {
+            rc.out_exhausted = true;
+        }
+        rc.code[at] = rv_JAL(0, rel);
     }
 
     // Backpatch branch offsets.

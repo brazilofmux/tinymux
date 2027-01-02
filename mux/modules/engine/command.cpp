@@ -685,12 +685,14 @@ static void do_lua(dbref executor, dbref caller, dbref enactor, int eval,
             notify(executor, M_("Permission denied."));
             return;
         }
-        UTF8 result[8000];
+        LBuf result = LBuf_Src("do_lua.result");
         size_t nResult = 0;
         mudstate.pILuaControl->Eval(executor, caller, enactor,
             arg1, strlen(reinterpret_cast<const char *>(arg1)),
-            result, sizeof(result), &nResult);
-        notify(executor, result);
+            result, LBUF_SIZE, &nResult);
+        LBuf text = LBuf_Src("do_lua.text");
+        text_from_bytes(result, nResult, text, LBUF_SIZE);
+        notify(executor, text);
         return;
     }
 
@@ -719,12 +721,14 @@ static void do_lua(dbref executor, dbref caller, dbref enactor, int eval,
         return;
     }
 
-    UTF8 result[8000];
+    LBuf result = LBuf_Src("do_lua.result");
     size_t nResult = 0;
     mudstate.pILuaControl->CallAttr(executor, caller, enactor,
         obj, pAttrName, nullptr, 0,
-        result, sizeof(result), &nResult);
-    notify(executor, result);
+        result, LBUF_SIZE, &nResult);
+    LBuf text = LBuf_Src("do_lua.text");
+    text_from_bytes(result, nResult, text, LBUF_SIZE);
+    notify(executor, text);
 }
 
 /* ---------------------------------------------------------------------------

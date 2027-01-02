@@ -1609,6 +1609,13 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
         // Arguments are still lowered (%-substitutions resolved).
         std::vector<int> args;
         for (auto &child : node->children) {
+            // Whether these braces stay depends on what is around the call.
+            //
+            if (std::string::npos != ast_raw_text(child.get()).find('{')) {
+                rc.out_exhausted = true;  // force AST fallback (braces)
+                uint64_t addr = rc.pool_str("");
+                return h.emit_sconst(addr, "");
+            }
             // is_const() guards a negative index internally, so this loop
             // does not fault -- but a -1 still reaches emit_strcat below,
             // which copies it into carg[] unchecked and leaves a malformed
@@ -1689,6 +1696,28 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
     std::string fname = node->text;
     for (auto &c : fname)
         c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
+
+    // A wrong number of arguments is left to the interpreter, also for the
+    // functions which are compiled specially below.  It looks at the
+    // permissions first, evaluates the arguments and reports the error.
+    //
+    const int iCallee = engine_api_lookup(fname.c_str());
+    if (  0 < iCallee
+       && iCallee < ENGINE_API_MAX_FUNCS
+       && nullptr != engine_api_table[iCallee]) {
+        const FUN *fp = engine_api_table[iCallee];
+        int nCount = static_cast<int>(node->children.size());
+        if (  0 < fp->maxArgsParsed
+           && fp->maxArgsParsed < nCount) {
+            nCount = fp->maxArgsParsed;     // The rest is one argument.
+        }
+        if (  nCount < fp->minArgs
+           || fp->maxArgs < nCount) {
+            rc.out_exhausted = true;
+            uint64_t addr = rc.pool_str("");
+            return h.emit_sconst(addr, "");
+        }
+    }
 
     // r(n) — read %q register.
     // Only single-char register names (0-9, a-z via mux_RegisterSet);
@@ -5587,38 +5616,6 @@ general_lowering:
         return r;
     }
 
-    // Validate argument count at compile time, in BOTH directions, and
-    // return the same error string the AST evaluator would — not empty.
-    //
-    // Only the too-few case was checked, so an over-supplied call was
-    // compiled and silently evaluated with the arguments the callee
-    // happened to read: right(hello,3,x) returned "llo" on the JIT route
-    // while the AST route reported the arity error.  maxArgsParsed
-    // comma-catenation has already run above, so nargs here is the count
-    // the callee will actually see; a function declared with maxArgs of
-    // MAX_ARG is unbounded and cannot trip the upper test.
-    if (fidx > 0 && fidx < ENGINE_API_MAX_FUNCS) {
-        FUN *fp = engine_api_table[fidx];
-        if (fp && (nargs < fp->minArgs || nargs > fp->maxArgs)) {
-            char errbuf[256];
-            if (fp->minArgs == fp->maxArgs) {
-                mux_snprintf(reinterpret_cast<UTF8 *>(errbuf), sizeof(errbuf),
-                    T("#-1 FUNCTION (%s) EXPECTS %d ARGUMENTS"),
-                    upper.c_str(), fp->minArgs);
-            } else if (fp->minArgs + 1 == fp->maxArgs) {
-                mux_snprintf(reinterpret_cast<UTF8 *>(errbuf), sizeof(errbuf),
-                    T("#-1 FUNCTION (%s) EXPECTS %d OR %d ARGUMENTS"),
-                    upper.c_str(), fp->minArgs, fp->maxArgs);
-            } else {
-                mux_snprintf(reinterpret_cast<UTF8 *>(errbuf), sizeof(errbuf),
-                    T("#-1 FUNCTION (%s) EXPECTS BETWEEN %d AND %d ARGUMENTS"),
-                    upper.c_str(), fp->minArgs, fp->maxArgs);
-            }
-            uint64_t addr = rc.pool_str(errbuf);
-            return h.emit_sconst(addr, errbuf);
-        }
-    }
-
     // Convert non-string args to strings before the ECALL.  ECALL args
     // are passed as guest memory pointers, so TY_INT/TY_FLOAT values
     // (which live in registers) must be written to memory first via
@@ -5827,6 +5824,22 @@ int hir_lower_node(hir_program &h, rv_compiler &rc,
 
     case AST_EVALBRACKET:
         if (node->children.size() == 1) {
+            // Whether braces directly in the brackets stay depends on what is
+            // around them: [{x y}] keeps them, and if(1,[{x y}]) does not.
+            //
+            const ASTNode *inner = node->children[0].get();
+            bool bBraces = (AST_BRACEGROUP == inner->type);
+            if (AST_SEQUENCE == inner->type) {
+                for (const auto &child : inner->children) {
+                    bBraces = bBraces || AST_BRACEGROUP == child->type;
+                }
+            }
+            if (bBraces) {
+                rc.out_exhausted = true;  // force AST fallback (braces)
+                uint64_t addr = rc.pool_str("");
+                return h.emit_sconst(addr, "");
+            }
+
             // Eval brackets are FMAND context — function calls inside
             // [...] are always dispatched, never literal.
             bool saved_fcheck = s_fcheck_available;

@@ -3962,6 +3962,76 @@ size_t safe_copy_buf(const UTF8 *src, size_t nLen, UTF8 *buff, UTF8 **bufc)
     return nLen;
 }
 
+size_t text_from_bytes(const UTF8 *pIn, size_t nIn, UTF8 *pOut, size_t nOutMax)
+{
+    static const UTF8 aReplacement[3] = { 0xEF, 0xBF, 0xBD };   // U+FFFD
+
+    size_t nOut = 0;
+    bool bAscii = true;
+    for (size_t i = 0; i < nIn; )
+    {
+        const UTF8 ch = pIn[i];
+        const UTF8 *pCopy = pIn + i;
+        size_t nCopy = 1;
+        size_t nSkip = 1;
+        if (ch < 0x80)
+        {
+            if (  (  ch < ' '
+                  && '\t' != ch
+                  && '\r' != ch
+                  && '\n' != ch)
+               || 0x7F == ch)
+            {
+                nCopy = 0;
+            }
+        }
+        else
+        {
+            bAscii = false;
+            const size_t n = utf8_FirstByte[ch];
+            bool bValid = (  n < UTF8_CONTINUE
+                          && i + n <= nIn);
+            for (size_t j = 1; bValid && j < n; j++)
+            {
+                bValid = (UTF8_CONTINUE == utf8_FirstByte[pIn[i + j]]);
+            }
+            if (  bValid
+               && utf8_is_valid_scalar(utf8_decode_raw(pCopy, n), n))
+            {
+                // No control characters here, either (U+0080 to U+009F).
+                //
+                nSkip = n;
+                nCopy = (  0xC2 == ch
+                        && pCopy[1] < 0xA0) ? 0 : n;
+            }
+            else
+            {
+                pCopy = aReplacement;
+                nCopy = sizeof(aReplacement);
+            }
+        }
+
+        if (nOutMax <= nOut + nCopy)
+        {
+            break;
+        }
+        memcpy(pOut + nOut, pCopy, nCopy);
+        nOut += nCopy;
+        i += nSkip;
+    }
+    pOut[nOut] = '\0';
+
+    if (  !bAscii
+       && !utf8_is_nfc(pOut, nOut))
+    {
+        std::vector<UTF8> copy(pOut, pOut + nOut);
+        utf8_normalize_nfc(copy.data(), nOut, pOut, nOutMax - 1, &nOut);
+        nOut = TrimPartialSequence(nOut, pOut);
+        pOut[nOut] = '\0';
+    }
+    return nOut;
+}
+
 size_t safe_fill(UTF8 *buff, UTF8 **bufc, UTF8 chFill, size_t nSpaces)
 {
     // Check for buffer limits.

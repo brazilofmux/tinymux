@@ -180,6 +180,13 @@ uint32_t HASH_ProcessBuffer
     size_t       nBuffer
 )
 {
+    if (0 == nBuffer)
+    {
+        // The pointer may be null.
+        //
+        return ulHash;
+    }
+
     const uint8_t *pBuffer = reinterpret_cast<const uint8_t *>(arg_pBuffer);
     ulHash = ~ulHash;
 

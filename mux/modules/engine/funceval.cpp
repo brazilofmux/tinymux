@@ -19,6 +19,8 @@
 
 extern "C" {
 #include "color_ops.h"
+#include <algorithm>
+#include <cmath>
 }
 
 /* Note: Many functions in this file have been taken, whole or in part, from
@@ -3595,7 +3597,8 @@ FUNCTION(fun_elements)
         do
         {
             UTF8 *r = split_token(&s, sepSpace);
-            int64_t cur = mux_atoi64(r) - 1;
+            int64_t cur = mux_atoi64(r);
+            cur = (0 < cur) ? cur - 1 : -1;
             if (  0 <= cur
                && cur < static_cast<int64_t>(nWords))
             {
@@ -3640,7 +3643,8 @@ FUNCTION(fun_elements)
         do
         {
             UTF8 *r = split_token(&s, sepSpace);
-            int64_t cur = mux_atoi64(r) - 1;
+            int64_t cur = mux_atoi64(r);
+            cur = (0 < cur) ? cur - 1 : -1;
             if (  0 <= cur
                && cur < static_cast<int>(nWords))
             {
@@ -3723,7 +3727,8 @@ FUNCTION(fun_delextract)
         safe_str(fargs[0], buff, bufc);
         return;
     }
-    int iLast = iFirst + nCount - 1;
+    const int64_t iLast = (INT64_MAX - iFirst < nCount - 1)
+                        ? INT64_MAX : iFirst + (nCount - 1);
 
     LBuf scList = LBuf_Src("fun_delextract.list");
     UTF8 *bp = trim_space_sep(list_copy_for_split(scList, fargs[0]), sep);
@@ -3768,14 +3773,21 @@ FUNCTION(fun_garble)
     if (pct < 0)   pct = 0;
     if (pct > 100)  pct = 100;
 
+    // A character at a time, so that none is cut in half.
+    //
     const UTF8 *p = fargs[0];
-    while (*p)
+    size_t n = strlen(reinterpret_cast<const char *>(p));
+    while (0 < n)
     {
-        if (*p == ' ')
+        const size_t nCluster = utf8_next_grapheme(p, n).m_byte;
+        if (0 == nCluster)
         {
-            safe_chr(' ', buff, bufc);
+            break;
         }
-        else if (RandomINT32(0, 99) < pct)
+
+        if (  ' ' != *p
+           && COLOR_NOTCOLOR == mux_color(p)
+           && RandomINT32(0, 99) < pct)
         {
             // Replace with random printable ASCII (33-126).
             //
@@ -3783,9 +3795,10 @@ FUNCTION(fun_garble)
         }
         else
         {
-            safe_chr(*p, buff, bufc);
+            safe_copy_buf(p, nCluster, buff, bufc);
         }
-        p++;
+        p += nCluster;
+        n -= nCluster;
     }
 }
 
@@ -3823,6 +3836,12 @@ FUNCTION(fun_moon)
     //
     const double NEW_MOON_EPOCH = 947182440.0;
     const double SYNODIC_MONTH  = 29.53059 * 86400.0;  // in seconds
+
+    if (!std::isfinite(secs))
+    {
+        safe_range(buff, bufc);
+        return;
+    }
 
     double phase = fmod(secs - NEW_MOON_EPOCH, SYNODIC_MONTH);
     if (phase < 0) phase += SYNODIC_MONTH;
@@ -4540,6 +4559,37 @@ FUNCTION(fun_wrapcolumns)
 //
 //   Blocked functions return #-1 PERMISSION DENIED during evaluation.
 //
+//   This is only for code that runs with the same owner.  Otherwise, a player
+//   could block hasflag() in the lock or in the global function of somebody
+//   else, and get a different answer.
+//
+struct sandbox_context
+{
+    dbref owner;
+    bool  bReverse;
+    std::vector<const FUN *> listed;
+    sandbox_context *pOuter;
+};
+
+bool sandbox_forbids(dbref executor, const FUN *fp)
+{
+    for (const sandbox_context *p = mudstate.pSandbox; nullptr != p; p = p->pOuter)
+    {
+        if (  Good_obj(executor)
+           && Owner(executor) != p->owner)
+        {
+            continue;
+        }
+        const bool bListed = std::find(p->listed.begin(), p->listed.end(), fp)
+                          != p->listed.end();
+        if (bListed != p->bReverse)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 FUNCTION(fun_sandbox)
 {
     // sandbox() is FN_NOEVAL — we evaluate args ourselves.
@@ -4563,39 +4613,11 @@ FUNCTION(fun_sandbox)
         bReverse = xlate(rev_buf);
     }
 
-    // Collect the FUN pointers we need to modify, and save their original
-    // perms so we can restore them after evaluation.
-    //
-    // #1117: dynamic storage — fixed 512-entry table could fill (aliases +
-    // ~500 builtins) and leave unrecorded FUN* enabled in reverse mode.
-    //
-    struct sandbox_entry {
-        FUN *fp;
-        int  saved_perms;
-    };
-    std::vector<sandbox_entry> entries;
-    entries.reserve(mudstate.builtin_functions.size());
-
-    auto record_entry = [&entries](FUN *fp) -> bool
-    {
-        for (size_t i = 0; i < entries.size(); i++)
-        {
-            if (entries[i].fp == fp)
-            {
-                return false;
-            }
-        }
-        sandbox_entry e;
-        e.fp = fp;
-        e.saved_perms = fp->perms;
-        entries.push_back(e);
-        return true;
-    };
-
     // Parse the function name list.
     //
-    std::vector<FUN*> listed;
-    listed.reserve(32);
+    sandbox_context sandbox;
+    sandbox.owner = Owner(executor);
+    sandbox.bReverse = bReverse;
     {
         SEP sepSpace;
         sepSpace.n = 1;
@@ -4612,73 +4634,17 @@ FUNCTION(fun_sandbox)
                 auto it = mudstate.builtin_functions.find(name);
                 if (it != mudstate.builtin_functions.end())
                 {
-                    FUN *fp = static_cast<FUN*>(it->second);
-                    bool bSeen = false;
-                    for (size_t i = 0; i < listed.size(); i++)
-                    {
-                        if (listed[i] == fp)
-                        {
-                            bSeen = true;
-                            break;
-                        }
-                    }
-                    if (!bSeen)
-                    {
-                        listed.push_back(fp);
-                    }
+                    sandbox.listed.push_back(static_cast<FUN*>(it->second));
                 }
             }
         }
     }
 
-    if (bReverse)
-    {
-        // Reverse mode: block ALL functions except those listed.
-        // Disable everything, then re-enable the listed ones.
-        //
-        for (auto &kv : mudstate.builtin_functions)
-        {
-            FUN *fp = static_cast<FUN*>(kv.second);
-            if (record_entry(fp))
-            {
-                fp->perms |= CA_DISABLED;
-            }
-        }
-        // Re-enable the allowed functions.
-        //
-        for (size_t i = 0; i < listed.size(); i++)
-        {
-            listed[i]->perms &= ~CA_DISABLED;
-        }
-    }
-    else
-    {
-        // Normal mode: block only the listed functions.
-        //
-        for (size_t i = 0; i < listed.size(); i++)
-        {
-            if (record_entry(listed[i]))
-            {
-                listed[i]->perms |= CA_DISABLED;
-            }
-        }
-    }
-    // Force AST-only evaluation so that the permission checks in the
-    // AST evaluator (check_access on fp->perms) are respected.  The JIT
-    // compiles functions to native intrinsics that bypass fp->perms.
-    //
-    bool bSavedSandbox = mudstate.bSandboxActive;
-    mudstate.bSandboxActive = true;
+    sandbox.pOuter = mudstate.pSandbox;
+    mudstate.pSandbox = &sandbox;
 
     mux_exec(fargs[0], LBUF_SIZE-1, buff, bufc, executor, caller, enactor,
         EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
 
-    mudstate.bSandboxActive = bSavedSandbox;
-
-    // Restore original permissions.
-    //
-    for (size_t i = 0; i < entries.size(); i++)
-    {
-        entries[i].fp->perms = entries[i].saved_perms;
-    }
+    mudstate.pSandbox = sandbox.pOuter;
 }

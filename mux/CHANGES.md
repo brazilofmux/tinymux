@@ -30,6 +30,25 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
    default.  A crash lost what had changed since, and a new player had none.
    Now it is written every 10 seconds.
 
+## Security
+
+ - With the JIT, a branch in a branch could run in a circle until the time limit,
+   as in `if(strlen(get(me/x)),a,if(strlen(get(me/y)),b,c))`, or return
+   `#-1 JIT POST-ENTRY FAIL`, as in `default(me/x,%q0)`.
+ - `dynhelp()` with a long topic wrote past the end of a buffer.  Any player
+   could crash the server with it.  So could `crecall()` with a long separator,
+   on a channel with a history.
+ - `sandbox()` with a list of allowed functions also allowed those that are
+   disabled in the configuration, and those that a sandbox around it forbids.
+ - `sandbox()` also took functions away from locks and global functions of other
+   players.  With `hasflag()` blocked, a lock could let the wrong player pass.
+ - `posn()` with an empty pattern counted up to its number, for example
+   `posn(,abc,4000000000)`, and hung the server.
+ - `decode64()`, `url_unescape()`, `garble()` and Lua could make text that is not
+   valid, and the list functions never ended on it.  Any player could hang the
+   server.  Such bytes now become the character U+FFFD, and control characters
+   are removed.
+
 ## Channel and mail modules
 
  - `comsys_mod` and `mail_mod` do and say the same as the built-in channels and
@@ -52,6 +71,12 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
 
 ## As in 2.13 again
 
+ - With the JIT, braces directly in square brackets stayed in a branch:
+   `if(strlen(x),[{a b}])` returned `{a b}`.
+ - A `[` without its `]`, in braces, broke the function call around the braces:
+   `[strcat(a,{[},b)]`.
+ - The arguments of a function are evaluated also when their number is wrong.
+   With the JIT this already happened at times.
  - The record number of players counts everybody who is connected.  It counted
    the connections of one player.
  - The `logout_cmd_alias` setting works.  It was refused.
@@ -105,6 +130,9 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
 
 ## Functions
 
+ - Lua programs, and what they read and return, can have 32,767 characters.
+   They were cut at 8,000.
+ - `iter()` with more than 4 arguments is an error again, also with the JIT.
  - A very large number means all of it, and no longer wraps around to a small
    one, also in `index()`, `ldelete()`, `replace()`, `insert()`, `space()`,
    `round()`, `wrap()`, and the widths of `table()` and `columns()`.
