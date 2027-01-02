@@ -1589,7 +1589,10 @@ static bool mux_Unpack(const UTF8 *p, int64_t &val, int iRadixFrom, int iRadixTo
          iValue;
          iValue = MatchTable[static_cast<unsigned int>(c)])
     {
-        val = iRadixFrom * val + iValue - 1;
+        // A number which is too large wraps around.
+        //
+        val = static_cast<int64_t>(static_cast<uint64_t>(iRadixFrom)
+            * static_cast<uint64_t>(val) + static_cast<uint64_t>(iValue - 1));
         c = *p++;
     }
 

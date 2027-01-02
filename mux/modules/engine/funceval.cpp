@@ -19,6 +19,7 @@
 
 extern "C" {
 #include "color_ops.h"
+#include <cmath>
 }
 
 /* Note: Many functions in this file have been taken, whole or in part, from
@@ -3595,7 +3596,8 @@ FUNCTION(fun_elements)
         do
         {
             UTF8 *r = split_token(&s, sepSpace);
-            int64_t cur = mux_atoi64(r) - 1;
+            int64_t cur = mux_atoi64(r);
+            cur = (0 < cur) ? cur - 1 : -1;
             if (  0 <= cur
                && cur < static_cast<int64_t>(nWords))
             {
@@ -3640,7 +3642,8 @@ FUNCTION(fun_elements)
         do
         {
             UTF8 *r = split_token(&s, sepSpace);
-            int64_t cur = mux_atoi64(r) - 1;
+            int64_t cur = mux_atoi64(r);
+            cur = (0 < cur) ? cur - 1 : -1;
             if (  0 <= cur
                && cur < static_cast<int>(nWords))
             {
@@ -3723,7 +3726,8 @@ FUNCTION(fun_delextract)
         safe_str(fargs[0], buff, bufc);
         return;
     }
-    int iLast = iFirst + nCount - 1;
+    const int64_t iLast = (INT64_MAX - iFirst < nCount - 1)
+                        ? INT64_MAX : iFirst + (nCount - 1);
 
     LBuf scList = LBuf_Src("fun_delextract.list");
     UTF8 *bp = trim_space_sep(list_copy_for_split(scList, fargs[0]), sep);
@@ -3768,14 +3772,21 @@ FUNCTION(fun_garble)
     if (pct < 0)   pct = 0;
     if (pct > 100)  pct = 100;
 
+    // A character at a time, so that none is cut in half.
+    //
     const UTF8 *p = fargs[0];
-    while (*p)
+    size_t n = strlen(reinterpret_cast<const char *>(p));
+    while (0 < n)
     {
-        if (*p == ' ')
+        const size_t nCluster = utf8_next_grapheme(p, n).m_byte;
+        if (0 == nCluster)
         {
-            safe_chr(' ', buff, bufc);
+            break;
         }
-        else if (RandomINT32(0, 99) < pct)
+
+        if (  ' ' != *p
+           && COLOR_NOTCOLOR == mux_color(p)
+           && RandomINT32(0, 99) < pct)
         {
             // Replace with random printable ASCII (33-126).
             //
@@ -3783,9 +3794,10 @@ FUNCTION(fun_garble)
         }
         else
         {
-            safe_chr(*p, buff, bufc);
+            safe_copy_buf(p, nCluster, buff, bufc);
         }
-        p++;
+        p += nCluster;
+        n -= nCluster;
     }
 }
 
@@ -3823,6 +3835,12 @@ FUNCTION(fun_moon)
     //
     const double NEW_MOON_EPOCH = 947182440.0;
     const double SYNODIC_MONTH  = 29.53059 * 86400.0;  // in seconds
+
+    if (!std::isfinite(secs))
+    {
+        safe_range(buff, bufc);
+        return;
+    }
 
     double phase = fmod(secs - NEW_MOON_EPOCH, SYNODIC_MONTH);
     if (phase < 0) phase += SYNODIC_MONTH;

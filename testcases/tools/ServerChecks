@@ -285,6 +285,7 @@ sub same_with_modules {
                 $out .= "$player: $_\n" for split(/\r?\n/, $text);
             }
             $out =~ s/\w{3} \w{3} [ \d]\d \d\d:\d\d(?::\d\d(?:\.\d+)?)?(?: \d{4})?/<time>/g;
+            $out =~ s/\[\d?\d:\d\d\]/<time>/g;
             push @{$seen[$round]}, $out;
             delete $s{A} if /\@nuke Ann/;
             delete $s{B} if /\@nuke Bea/;
@@ -316,6 +317,29 @@ commands => sub {
     check('@dolist/now runs each command of the body', $out =~ /^Xa;b\r?\nYa;b\r?\nXc\r?\nYc/m, $out);
     $out = ask($s, '@dolist/now 1 2 3={think N##;@break [eq(##,2)];think M##}', 'think after=1.');
     check('@break ends @dolist/now', $out =~ /N1\s+M1\s+N2/ && $out !~ /M2|N3/ && $out =~ /after=1\./, $out);
+
+    # Arguments are evaluated before they are counted, as in 2.13, with the
+    # JIT (a long expression) and without it.
+    for my $call ('mid(x,pemit(me,SEEN))', 'mid(x,pemit(me,SEEN))] [iter(1 2,strlen(##))') {
+        $out = ask($s, "\&T me=[$call]", 'think T=[u(me/T)]');
+        check("a wrong number of arguments: $call", $out =~ /SEEN\r?\nT=#-1 FUNCTION \(MID\) EXPECTS 3/, $out);
+    }
+
+    # An unpaired bracket in braces does not reach beyond the braces.
+    $out = ask($s, 'think [strcat(a,{[},b)]', 'think [if(1,{a [ b},{x})]', 'think [iter(a b,{[}##)]', 'think [strcat({a[strlen(b)},c)]', 'think [iter(#@,10,z,5,a,b)]');
+    check('a bracket in braces', $out =~ /^a\{\[\}b\r?\na \[ b\r?\n\[a \[b\r?\n\{a\[strlen\(b\)\}c\r?\n#-1 FUNCTION \(ITER\) EXPECTS/, $out);
+
+    # A long topic went past the end of a buffer.
+    $out = ask($s, '&HELP_ONE me=text', 'think D=[dynhelp(me,repeat(x,3000))].[dynhelp(me,x,repeat(x,3000))].[dynhelp(me,on)]');
+    check('dynhelp() takes a long topic', $out =~ /D=#-1 NO SUCH TOPIC\.#-1 NO SUCH TOPIC\.text/, $out);
+
+    # Decoded bytes can be anything.  The list functions never ended.
+    $out = ask($s, 'think D=[strlen(shuffle(decode64(md5)))] [strlen(shuffle(url_unescape(%%ff%%c3)))] [url_unescape(a%%00b%%1bc)] [decode64(encode64(ok))]');
+    check('decoded bytes become valid text', $out =~ /D=2 2 abc ok/, $out);
+
+    # The same from Lua, and Lua has the whole buffer.
+    $out = ask($s, '&B me=return string.char(255,195)', '&L me=return string.rep("x",30000)', 'think L=[strlen(shuffle(lua(me/B)))] [strlen(lua(me/L))]');
+    check('text from Lua is valid and complete', $out =~ /L=2 30000/ || $out =~ /LUA MODULE NOT LOADED/, $out);
 
     $out = ask($s, '@flag/remove nosuchflag');
     check('@flag/remove says that there is no such flag', $out =~ /flag not found/, $out);

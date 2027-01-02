@@ -172,8 +172,25 @@ namespace
 class ASTParser {
 public:
     ASTParser(const std::vector<ASTToken> &tokens)
-        : m_tokens(tokens), m_pos(0), m_bracketDepth(0), m_braceDepth(0),
-          m_unclosed(tokens.size(), false) {}
+        : m_tokens(tokens), m_pos(0), m_end(tokens.size()),
+          m_bracketDepth(0), m_braceDepth(0),
+          m_unclosed(tokens.size(), false), m_closer(tokens.size(), 0)
+    {
+        std::vector<size_t> open;
+        for (size_t i = 0; i < tokens.size(); i++)
+        {
+            if (ASTTOK_LBRACE == tokens[i].type)
+            {
+                open.push_back(i);
+            }
+            else if (  ASTTOK_RBRACE == tokens[i].type
+                    && !open.empty())
+            {
+                m_closer[open.back()] = i;
+                open.pop_back();
+            }
+        }
+    }
 
     std::unique_ptr<ASTNode> parse()
     {
@@ -183,9 +200,11 @@ public:
 private:
     const std::vector<ASTToken> &m_tokens;
     size_t m_pos;
+    size_t m_end;                   // Where the innermost brace group ends.
     int m_bracketDepth;
     int m_braceDepth;
     std::vector<bool> m_unclosed;   // '[' and '{' tokens that nothing closes.
+    std::vector<size_t> m_closer;   // The '}' for each '{', or 0.
 
     // As in 2.13, a '[' or '{' that nothing closes is text, and what follows
     // is read again without it.  Each one is found out only once, so the
@@ -203,7 +222,7 @@ private:
 
     bool atEnd() const
     {
-        return m_pos >= m_tokens.size()
+        return m_pos >= m_end
             || m_tokens[m_pos].type == ASTTOK_EOF;
     }
 
@@ -448,30 +467,40 @@ private:
         return bracket;
     }
 
+    // As in 2.13, a '{' ends at its '}', whatever is between them.  A '[' or
+    // a '(' in there cannot take the '}', and a ']' or ')' in there closes
+    // nothing outside.
+    //
     std::unique_ptr<ASTNode> parseBraceGroup()
     {
         const size_t start = m_pos;
-        if (m_unclosed[start])
+        const size_t closer = m_closer[start];
+        if (  m_unclosed[start]
+           || 0 == closer)
         {
             return unclosedAsText(start);
         }
         advance(); // consume LBRACE
+
+        const size_t saved_end = m_end;
+        const int saved_bracketDepth = m_bracketDepth;
+        m_end = closer;
+        m_bracketDepth = 0;
         m_braceDepth++;
 
         auto group = std::make_unique<ASTNode>(AST_BRACEGROUP);
         auto contents = parseSequence(false, false, true, false);
         group->addChild(std::move(contents));
 
-        if (!atEnd() && peek().type == ASTTOK_RBRACE)
+        m_braceDepth--;
+        m_bracketDepth = saved_bracketDepth;
+        m_end = saved_end;
+
+        if (closer != m_pos)
         {
-            advance();
-        }
-        else
-        {
-            m_braceDepth--;
             return unclosedAsText(start);
         }
-        m_braceDepth--;
+        advance(); // consume RBRACE
         return group;
     }
 };
@@ -2576,8 +2605,22 @@ static void ast_eval_funccall(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
         }
         else
         {
-            // Wrong argument count.
+            // Wrong argument count.  The arguments are evaluated all the
+            // same, as in 2.13, for what they do.
             //
+            if (0 == (fp->flags & FN_NOEVAL))
+            {
+                LBuf ignored = LBuf_Src("ast_eval.ignored");
+                for (const auto &child : node->children)
+                {
+                    UTF8 *bp = ignored;
+                    ast_eval_argument(child.get(), ignored, &bp,
+                        executor, caller, enactor,
+                        (eval & ~(EV_TOP | EV_FMAND)) | EV_FCHECK | EV_EVAL,
+                        cargs, ncargs);
+                }
+            }
+
             if (fp->minArgs == fp->maxArgs)
             {
                 safe_tprintf_str(buff, bufc,
