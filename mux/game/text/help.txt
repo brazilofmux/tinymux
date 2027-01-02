@@ -4687,13 +4687,13 @@ ACOS()
 
   Examples:
     > say acos(0)
-    You say, "1.570796"
+    You say, "1.5707963267948966"
     > say acos(1)
     You say, "0"
     > say acos(0.707101)
-    You say, "0.785406"
+    You say, "0.7854063391964488"
     > say acos(0.866025)
-    You say, "0.5236"
+    You say, "0.5235995831666113"
 
   Related Topics: asin(), atan(), cos(), pi(), sin(), tan().
 
@@ -4853,12 +4853,13 @@ ALLOF()
   FUNCTION: allof(<arg1>, <arg2>[, ..., <osep>])
 
   Evaluates each argument from left to right and returns all arguments that
-  evaluate to a true (non-zero) value, separated by <osep> (default space).
+  evaluate to a true (non-zero) number, separated by <osep>.  As in cand(),
+  text that is not a number is not true; see strallof().
   The last argument is treated as the output separator.
 
   Examples:
-    > think allof(0,cat,0,dog, )
-    cat dog
+    > think allof(0,5,0,7, )
+    5 7
     > think allof(1,2,3,|)
     1|2|3
 
@@ -5134,9 +5135,9 @@ ASIN()
     > say asin(1)
     You say, "1.5707963267948966"
     > say asin(fdiv(sqrt(2),2),d)
-    You say, "45"
+    You say, "45.00000000000001"
     > say asin(0.5,d)
-    You say, "30"
+    You say, "29.999999999999996"
 
   Related Topics: acos(), atan(), ctu(), cos(), pi(), sin(), tan().
 
@@ -6562,7 +6563,7 @@ COMP()
     > say comp(abc, abd)
     You say, "-1"
     > say comp(Hello, hello)
-    You say, "-1"
+    You say, "1"
     > say comp(Hello, hello, c)
     You say, "0"
     > say comp(café, cafe)
@@ -7044,11 +7045,11 @@ COS()
     > say cos(0)
     You say, "1"
     > say cos(fdiv(pi(),2))
-    You say, "0"
+    You say, "6.123233995736766E-17"
     > say cos(fdiv(pi(),4))
-    You say, "0.707107"
+    You say, "0.7071067811865476"
     > say cos(fdiv(pi(),6))
-    You say, "0.866025"
+    You say, "0.8660254037844387"
 
   Related Topics: acos(), asin(), atan(), pi(), sin(), tan().
 
@@ -7488,7 +7489,7 @@ DIGITTIME()
     > say digittime(2345)
     You say, "00:39"
     > say digittime(123456)
-    You say, "1d 10:18"
+    You say, "1d 10:17"
 
   Related Topics: writetime(), singletime(), exptime(), secs(), time().
 
@@ -7516,7 +7517,7 @@ DIST3D()
 
   Example:
     > say dist3d(0,0,0,10,15,20)
-    You say, "27"
+    You say, "26.92582403567252"
 
   Related Topics: dist2d()
 
@@ -7879,7 +7880,7 @@ ERROR()
 
   Example:
     > say error()
-    You say, "Huh?  (Type 'help' for help.)"
+    You say, "Huh?  (Type "help" for help.)"
 
     > say error(@pmit)
     You typed '@pmit'.
@@ -8044,9 +8045,9 @@ EXP()
     > say exp(0)
     You say, "1"
     > say exp(1)
-    You say, "2.718282"
+    You say, "2.718281828459045"
     > say exp(2)
-    You say, "7.389056"
+    You say, "7.38905609893065"
 
   Related Topics: e(), log(), ln(), power().
 
@@ -8146,15 +8147,15 @@ FDIV()
     > say fdiv(15,3)
     You say, "5"
     > say fdiv(16,3)
-    You say, "5.333333"
+    You say, "5.333333333333333"
     > say fdiv(17,3)
-    You say, "5.666667"
+    You say, "5.666666666666667"
     > say fdiv(18,3)
     You say, "6"
     > say fdiv(-17,3)
-    You say, "-5.666667"
+    You say, "-5.666666666666667"
     > say fdiv(10,3.5)
-    You say, "2.857143"
+    You say, "2.857142857142857"
 
   Related Topics: add(), mod(), mul(), round(), sub(), trunc().
 
@@ -8222,7 +8223,7 @@ FIRST()
   Example:
     > say first(This is a test)
     You say, "This"
-    > say first(Would you like coffee, or perhaps tea)
+    > say first(Would you like coffee\, or perhaps tea)
     You say, "Would"
     > say first(List&with&nonstandard&delimiters,&)
     You say, "List"
@@ -8235,7 +8236,7 @@ FIRSTOF()
   FUNCTION: firstof(<arg1>, <arg2>[, ...])
 
   Evaluates each argument from left to right and returns the first argument
-  that evaluates to a true (non-zero) value. Short-circuits -- remaining
+  that evaluates to a true (non-zero) number. Short-circuits -- remaining
   arguments are not evaluated. If no argument is true, returns the last
   evaluated value.
 
@@ -8463,7 +8464,7 @@ FOREACH()
 
     > &add_one me=[add(%0,1)]
     > say [foreach(add_one, This adds #0# to numbers in this string,#,#)]
-    You say, "This adds 1 to numbers in this string."
+    You say, "This adds 1 to numbers in this string"
 
   Related Topics:
 
@@ -9658,8 +9659,6 @@ ISALNUM()
     You say, "1"
     > say isalnum(Hello World)
     You say, "0"
-    > say isalnum()
-    You say, "0"
 
   Related Topics: isalpha(), isdigit(), isnum(), isint().
 
@@ -9681,8 +9680,6 @@ ISALPHA()
     > say isalpha(Hello)
     You say, "1"
     > say isalpha(Hello123)
-    You say, "0"
-    > say isalpha()
     You say, "0"
 
   Related Topics: isalnum(), isdigit(), isnum(), isint().
@@ -9750,8 +9747,6 @@ ISDIGIT()
     > say isdigit(123.45)
     You say, "0"
     > say isdigit(-5)
-    You say, "0"
-    > say isdigit()
     You say, "0"
 
   Related Topics: isalnum(), isalpha(), isnum(), isint().
@@ -10042,7 +10037,7 @@ JSON_MOD()
     You say, "{"a":1,"b":2}"
     > say json_mod({"a":1}, remove, $.a)
     You say, "{}"
-    > say json_mod([1,2,3], replace, $[1], 99)
+    > say json_mod(\[1\,2\,3\], replace, $\[1\], 99)
     You say, "[1,99,3]"
 
   Related Topics: isjson(), json(), json_query().
@@ -10073,7 +10068,7 @@ JSON_QUERY()
     You say, "Bob"
     > say json_query({"name":"Bob","age":30}, keys)
     You say, "name age"
-    > say json_query([10,20,30], size)
+    > say json_query(\[10\,20\,30\], size)
     You say, "3"
     > say json_query({"a":1}, exists, $.a)
     You say, "1"
@@ -10850,7 +10845,7 @@ LN()
     > say ln(e())
     You say, "1"
     > say ln(10)
-    You say, "2.302585"
+    You say, "2.302585092994046"
 
   Related Topics: e(), exp(), log(), power().
 
@@ -11113,7 +11108,7 @@ LOG()
     > say log(10)
     You say, "1"
     > say log(e())
-    You say, "0.434294"
+    You say, "0.4342944819032518"
 
   Related Topics: e(), exp(), ln(), power().
 
@@ -13486,7 +13481,7 @@ POSE()
     Player's cat meows.
     > think pose(me, Hello!)
     Player says, "Hello!"
-    > think pose(me, :waves., [OOC] )
+    > think pose(me, :waves., \[OOC\]%b)
     [OOC] Player waves.
 
   Related Topics: emit(), oemit(), pemit(), pose, remit(), say.
@@ -14069,7 +14064,7 @@ REGEDIT()
     You say, "bbbbbb"
     > say regedit(foo bar baz, foo, FOO, bar, BAR)
     You say, "FOO BAR baz"
-    > say regedit(The quick brown fox, (?P<first>\w+)\s+(?P<second>\w+), $<second> $<first>)
+    > say regedit(The quick brown fox, (?P<first>\\w+)\\s+(?P<second>\\w+), $<second> $<first>)
     You say, "quick The brown fox"
 
   Related Topics: edit(), regmatch(), regexp syntax.
@@ -14223,7 +14218,7 @@ REMOVE()
     > say remove(You can't remove, this)
     You say, "You can't remove"
     > say remove(You can't remove multiple words, You can't)
-    You say, "#-1 CAN ONLY DELETE ONE ELEMENT"
+    You say, "#-1 CAN ONLY REMOVE ONE ELEMENT"
     > say remove(How about an o-separated list, w ab, o)
     You say, "Hout an o-separated list"
 
@@ -14288,7 +14283,7 @@ REST()
   Example:
     > say rest(This is a test)
     You say, "is a test"
-    > say rest(Would you like coffee, or perhaps tea)
+    > say rest(Would you like coffee\, or perhaps tea)
     You say, "you like coffee, or perhaps tea"
     > say rest(List!with!different!delimiters,!)
     You say, "with!different!delimiters"
@@ -14903,7 +14898,7 @@ SECURE()
     > say secure(%va)
     You say, "Sneak a peek at Wiz's desc...  get #1/desc  "
     > say secure($foobar:this {is} a really, tough ; test.)
-    You say, " foobar:this is a really tough   test."
+    You say, " foobar:this  is  a really  tough   test."
 
   Note: 'say secure(Sneak a peek at Wiz's desc... [get(#1/desc)])' does not
   produce the expected result because the argument is evaluated BEFORE being
@@ -15240,9 +15235,9 @@ SIN()
     > say sin(fdiv(pi(),2))
     You say, "1"
     > say sin(fdiv(pi(),4))
-    You say, "0.707107"
+    You say, "0.7071067811865475"
     > say sin(fdiv(pi(),6))
-    You say, "0.5"
+    You say, "0.49999999999999994"
 
   Related Topics: acos(), asin(), atan(), cos(), pi(), tan().
 
@@ -15552,7 +15547,7 @@ SQRT()
 
   Examples:
     > say sqrt(2)
-    You say, "1.414214"
+    You say, "1.4142135623730951"
     > say sqrt(100)
     You say, "10"
     > say sqrt(0)
@@ -16374,9 +16369,9 @@ TAN()
     > say tan(0)
     You say, "0"
     > say tan(1)
-    You say, "1.557408"
+    You say, "1.5574077246549023"
     > say tan(fdiv(pi(),4))
-    You say, "1"
+    You say, "0.9999999999999999"
 
   Related Topics: acos(), asin(), atan(), cos(), pi(), sin().
 
@@ -16712,7 +16707,7 @@ TR()
        You say, "uryyb"
       > say tr(uryyb, a-z, n-za-m)
        You say, "hello"
-      > say tr(This is an example, a-Z, n-za-mN-ZA-M)
+      > say tr(This is an example., a-Z, n-za-mN-ZA-M)
        You say, "Guvf vf na rknzcyr."
 
   Related Topics: edit(), foreach(), merge(), replace().
@@ -17101,11 +17096,11 @@ URL_UNESCAPE()
   space (application/x-www-form-urlencoded compatibility).
 
   Examples:
-    > say url_unescape(hello%20world)
+    > say url_unescape(hello%%20world)
     You say, "hello world"
     > say url_unescape(hello+world)
     You say, "hello world"
-    > say url_unescape(%41%42%43)
+    > say url_unescape(%%41%%42%%43)
     You say, "ABC"
 
   Related Topics: url_escape().
@@ -17642,10 +17637,10 @@ WORDS()
   Example:
     > say words(This is a test)
     You say, "4"
-    say words(Would you like coffee or perhaps tea?)
-    > You say, "7"
-    say words(This:is:a:colon:separated:list,:)
-    > You say, "6"
+    > say words(Would you like coffee or perhaps tea?)
+    You say, "7"
+    > say words(This:is:a:colon:separated:list,:)
+    You say, "6"
 
   Related Topics:
 
