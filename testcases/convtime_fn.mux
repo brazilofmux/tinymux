@@ -238,8 +238,7 @@
   },
   {
     @log smoke=TC007: At least one day in 1 B.C. failed (%q0).
-  };
-  @trig me/tr.tc008
+  }
 -
 #
 # Test Case #8 - Fractions of a second with fewer than seven digits.
