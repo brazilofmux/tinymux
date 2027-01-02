@@ -666,11 +666,18 @@ static bool try_fold(const std::string &func_name,
 
     // --- POS(needle, haystack) ---
     if (upper == "POS" && nargs == 2) {
-        size_t n = co_pos(
-            reinterpret_cast<const unsigned char *>(args[1].data()),
-            args[1].size(),
-            reinterpret_cast<const unsigned char *>(args[0].data()),
-            args[0].size());
+        // An empty pattern is not found.
+        //
+        size_t n = 0;
+        if (0 < co_visible_length(
+                reinterpret_cast<const unsigned char *>(args[0].data()),
+                args[0].size())) {
+            n = co_pos(
+                reinterpret_cast<const unsigned char *>(args[1].data()),
+                args[1].size(),
+                reinterpret_cast<const unsigned char *>(args[0].data()),
+                args[0].size());
+        }
         // co_pos returns 0 for "not found"; fun_pos returns the string "#-1".
         // Match the interpreter so @if pos(...) truthiness agrees.
         result = (0 == n) ? "#-1" : format_long(static_cast<long>(n));
@@ -1409,6 +1416,13 @@ static int hir_lower_trimmed(hir_program &h, rv_compiler &rc,
         inner = inner->children[0].get();
     }
 
+    if (  inner->type == AST_SPACE
+       && mudconf.space_compress
+       && !(s_compile_eval & EV_NO_COMPRESS)) {
+        uint64_t addr = rc.pool_str("");
+        return h.emit_sconst(addr, "");
+    }
+
     if (inner->type == AST_SEQUENCE && !inner->children.empty()) {
         size_t first = 0, last = inner->children.size();
         while (first < last && inner->children[first]->type == AST_SPACE) first++;
@@ -1541,10 +1555,26 @@ static int hir_lower_argument(hir_program &h, rv_compiler &rc,
         return h.emit_sconst(addr, "");
     }
 
-    // hir_lower_sequence() drops the spaces at the edges.  A whole argument
-    // that is one space stays a space.
+    // An argument that is only space is empty.  hir_lower_sequence() drops
+    // the spaces at the edges of a longer one.
     //
+    if (  child->type == AST_SPACE
+       && mudconf.space_compress
+       && !(s_compile_eval & EV_NO_COMPRESS)) {
+        uint64_t addr = rc.pool_str("");
+        return h.emit_sconst(addr, "");
+    }
     return hir_lower_node(h, rc, child);
+}
+
+// Lower a delimiter of iter(), where a space alone means a space.
+//
+static int hir_lower_delimiter(hir_program &h, rv_compiler &rc,
+                               const ASTNode *child) {
+    if (child->type == AST_SPACE) {
+        return hir_lower_node(h, rc, child);
+    }
+    return hir_lower_argument(h, rc, child);
 }
 
 // Lower a function call: try fold, try native arith, else ECALL.
@@ -2417,7 +2447,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
         // Evaluate delimiters (child[2] = input, child[3] = output).
         int delim_val;
         if (nfargs >= 3) {
-            delim_val = hir_lower_argument(h, rc, node->children[2].get());
+            delim_val = hir_lower_delimiter(h, rc, node->children[2].get());
             if (h.ty[delim_val] == TY_INT) {
                 delim_val = h.emit(HIR_ITOA, TY_STRING, delim_val);
             } else if (h.ty[delim_val] == TY_FLOAT) {
@@ -2430,7 +2460,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
 
         int osep_val;
         if (nfargs >= 4) {
-            osep_val = hir_lower_argument(h, rc, node->children[3].get());
+            osep_val = hir_lower_delimiter(h, rc, node->children[3].get());
             if (h.ty[osep_val] == TY_INT) {
                 osep_val = h.emit(HIR_ITOA, TY_STRING, osep_val);
             } else if (h.ty[osep_val] == TY_FLOAT) {

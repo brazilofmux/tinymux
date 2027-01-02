@@ -45,12 +45,14 @@
   }
 -
 #
-# Test Case #3 - An empty separator defaults to a single space (and the
-# string is space-trimmed); multi-character separators are matched whole.
+# Test Case #3 - A missing separator defaults to a single space (and the
+# string is space-trimmed), and an empty one is not found, as in 2.12 and 2.13;
+# multi-character separators are matched whole.
 #
 &tr.tc003 test_before_fn=
   @if cand(
-        strmatch(before(hello world,), hello),
+        strmatch(before(hello world), hello),
+        strmatch(before(hello world,), hello world),
         strmatch(before(foo::bar,::), foo)
       )=
   {
@@ -58,7 +60,7 @@
     @trig me/tr.done
   },
   {
-    @log smoke=TC003: before default and multichar. Failed (dflt=[before(hello world,)] multi=[before(foo::bar,::)]).;
+    @log smoke=TC003: before default and multichar. Failed (dflt=[before(hello world)] empty=[before(hello world,)] multi=[before(foo::bar,::)]).;
     @trig me/tr.done
   }
 -

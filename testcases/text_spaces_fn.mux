@@ -178,11 +178,67 @@
         not(comp(<%q2>,<a[space(5)]|bc[space(4)]>,a))
       )=
   {
-    @log smoke=TC007: table() starts its padding at every entry. Succeeded.;
+    @log smoke=TC007: table() starts its padding at every entry. Succeeded.
+  },
+  {
+    @log smoke=TC007: table() starts its padding at every entry. Failed (0=<%q0> 1=<%q1> 2=<%q2>).
+  }
+-
+#
+# Test Case #8 - an argument that is only a space is empty.
+#
+&tr.tc008 test_text_spaces_fn=
+  think setq(0,[strcat(a, ,b)]);
+  think setq(1,[strlen( )]);
+  think setq(2,[strmatch(, )]);
+  think setq(3,[switch( ,,y,n)]);
+  think setq(4,[edit(ab, ,_)]);
+  think setq(5,[if(1, ,n)]);
+  think setq(6,[iter(a b,##,, )]);
+  @if cand(
+        not(comp(<%q0>,<ab>,a)),
+        not(comp(<%q1>,<0>,a)),
+        not(comp(<%q2>,<1>,a)),
+        not(comp(<%q3>,<y>,a)),
+        not(comp(<%q4>,<ab>,a)),
+        not(comp(<%q5>,<>,a)),
+        not(comp(<%q6>,<a b>,a))
+      )=
+  {
+    @log smoke=TC008: an argument that is only a space is empty. Succeeded.
+  },
+  {
+    @log smoke=TC008: an argument that is only a space is empty. Failed (0=<%q0> 1=<%q1> 2=<%q2> 3=<%q3> 4=<%q4> 5=<%q5> 6=<%q6>).
+  }
+-
+#
+# Test Case #9 - color in functions that read text.
+#
+&tr.tc009 test_text_spaces_fn=
+  think setq(0,[url_escape([ansi(r,ab)][ansi(g,cd)])]);
+  think setq(1,[isalpha([ansi(r,ab)][ansi(g,cd)])]);
+  think setq(2,[isalnum([ansi(r,ab)][ansi(g,cd)])]);
+  think setq(3,[isdigit([ansi(r,12)])]);
+  think setq(4,[soundex([ansi(r,ab)][ansi(g,cd)])]);
+  think setq(5,[soundlike([ansi(r,ab)][ansi(g,cd)],abcd)]);
+  think setq(6,[strdistance([ansi(r,ab)][ansi(g,cd)],abxd)]);
+  think setq(7,[stripansi(caplist([ansi(r,ab)][ansi(g,cd)] [ansi(r,OF)] x))]);
+  @if cand(
+        not(comp(<%q0>,<abcd>,a)),
+        not(comp(<%q1>,<1>,a)),
+        not(comp(<%q2>,<1>,a)),
+        not(comp(<%q3>,<1>,a)),
+        not(comp(<%q4>,<A123>,a)),
+        not(comp(<%q5>,<1>,a)),
+        not(comp(<%q6>,<1>,a)),
+        not(comp(<%q7>,<Abcd of X>,a))
+      )=
+  {
+    @log smoke=TC009: color in functions that read text. Succeeded.;
     @trig me/tr.done
   },
   {
-    @log smoke=TC007: table() starts its padding at every entry. Failed (0=<%q0> 1=<%q1> 2=<%q2>).;
+    @log smoke=TC009: color in functions that read text. Failed (0=<%q0> 1=<%q1> 2=<%q2> 3=<%q3> 4=<%q4> 5=<%q5> 6=<%q6> 7=<%q7>).;
     @trig me/tr.done
   }
 -

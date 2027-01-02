@@ -1092,7 +1092,9 @@ XFUNCTION(fun_url_escape)
     UNUSED_PARAMETER(ncargs);
     UNUSED_PARAMETER(fp);
 
-    const UTF8 *p = fargs[0];
+    // The codes that stand for color are internal, and no part of a URL.
+    //
+    const UTF8 *p = strip_color(fargs[0]);
     while (*p)
     {
         if (url_is_unreserved(*p))

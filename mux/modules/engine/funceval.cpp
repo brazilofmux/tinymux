@@ -3929,18 +3929,20 @@ FUNCTION(fun_soundex)
     UNUSED_PARAMETER(ncargs);
     UNUSED_PARAMETER(nfargs);
 
+    const UTF8 *word = strip_color(fargs[0]);
+
     // Validate: single word, starts with alpha.
     //
-    if (  !fargs[0][0]
-       || !mux_isalpha(fargs[0][0])
-       || strchr(reinterpret_cast<const char*>(fargs[0]), ' '))
+    if (  !word[0]
+       || !mux_isalpha(word[0])
+       || strchr(reinterpret_cast<const char*>(word), ' '))
     {
         safe_str(S_("#-1 FUNCTION (SOUNDEX) REQUIRES A SINGLE WORD ARGUMENT"), buff, bufc);
         return;
     }
 
     UTF8 result[5];
-    compute_soundex(fargs[0], result);
+    compute_soundex(word, result);
     safe_str(result, buff, bufc);
 }
 
@@ -3958,18 +3960,24 @@ FUNCTION(fun_soundlike)
     UNUSED_PARAMETER(ncargs);
     UNUSED_PARAMETER(nfargs);
 
-    if (  !fargs[0][0] || !mux_isalpha(fargs[0][0])
-       || strchr(reinterpret_cast<const char*>(fargs[0]), ' ')
-       || !fargs[1][0] || !mux_isalpha(fargs[1][0])
-       || strchr(reinterpret_cast<const char*>(fargs[1]), ' '))
+    // strip_color() has one buffer, so the first word is copied.
+    //
+    LBuf first = LBuf_Src("fun_soundlike");
+    mux_strncpy(first, strip_color(fargs[0]), LBUF_SIZE-1);
+    const UTF8 *second = strip_color(fargs[1]);
+
+    if (  !first[0] || !mux_isalpha(first[0])
+       || strchr(reinterpret_cast<const char*>(first.get()), ' ')
+       || !second[0] || !mux_isalpha(second[0])
+       || strchr(reinterpret_cast<const char*>(second), ' '))
     {
         safe_str(S_("#-1 FUNCTION (SOUNDLIKE) REQUIRES SINGLE WORD ARGUMENTS"), buff, bufc);
         return;
     }
 
     UTF8 s1[5], s2[5];
-    compute_soundex(fargs[0], s1);
-    compute_soundex(fargs[1], s2);
+    compute_soundex(first, s1);
+    compute_soundex(second, s2);
     safe_bool(strcmp(reinterpret_cast<const char*>(s1),
                      reinterpret_cast<const char*>(s2)) == 0, buff, bufc);
 }
@@ -4037,9 +4045,10 @@ FUNCTION(fun_caplist)
         bool bSmall = false;
         if (i > 0 && i < nWords - 1)
         {
+            const UTF8 *plain = strip_color(w);
             for (const char **sp = smalls; *sp; sp++)
             {
-                if (mux_stricmp(w, reinterpret_cast<const UTF8*>(*sp)) == 0)
+                if (mux_stricmp(plain, reinterpret_cast<const UTF8*>(*sp)) == 0)
                 {
                     bSmall = true;
                     break;
@@ -4047,26 +4056,15 @@ FUNCTION(fun_caplist)
             }
         }
 
-        if (bSmall)
-        {
-            // Output lowercase.
-            //
-            for (const UTF8 *p = w; *p; p++)
-            {
-                safe_chr(static_cast<UTF8>(mux_tolower_ascii(*p)), buff, bufc);
-            }
-        }
-        else
-        {
-            // Capitalize first letter, pass through rest.
-            //
-            if (*w && mux_isalpha(*w))
-            {
-                safe_chr(static_cast<UTF8>(mux_toupper_ascii(*w)), buff, bufc);
-                w++;
-            }
-            safe_str(w, buff, bufc);
-        }
+        // Lowercase the small words.  Capitalize the first letter of the
+        // others, and pass the rest through.  A color may come first.
+        //
+        unsigned char out[LBUF_SIZE];
+        const unsigned char *in = reinterpret_cast<const unsigned char *>(w);
+        const size_t nIn = strlen(reinterpret_cast<const char *>(w));
+        const size_t nOut = bSmall ? co_tolower(out, in, nIn) : co_totitle(out, in, nIn);
+        out[nOut] = '\0';
+        safe_str(out, buff, bufc);
     }
 }
 

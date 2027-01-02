@@ -4774,7 +4774,13 @@ static FUNCTION(fun_pos)
     const unsigned char *pStr = reinterpret_cast<const unsigned char *>(fargs[1]);
     size_t nStr = strlen(reinterpret_cast<const char *>(pStr));
 
-    const unsigned char *match = co_search(pStr, nStr, pPat, nPat);
+    // An empty pattern is not found.
+    //
+    const unsigned char *match = nullptr;
+    if (0 < co_visible_length(pPat, nPat))
+    {
+        match = co_search(pStr, nStr, pPat, nPat);
+    }
     if (nullptr != match)
     {
         // Count clusters in the prefix before the match position.
@@ -7362,7 +7368,7 @@ static FUNCTION(fun_after)
 
     const UTF8 *bp = fargs[0];
     size_t slen = strlen(reinterpret_cast<const char *>(bp));
-    if (0 == plen)
+    if (nfargs <= 1)
     {
         pat = reinterpret_cast<const unsigned char *>(" ");
         plen = 1;
@@ -7371,7 +7377,13 @@ static FUNCTION(fun_after)
 
     const unsigned char *str = reinterpret_cast<const unsigned char *>(bp);
 
-    const unsigned char *match = co_search(str, slen, pat, plen);
+    // An empty pattern is not found.
+    //
+    const unsigned char *match = nullptr;
+    if (0 < co_visible_length(pat, plen))
+    {
+        match = co_search(str, slen, pat, plen);
+    }
     if (nullptr != match)
     {
         // Advance past the matched visible code points.
@@ -7405,7 +7417,7 @@ static FUNCTION(fun_before)
 
     const UTF8 *bp = fargs[0];
     size_t slen = strlen(reinterpret_cast<const char *>(bp));
-    if (0 == plen)
+    if (nfargs <= 1)
     {
         pat = reinterpret_cast<const unsigned char *>(" ");
         plen = 1;
@@ -7414,7 +7426,13 @@ static FUNCTION(fun_before)
 
     const unsigned char *str = reinterpret_cast<const unsigned char *>(bp);
 
-    const unsigned char *match = co_search(str, slen, pat, plen);
+    // An empty pattern is not found.
+    //
+    const unsigned char *match = nullptr;
+    if (0 < co_visible_length(pat, plen))
+    {
+        match = co_search(str, slen, pat, plen);
+    }
     if (nullptr != match)
     {
         // Return everything before the match.
@@ -12978,12 +12996,17 @@ static FUNCTION(fun_strdistance)
     UNUSED_PARAMETER(cargs);
     UNUSED_PARAMETER(ncargs);
 
-    // Split each string into grapheme clusters (byte spans into fargs[]).
+    // Split each string into grapheme clusters (byte spans into args[]).
     //
     struct GSpan { const UTF8 *p; size_t n; };
     std::vector<GSpan> sC, tC;
 
-    const UTF8 *args[2] = { fargs[0], fargs[1] };
+    // Color does not count.  strip_color() has one buffer, so the first
+    // string is copied.
+    //
+    LBuf first = LBuf_Src("fun_strdistance");
+    mux_strncpy(first, strip_color(fargs[0]), LBUF_SIZE-1);
+    const UTF8 *args[2] = { first, strip_color(fargs[1]) };
     std::vector<GSpan> *out[2] = { &sC, &tC };
     for (int k = 0; k < 2; k++)
     {
@@ -13048,7 +13071,7 @@ static FUNCTION(fun_isalpha)
     UNUSED_PARAMETER(cargs);
     UNUSED_PARAMETER(ncargs);
 
-    const UTF8 *p = fargs[0];
+    const UTF8 *p = strip_color(fargs[0]);
     if ('\0' == *p)
     {
         safe_chr('0', buff, bufc);
@@ -13081,7 +13104,7 @@ static FUNCTION(fun_isdigit)
     UNUSED_PARAMETER(cargs);
     UNUSED_PARAMETER(ncargs);
 
-    const UTF8 *p = fargs[0];
+    const UTF8 *p = strip_color(fargs[0]);
     if ('\0' == *p)
     {
         safe_chr('0', buff, bufc);
@@ -13114,7 +13137,7 @@ static FUNCTION(fun_isalnum)
     UNUSED_PARAMETER(cargs);
     UNUSED_PARAMETER(ncargs);
 
-    const UTF8 *p = fargs[0];
+    const UTF8 *p = strip_color(fargs[0]);
     if ('\0' == *p)
     {
         safe_chr('0', buff, bufc);

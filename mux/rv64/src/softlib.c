@@ -866,10 +866,15 @@ char *co_pos_wrap(char *out, const char **fargs, int nfargs) {
         out[0] = '#'; out[1] = '-'; out[2] = '1'; out[3] = '\0';
         return out;
     }
-    size_t pos = co_pos((const unsigned char *)fargs[1],
-                        rv64_slen(fargs[1]),
-                        (const unsigned char *)fargs[0],
-                        rv64_slen(fargs[0]));
+    /* An empty pattern is not found. */
+    size_t pos = 0;
+    if (co_visible_length((const unsigned char *)fargs[0],
+                          rv64_slen(fargs[0])) > 0) {
+        pos = co_pos((const unsigned char *)fargs[1],
+                            rv64_slen(fargs[1]),
+                            (const unsigned char *)fargs[0],
+                            rv64_slen(fargs[0]));
+    }
     /* co_pos returns 0 for not found, 1-based position otherwise.  The
      * interpreter's fun_pos returns the string "#-1" for not found (via
      * safe_nothing), so match it here — otherwise @if pos(...) and #-1
@@ -2691,7 +2696,7 @@ char *rv64_before(char *out, const char **fargs, int nfargs) {
     const char *pat = (nfargs >= 2) ? fargs[1] : "";
     size_t plen = rv64_slen(pat);
     size_t slen;
-    if (plen == 0) {
+    if (nfargs < 2) {
         pat = " ";
         plen = 1;
         str = rv64_trim_space(str, &slen);
@@ -2699,8 +2704,12 @@ char *rv64_before(char *out, const char **fargs, int nfargs) {
         slen = rv64_slen(str);
     }
 
-    const unsigned char *match = co_search((const unsigned char *)str, slen,
-                                           (const unsigned char *)pat, plen);
+    /* An empty pattern is not found. */
+    const unsigned char *match = 0;
+    if (co_visible_length((const unsigned char *)pat, plen) > 0) {
+        match = co_search((const unsigned char *)str, slen,
+                          (const unsigned char *)pat, plen);
+    }
     if (match != 0) {
         size_t n = (size_t)(match - (const unsigned char *)str);
         memcpy(out, str, n);
@@ -2737,7 +2746,7 @@ char *rv64_after(char *out, const char **fargs, int nfargs) {
     const char *pat = (nfargs >= 2) ? fargs[1] : "";
     size_t plen = rv64_slen(pat);
     size_t slen;
-    if (plen == 0) {
+    if (nfargs < 2) {
         pat = " ";
         plen = 1;
         str = rv64_trim_space(str, &slen);
@@ -2745,8 +2754,12 @@ char *rv64_after(char *out, const char **fargs, int nfargs) {
         slen = rv64_slen(str);
     }
 
-    const unsigned char *match = co_search((const unsigned char *)str, slen,
-                                           (const unsigned char *)pat, plen);
+    /* An empty pattern is not found. */
+    const unsigned char *match = 0;
+    if (co_visible_length((const unsigned char *)pat, plen) > 0) {
+        match = co_search((const unsigned char *)str, slen,
+                          (const unsigned char *)pat, plen);
+    }
     if (match != 0) {
         size_t nPatVis = co_visible_length((const unsigned char *)pat, plen);
         const unsigned char *aft = co_visible_advance(match,

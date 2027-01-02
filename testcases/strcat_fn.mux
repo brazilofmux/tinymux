@@ -40,9 +40,9 @@
         strmatch(%q1,hello),
         eq(strlen(%q2),5),
         strmatch(%q2,world),
-        eq(strlen(%q3),11),
+        eq(strlen(%q3),10),
         eq(pos(hello,%q3),1),
-        eq(pos(world,%q3),7)
+        eq(pos(world,%q3),6)
       )=
   {
     @log smoke=TC002: strcat() empty and spacing cases. Succeeded.;

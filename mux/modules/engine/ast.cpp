@@ -949,10 +949,8 @@ static void ast_eval_piece(const ASTNode *node, bool bTrimLeft, bool bTrimRight,
     if (  mudconf.space_compress
        && !(eval & EV_NO_COMPRESS))
     {
-        // A whole argument that is one space stays a space.
-        //
         if (  node->type == AST_SPACE
-           && bTrimLeft != bTrimRight)
+           && (bTrimLeft || bTrimRight))
         {
             return;
         }
@@ -1514,6 +1512,16 @@ static void ast_eval_branch(const ASTNode *callNode, int childIndex,
     dbref executor, dbref caller, dbref enactor,
     int eval, const UTF8 *cargs[], int ncargs)
 {
+    // A branch that is only space is empty.
+    //
+    if (  child
+       && child->type == AST_SPACE
+       && mudconf.space_compress
+       && !(eval & EV_NO_COMPRESS))
+    {
+        return;
+    }
+
     // The parser keeps the source of every FN_NOEVAL argument; only a call
     // it did not know to be FN_NOEVAL needs its argument rebuilt from the
     // tree.
