@@ -49,6 +49,22 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
    server.  Such bytes now become the character U+FFFD, and control characters
    are removed.
 
+ - A Lua script could change the functions that the scripts of all other players
+   use, and its own code then ran with the rights of those players.  Now every
+   run has its own globals.  They are gone when it ends, so a script can no
+   longer keep a value in a global variable: use an attribute.
+ - A Lua script could hang the server.  `pcall()`, `xpcall()`, `__close`, and
+   coroutines caught the error for too many instructions and went on, and
+   `table.move()`, `table.insert()`, `string.rep()`, and patterns did not count.
+   The script now ends, whatever it does.  A script that is run by a script
+   shares its limit, and `__gc` is refused.
+ - A Lua script could fill the memory that all scripts share, and no script
+   worked until the next restart.
+ - Strings from `json_query()` are valid text.  A part of a `\ud83d\ude00` pair
+   could hang the server, and control characters got through.
+ - `printf()` with a character of more than one byte after the percent sign read
+   past the end of its format.
+
 ## Channel and mail modules
 
  - `comsys_mod` and `mail_mod` do and say the same as the built-in channels and
@@ -61,6 +77,8 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
    - `@clist` ignored wildcards and descriptions, and the `who` of a channel
      ignored titles and hidden players.
  - Renaming mail folder 1 no longer removes the name of folder 11.
+ - A channel whose object is being destroyed showed `#-1 BAD EXECUTOR` in place
+   of what was said.
  - ``MOGRIFY`NOBUFFER`` no longer takes the channel object away from the channel.
  - Update the modules together with the server.  The old ones are not loaded.
 
@@ -130,6 +148,18 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
 
 ## Functions
 
+ - With the JIT, `r()` returned the value of a `setq()` in a branch that did not
+   run: `[setq(1,a)][if(0,setq(1,b))][r(1)]` returned `b`.
+ - With the JIT, `lua()` worked only once in a loop: `iter(a b,lua(me/x))`
+   returned an error for `b`.
+ - `convtime()` knows daylight saving time again.  EDT, MDT, and PDT were taken
+   for EST, MST, and PST, and EET for EST.  A week 53 is refused in a year that
+   has none.
+ - `json_query()` uses its path also for `keys` and `values`.  `json(array)` and
+   `json(object)` keep a string with a space in one piece, and `json(number)`
+   accepts only numbers.
+ - `%c` in `printf()` takes the first visible character, with its color.  For a
+   colored text it returned nothing.
  - Lua programs, and what they read and return, can have 32,767 characters.
    They were cut at 8,000.
  - `iter()` with more than 4 arguments is an error again, also with the JIT.
