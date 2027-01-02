@@ -40,6 +40,9 @@ author:
    instead.
  - A mail server that never ends its line no longer fills the memory, and
    one that does not answer is given up after two minutes. (#1802)
+ - `@email` waits while another email is on its way, as in 2.12. It was
+   refused, so a `@dolist` sent only the first one.
+ - `@email` tries every address of the mail server, not just the first.
  - Known problem: `@email` does not work on Windows in 2.13. It does in
    2.14.
 
