@@ -197,8 +197,8 @@
 #
 &tr.tc010 test_parser_fn=
   @if cand(
-        strmatch(.[eval(if(1,{outer {inner} text}))]., .outer%b\{inner\}%btext.),
-        strmatch(.[if(1,{outer {inner} text})]., .outer%b\{inner\}%btext.)
+        strmatch(.[eval(if(1,{outer {inner} text}))]., .outer%b%{inner%}%btext.),
+        strmatch(.[if(1,{outer {inner} text})]., .outer%b%{inner%}%btext.)
       )=
   {
     @log smoke=TC010: parser nested braces. Succeeded.
@@ -499,7 +499,7 @@
 #
 &tr.tc027 test_parser_fn=
   @if cand(
-        strmatch(.[eval({notafunc(a,b,c})]., .notafunc%(a\,b\,c.)
+        strmatch(.[eval({notafunc(a,b,c})]., .notafunc%(a%,b%,c.)
       )=
   {
     @log smoke=TC027: edge unterminated call comma handling parity. Succeeded.
@@ -581,7 +581,7 @@
 #
 &tr.tc031 test_parser_fn=
   @if cand(
-        strmatch(.[setr(3,MIX)][eval({%q<bad notafunc(%q3 [add(2,2)]})]., .MIX%%q<bad%bnotafunc\(%%q3%b4.)
+        strmatch(.[setr(3,MIX)][eval({%q<bad notafunc(%q3 [add(2,2)]})]., .MIX%%q<bad%bnotafunc%(%%q3%b4.)
       )=
   {
     @log smoke=TC031: edge mixed malformed sequence parity. Succeeded.

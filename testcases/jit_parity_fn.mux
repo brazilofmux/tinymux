@@ -207,7 +207,7 @@
   @if cand(
         strmatch(u(me/lead_sp),ab),
         eq(strlen(u(me/lead_sp)),2),
-        strmatch(u(me/eval_brace),outer \{inner\} text)
+        strmatch(u(me/eval_brace),outer %{inner%} text)
       )=
   {
     @log smoke=TC013: leading-space trim + eval-flag masking (JIT route). Succeeded.

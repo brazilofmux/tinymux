@@ -59,6 +59,13 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
    wherever they stand, so `if(1,{x y} z)` returns `x y z`, and a function name
    in them is text: `if(1,{add(1,2)})` returns `add(1,2)`.  Use square brackets
    for a call, `{[add(1,2)]}`.
+ - As in 2.12 and 2.13, the arguments of `if()`, `switch()`, `iter()`, and other
+   functions that evaluate their arguments themselves lose two layers of
+   backslashes, also in square brackets: `if(1,\[a\])` returns `a`, and
+   `if(1,\\\[a\\\])` returns `[a]`.  The JIT removed only one layer, so the answer
+   depended on how the text was run.
+ - A `[` or `{` that nothing closes is text, as in 2.12 and 2.13.  `a[b` became
+   `ab`, and `a{b` became `a{b}`.
  - Where a last argument keeps its commas, only its start can be a function call,
    as in 2.12 and 2.13: `ucstr(a,add(1,2))` returns `A,ADD(1,2)`.
  - As in 2.12 and 2.13, and as the help says, `##` and `#@` mean the outermost

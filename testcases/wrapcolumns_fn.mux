@@ -45,7 +45,7 @@
         setr(d,eq(pos(foxtrot,extract(%q0,3,1,%r)),1)),
         setr(e,cand(eq(strlen(wrapcolumns(hi,10,1,R)),10),eq(pos(hi,wrapcolumns(hi,10,1,R)),9))),
         setr(f,cand(eq(strlen(wrapcolumns(hi,10,1,C)),10),eq(pos(hi,wrapcolumns(hi,10,1,C)),5))),
-        setr(g,strmatch(.[wrapcolumns(aa bb,2,2,L,\[,|,\])]., .\[aa|bb\].)),
+        setr(g,strmatch(.[wrapcolumns(aa bb,2,2,L,%[,|,%])]., .%[aa|bb%].)),
         setr(h,eq(words(%q1,%r),3)),
         setr(i,strmatch(extract(%q1,1,1,%r),abcde)),
         setr(j,strmatch(extract(%q1,2,1,%r),fghij)),
