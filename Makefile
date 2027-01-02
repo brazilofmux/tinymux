@@ -10,7 +10,7 @@
 
 # Keep test-lua-jit (added on master after this branch was cut) alongside
 # the new dual-route smoke targets.
-.PHONY: all install clean realclean test test-buildconfig test-db test-ios test-ganl test-netaddr test-nfc test-digest test-shacrypt test-libmux test-color-ops test-table test-slave test-stubslave-teardown test-stubwedge test-hir test-format test-dbt test-alarm test-blob test-softlib test-codiff test-codiff-2019 test-smoke test-smoke-ast test-smoke-builtin test-comsys-handoff test-comsys-mogrify test-comsys-conformance test-comsys-cmdparity test-dbref-reuse test-server test-scenario test-poison test-perf test-growth test-parity213 test-stress test-jit-qreg test-jit-ifelse test-jit-recursion test-lua-jit test-lua-ecall test-vacuous test-narrowing test-config test-nls test-nls-plural test-nls-runtime test-nls-ko test-asan hooks
+.PHONY: all install clean realclean test test-buildconfig test-convert test-db test-ios test-ganl test-netaddr test-nfc test-digest test-shacrypt test-libmux test-color-ops test-table test-slave test-stubslave-teardown test-stubwedge test-hir test-format test-dbt test-alarm test-blob test-softlib test-codiff test-codiff-2019 test-smoke test-smoke-ast test-smoke-builtin test-comsys-handoff test-comsys-mogrify test-comsys-conformance test-comsys-cmdparity test-dbref-reuse test-server test-scenario test-poison test-perf test-growth test-parity213 test-stress test-jit-qreg test-jit-ifelse test-jit-recursion test-lua-jit test-lua-ecall test-vacuous test-narrowing test-config test-nls test-nls-plural test-nls-runtime test-nls-ko test-asan hooks
 
 # Install git hooks on first build so all developers get protection
 # against accidentally editing generated files.
@@ -48,7 +48,7 @@ realclean:
 #
 TEST_TARGETS = \
     test-ganl test-netaddr test-digest test-shacrypt test-libmux test-color-ops test-table \
-    test-db \
+    test-db test-convert \
     test-slave test-stubslave-teardown test-stubwedge test-hir test-format test-nfc \
     test-nls test-nls-plural test-nls-runtime test-nls-ko \
     test-vacuous test-narrowing test-config test-dbt test-alarm \
@@ -479,6 +479,11 @@ test-table:
 test-db:
 	@echo "==> Running SQLite storage-backend tests (#1953)"
 	$(MAKE) -C tests/db test
+
+# The Omega converter (mux/convert), which 'make install' does not build.
+test-convert:
+	@echo "==> Running Omega converter tests"
+	./tests/convert/run.sh
 
 # #1853 / #1827: DNS slave child-cap burst with a forced stall.  Not a
 # platform item — plain waitpid + spawnSlavePosix on every POSIX engine.

@@ -515,13 +515,25 @@ bool T6H_LOCKEXP::ConvertFromP6H(P6H_LOCKEXP *p)
         break;
 
     case P6H_LOCKEXP::le_true:
-        m_op = T6H_LOCKEXP::le_text;
-        m_p[0] = StringClone("1");
+        // Everybody passes: it has to be #0 or not #0.
+        //
+        m_op = T6H_LOCKEXP::le_or;
+        m_le[0] = new T6H_LOCKEXP;
+        m_le[0]->SetRef(0);
+        m_le[1] = new T6H_LOCKEXP;
+        m_le[1]->SetNot(new T6H_LOCKEXP);
+        m_le[1]->m_le[0]->SetRef(0);
         break;
 
     case P6H_LOCKEXP::le_false:
-        m_op = T6H_LOCKEXP::le_text;
-        m_p[0] = StringClone("0");
+        // Nobody passes: it has to be #0 and not #0.
+        //
+        m_op = T6H_LOCKEXP::le_and;
+        m_le[0] = new T6H_LOCKEXP;
+        m_le[0]->SetRef(0);
+        m_le[1] = new T6H_LOCKEXP;
+        m_le[1]->SetNot(new T6H_LOCKEXP);
+        m_le[1]->m_le[0]->SetRef(0);
         break;
 
     default:
@@ -1861,8 +1873,9 @@ static struct
 
 static NameMask p6h_attr_flags[] =
 {
-    { "no_command",     T6H_AF_NOCMD    },
+    { "no_command",     T6H_AF_NOPROG   },
     { "private",        T6H_AF_PRIVATE  },
+    { "no_inherit",     T6H_AF_PRIVATE  },
     { "no_clone",       T6H_AF_NOCLONE  },
     { "wizard",         T6H_AF_WIZARD   },
     { "visual",         T6H_AF_VISUAL   },
@@ -2021,7 +2034,7 @@ void T6H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_flags1)/sizeof(p6h_convert_obj_flags1[0]); i++)
             {
-                if (NULL != strcasestr(pFlags, p6h_convert_obj_flags1[i].pName))
+                if (HasWord(pFlags, p6h_convert_obj_flags1[i].pName))
                 {
                     flags1 |= p6h_convert_obj_flags1[i].mask;
                 }
@@ -2031,7 +2044,7 @@ void T6H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_flags2)/sizeof(p6h_convert_obj_flags2[0]); i++)
             {
-                if (NULL != strcasestr(pFlags, p6h_convert_obj_flags2[i].pName))
+                if (HasWord(pFlags, p6h_convert_obj_flags2[i].pName))
                 {
                     flags2 |= p6h_convert_obj_flags2[i].mask;
                 }
@@ -2049,7 +2062,7 @@ void T6H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_powers1)/sizeof(p6h_convert_obj_powers1[0]); i++)
             {
-                if (NULL != strcasestr(pPowers, p6h_convert_obj_powers1[i].pName))
+                if (HasWord(pPowers, p6h_convert_obj_powers1[i].pName))
                 {
                     powers1 |= p6h_convert_obj_powers1[i].mask;
                 }
@@ -2059,7 +2072,7 @@ void T6H_GAME::ConvertFromP6H()
             //
             for (int i = 0; i < sizeof(p6h_convert_obj_powers2)/sizeof(p6h_convert_obj_powers2[0]); i++)
             {
-                if (NULL != strcasestr(pPowers, p6h_convert_obj_powers2[i].pName))
+                if (HasWord(pPowers, p6h_convert_obj_powers2[i].pName))
                 {
                     powers2 |= p6h_convert_obj_powers2[i].mask;
                 }
@@ -2067,7 +2080,7 @@ void T6H_GAME::ConvertFromP6H()
 
             // Immortal power is special.
             //
-            if (NULL != strcasestr(pPowers, "Immortal"))
+            if (HasWord(pPowers, "Immortal"))
             {
                 flags1 |= 0x00200000;
             }
@@ -2116,7 +2129,7 @@ void T6H_GAME::ConvertFromP6H()
                     int iAttrFlags = 0;
                     for (int i = 0; i < sizeof(p6h_attr_flags)/sizeof(p6h_attr_flags[0]); i++)
                     {
-                        if (strcasecmp(p6h_attr_flags[i].pName, pAttrFlags) == 0)
+                        if (HasWord(pAttrFlags, p6h_attr_flags[i].pName))
                         {
                             iAttrFlags |= p6h_attr_flags[i].mask;
                         }
@@ -2177,7 +2190,12 @@ void T6H_GAME::ConvertFromP6H()
                         }
                     }
 
-                    if (fFound)
+                    if (  !fFound
+                       || iLock < 0)
+                    {
+                        fprintf(stderr, "WARNING: '%s' lock on #%d has no counterpart.\n", (*itLock)->m_pType, it->first);
+                    }
+                    else
                     {
                         T6H_LOCKEXP *pLock = new T6H_LOCKEXP;
                         if (pLock->ConvertFromP6H((*itLock)->m_pKeyTree))

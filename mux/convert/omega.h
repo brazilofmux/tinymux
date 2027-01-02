@@ -20,6 +20,7 @@ using namespace std;
 char *StringClone(const char *str);
 char *StringCloneLen(const char *str, size_t nStr);
 bool ConvertTimeString(char *pTime, time_t *pt);
+bool HasWord(const char *pList, const char *pWord);
 
 typedef struct
 {

@@ -131,6 +131,7 @@ public:
 
     char *Write(char *p);
     void Append(std::string &out) const;
+    void AppendIn(std::string &out, bool fAnd) const;
     std::string WriteString() const;
 
     bool ConvertFromT5X(T5X_LOCKEXP *p);

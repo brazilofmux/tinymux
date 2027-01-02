@@ -61,6 +61,7 @@
 #define R7H_AF_DEFAULT      0x04000000
 #define R7H_AF_ATRLOCK      0x08000000
 #define R7H_AF_LOGGED       0x10000000
+#define R7H_AF_REGEXP       0x20000000
 
 // Attribute Numbers
 //

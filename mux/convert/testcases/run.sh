@@ -263,7 +263,69 @@ else nok "t5x->tinymush 3.2->t5x lost created times ($n of $want)"; fi
 "$omega" "$tmp/t31" "$tmp/t31b" >/dev/null 2>&1
 same "t5x->tinymush 3.1 can be read back" "$tmp/t31" "$tmp/t31b"
 
-echo "# 16. --list runs"
+echo "# 16. PennMUSH locks and flags"
+# p6h-locks.flat is written by hand: several flags on one attribute, a flag
+# whose name has another one in it, and the forms of locks.
+# wantLines(desc, file, line...): each line is in the file.
+wantLines() {
+    d=$1; f=$2; shift 2; miss=
+    for want in "$@"; do
+        tr '\001' '^' <"$f" | grep -qxF -- "$want" || miss="$miss [$want]"
+    done
+    if [ -z "$miss" ]; then ok "$d"; else nok "$d: missing$miss"; fi
+}
+for to in tinymux tinymush; do
+    "$omega" -o $to "$fix/p6h-locks.flat" "$tmp/lk" 2>"$tmp/lkerr" >/dev/null
+    wantLines "p6h-locks.flat -> $to keeps the locks" "$tmp/lk" \
+        '"+(#3)"' '"(#0)&!(#0)"' '"(#0)|!(#0)"' '"NAME:*Bob Smith*"' \
+        '"!((#1)&(#3))"' '"SEX:m*|COUNT:>5&(#3)"' '"CANGIVE/1 2"' '"@(#3)"' \
+        '"$(#3)"'
+    wantLines "p6h-locks.flat -> $to keeps the flags of attributes" "$tmp/lk" \
+        '"^1:295168:$^bar$:say"' '"^1:256:$foo:say hi"' '"^1:6144:y"' '"z"' \
+        '"^1:12:x"'
+done
+"$omega" -o rhostmush "$fix/p6h-locks.flat" "$tmp/lk" >/dev/null 2>&1
+wantLines "p6h-locks.flat -> rhostmush keeps locks and flags" "$tmp/lk" \
+    '((1|3)&(!2))' '(#0)&!(#0)' '!((#1)&(#3))' 'NAME:*Bob Smith*' \
+    '^1:536871168:$^bar$:say' '^1:12:x'
+"$omega" "$tmp/lk" "$tmp/lk2" >/dev/null 2>&1
+same "p6h-locks.flat -> rhostmush can be read back" "$tmp/lk" "$tmp/lk2"
+"$omega" -o tinymux "$fix/p6h-locks.flat" "$tmp/lk" >/dev/null 2>&1
+wantLines "p6h-locks.flat -> tinymux keeps the default lock" "$tmp/lk" \
+    '"((#1)|(#3))&!(#2)"'
+# Type 1, no flags of a word which is only a part of another one.
+n=$(sed -n '/^!2$/,/^>/p' "$tmp/lk" | sed -n '12,16p' | tr '\n' ' ')
+if [ "$n" = "1 8192 0 8 0 " ]; then ok "GOING_TWICE, SPOTLIGHT and See_All_Things are not GOING, LIGHT and See_All"
+else nok "flags of #2 are '$n'"; fi
+n=0
+for want in "'Receive' lock on #2" "'Zone' lock on #2" "'Interact' lock on #2"; do
+    grep -qF "$want" "$tmp/lkerr" && n=$((n + 1))
+done
+if [ $n = 3 ]; then ok "locks that cannot be converted are reported"
+else nok "locks that cannot be converted are reported ($n of 3)"; fi
+
+echo "# 17. TinyMUX -> other family -> TinyMUX keeps locks, zone, password"
+awk '/^!/{o=$0; n=0} {n++} o=="!2" && n==4 {$0="4"} /^<$/ && o=="!2" {
+    print ">42\n\"((#1)|(#3))&!(#4)\"\n>5\n\"$SHA1$aaaa$bbbb=\"\n>6\n\"\357\230\201red\357\224\200\""} {print}' \
+    "$fix/t5x-v5.flat" >"$tmp/z5"
+for to in rhostmush pennmush; do
+    "$omega" -o $to "$tmp/z5" "$tmp/zo" >/dev/null 2>&1
+    "$omega" -o tinymux -v 5 "$tmp/zo" "$tmp/zb" >/dev/null 2>&1
+    sed -n '/^!2$/,/^<$/p' "$tmp/zb" >"$tmp/z2"
+    want=$(printf '"\357\230\201red\357\224\200"')
+    wantLines "$to and back keeps lock, password and the end of a color" "$tmp/z2" \
+        '"((#1)|(#3))&!(#4)"' '"$SHA1$aaaa$bbbb="' "$want"
+    n=$(sed -n 4p "$tmp/z2")
+    if [ "$n" = 4 ]; then ok "$to and back keeps the zone"; else nok "$to and back: the zone is '$n'"; fi
+done
+"$omega" -o rhostmush "$tmp/z5" "$tmp/zo" >/dev/null 2>&1
+if sed -n '/^!2$/,/^<$/p' "$tmp/zo" | grep -qxF '$SHA1$aaaa$bbbb='
+then ok "rhostmush gets the password as it is"; else nok "rhostmush gets another password"; fi
+n=$(sed -n '/^!2$/,/^>/p' "$tmp/zo" | tail -3 | tr '\n' ' ')
+case $n in "4 -1 >"*) ok "the list of zones for rhostmush ends with -1" ;;
+    *) nok "the list of zones for rhostmush ends with '$n'" ;; esac
+
+echo "# 18. --list runs"
 if "$omega" --list >/dev/null 2>&1; then ok "omega --list"; else nok "omega --list"; fi
 
 echo "# ---"
