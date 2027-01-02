@@ -1338,6 +1338,7 @@ static bool process_hook(dbref executor, CMDENT *cmdp, int key, bool save_flg)
                 UTF8 *bufc;
                 LBuf buff = LBuf_Src("process_hook");
                 bufc = buff;
+                CNewText new_text;
                 mux_exec(atext, LBUF_SIZE-1, buff, &bufc, mudconf.hook_obj, executor,
                          executor, AttrTrace(aflags, EV_FCHECK|EV_EVAL), nullptr, 0);
                 *bufc = '\0';
@@ -1599,7 +1600,12 @@ static void process_cmdent(CMDENT *cmdp, UTF8 *switchp, dbref executor, dbref ca
     switch (cmdp->callseq & CS_NARG_MASK)
     {
     case CS_NO_ARGS: // <cmd>   (no args)
-        (*((reinterpret_cast<CMDENT_NO_ARG *>(cmdp))->handler))(executor, caller, enactor, eval, key);
+        {
+            // The text of a command that is run later is part of this text.
+            //
+            CNewText new_text(0 == (cmdp->callseq & CS_CMDARG));
+            (*((reinterpret_cast<CMDENT_NO_ARG *>(cmdp))->handler))(executor, caller, enactor, eval, key);
+        }
         break;
 
     case CS_ONE_ARG:    // <cmd> <arg>
@@ -1766,8 +1772,11 @@ static void process_cmdent(CMDENT *cmdp, UTF8 *switchp, dbref executor, dbref ca
             {
                 process_hook_args(executor, cmdp, buf1, nullptr, nullptr, 0, sw);
             }
-            (*((reinterpret_cast<CMDENT_ONE_ARG *>(cmdp))->handler))(executor, caller,
-                enactor, eval, key, buf1, cargs, ncargs);
+            {
+                CNewText new_text(0 == (cmdp->callseq & CS_CMDARG));
+                (*((reinterpret_cast<CMDENT_ONE_ARG *>(cmdp))->handler))(executor, caller,
+                    enactor, eval, key, buf1, cargs, ncargs);
+            }
         }
 
         // Free the buffer if one was allocated.
@@ -1837,8 +1846,11 @@ static void process_cmdent(CMDENT *cmdp, UTF8 *switchp, dbref executor, dbref ca
             {
                 process_hook_args(executor, cmdp, buf1, nullptr, args, nargs, sw);
             }
-            (*((reinterpret_cast<CMDENT_TWO_ARG_ARGV *>(cmdp))->handler))(executor, caller,
-                enactor, eval, key, buf1, args, nargs, cargs, ncargs);
+            {
+                CNewText new_text(0 == (cmdp->callseq & CS_CMDARG));
+                (*((reinterpret_cast<CMDENT_TWO_ARG_ARGV *>(cmdp))->handler))(executor, caller,
+                    enactor, eval, key, buf1, args, nargs, cargs, ncargs);
+            }
 
             // Free the argument buffers.
             //
@@ -1871,8 +1883,11 @@ static void process_cmdent(CMDENT *cmdp, UTF8 *switchp, dbref executor, dbref ca
             {
                 process_hook_args(executor, cmdp, nargs2>=1?buf1:nullptr, nargs2>=2?buf2:nullptr, nullptr, 0, sw);
             }
-            (*((reinterpret_cast<CMDENT_TWO_ARG *>(cmdp))->handler))(executor, caller,
-                enactor, eval, key, nargs2, buf1, buf2, cargs, ncargs);
+            {
+                CNewText new_text(0 == (cmdp->callseq & CS_CMDARG));
+                (*((reinterpret_cast<CMDENT_TWO_ARG *>(cmdp))->handler))(executor, caller,
+                    enactor, eval, key, nargs2, buf1, buf2, cargs, ncargs);
+            }
 
             // Free the buffer, if needed.
             //
@@ -4503,7 +4518,8 @@ void do_assert(const dbref executor, const dbref caller, dbref enactor, const in
                 wait_que(executor, caller, enactor, eval, false, lta, NOTHING, 0,
                     command,
                     ncargs, cargs,
-                    mudstate.global_regs);
+                    mudstate.global_regs,
+                    nullptr, nullptr, 0, nullptr, true);
             }
         }
     }
@@ -4531,7 +4547,8 @@ void do_break(const dbref executor, const dbref caller, const dbref enactor, con
                 wait_que(executor, caller, enactor, eval, false, lta, NOTHING, 0,
                     command,
                     ncargs, cargs,
-                    mudstate.global_regs);
+                    mudstate.global_regs,
+                    nullptr, nullptr, 0, nullptr, true);
             }
         }
     }

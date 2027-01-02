@@ -1,0 +1,214 @@
+#
+# loop_token_fn.mux - Test Cases for ##, #@, and #$.
+#
+# They stand for the outermost loop or switch of the text that they are written
+# in, as in 2.12 and 2.13, where they were replaced before the text was
+# evaluated.  The text of an attribute is not part of the text that refers to
+# it.  The value is not evaluated.
+#
+@create test_loop_token_fn
+-
+@set test_loop_token_fn=INHERIT QUIET
+-
+&fn.loop test_loop_token_fn=[iter(x y,##-#@)]
+-
+&fn.nest test_loop_token_fn=[iter(c c,u(me/fn.loop)##)]
+-
+&fn.switch test_loop_token_fn=[switch(q,q,#$)]
+-
+&fn.text test_loop_token_fn=##
+-
+#
+# Beginning of Test Cases
+#
+&tr.tc000 test_loop_token_fn=
+  @log smoke=Beginning loop token test cases.
+-
+&fn.1a test_loop_token_fn=[iter(a b,iter(c d,##))]
+-
+&fn.1b test_loop_token_fn=[iter(a b,[iter(c d,##-#@)])]
+-
+&fn.1c test_loop_token_fn=[iter(a b,iter(c d,itext(0)))]
+-
+&fn.1d test_loop_token_fn=[iter(a b,iter(c d,iter(e f,##-[itext(0)]-[itext(1)])))]
+-
+&fn.1e test_loop_token_fn=[iter(a b,if(1,iter(c d,##)))]
+-
+&fn.1f test_loop_token_fn=[parse(a b,iter(c d,##))]
+-
+&fn.1g test_loop_token_fn=[iter(a b,localize(iter(c d,##)))]
+-
+#
+# Test Case #1 - the outermost loop.
+#
+&tr.tc001 test_loop_token_fn=
+  think setq(0,u(me/fn.1a));
+  think setq(1,u(me/fn.1b));
+  think setq(2,u(me/fn.1c));
+  think setq(3,u(me/fn.1d));
+  think setq(4,u(me/fn.1e));
+  think setq(5,u(me/fn.1f));
+  think setq(6,u(me/fn.1g));
+  @if cand(
+        not(comp(<%q0>,<a a b b>,a)),
+        not(comp(<%q1>,<a-1 a-1 b-2 b-2>,a)),
+        not(comp(<%q2>,<c d c d>,a)),
+        not(comp(<%q3>,<a-e-c a-f-c a-e-d a-f-d b-e-c b-f-c b-e-d b-f-d>,a)),
+        not(comp(<%q4>,<a a b b>,a)),
+        not(comp(<%q5>,<a a b b>,a)),
+        not(comp(<%q6>,<a a b b>,a))
+      )=
+  {
+    @log smoke=TC001: the outermost loop. Succeeded.
+  },
+  {
+    @log smoke=TC001: the outermost loop. Failed (0=<%q0> 1=<%q1> 2=<%q2> 3=<%q3> 4=<%q4> 5=<%q5> 6=<%q6>).
+  }
+-
+&fn.2a test_loop_token_fn=[switch(a,a,switch(b,b,#$))]
+-
+&fn.2b test_loop_token_fn=[case(a,a,case(b,b,#$))]
+-
+&fn.2c test_loop_token_fn=[switch(a,a,if(1,#$))]
+-
+&fn.2d test_loop_token_fn=[if(z,switch(a,a,#$))]
+-
+&fn.2e test_loop_token_fn=[switch(a,switch(b,b,#$),y,n)]
+-
+&fn.2f test_loop_token_fn=[iter(a b,switch(c,c,iter(x y,##-#$)))]
+-
+#
+# Test Case #2 - the outermost switch.
+#
+&tr.tc002 test_loop_token_fn=
+  think setq(0,u(me/fn.2a));
+  think setq(1,u(me/fn.2b));
+  think setq(2,u(me/fn.2c));
+  think setq(3,u(me/fn.2d));
+  think setq(4,u(me/fn.2e));
+  think setq(5,u(me/fn.2f));
+  @if cand(
+        not(comp(<%q0>,<a>,a)),
+        not(comp(<%q1>,<a>,a)),
+        not(comp(<%q2>,<a>,a)),
+        not(comp(<%q3>,<z>,a)),
+        not(comp(<%q4>,<n>,a)),
+        not(comp(<%q5>,<a-c a-c b-c b-c>,a))
+      )=
+  {
+    @log smoke=TC002: the outermost switch. Succeeded.
+  },
+  {
+    @log smoke=TC002: the outermost switch. Failed (0=<%q0> 1=<%q1> 2=<%q2> 3=<%q3> 4=<%q4> 5=<%q5>).
+  }
+-
+&fn.3a test_loop_token_fn=[iter(a b,u(me/fn.loop))]
+-
+&fn.3b test_loop_token_fn=[switch(a,a,u(me/fn.switch))]
+-
+&fn.3c test_loop_token_fn=[iter(a b,u(me/fn.nest))]
+-
+&fn.3d test_loop_token_fn=[iter(a b,u(me/fn.text))]
+-
+&fn.3e test_loop_token_fn=[iter(a b,udefault(me/fn.loop,z))]
+-
+&fn.3f test_loop_token_fn=[iter(a b,map(me/fn.text,c))]
+-
+&fn.3g test_loop_token_fn=[iter(a b,lit(##))]
+-
+&fn.3h test_loop_token_fn=[iter(add%(1\,2%) b,##)]
+-
+#
+# Test Case #3 - other texts, and values that look like code.
+#
+&tr.tc003 test_loop_token_fn=
+  think setq(0,u(me/fn.3a));
+  think setq(1,u(me/fn.3b));
+  think setq(2,u(me/fn.3c));
+  think setq(3,u(me/fn.3d));
+  think setq(4,u(me/fn.3e));
+  think setq(5,u(me/fn.3f));
+  think setq(6,u(me/fn.3g));
+  think setq(7,u(me/fn.3h));
+  @if cand(
+        not(comp(<%q0>,<x-1 y-2 x-1 y-2>,a)),
+        not(comp(<%q1>,<q>,a)),
+        not(comp(<%q2>,<x-1 y-2c x-1 y-2c x-1 y-2c x-1 y-2c>,a)),
+        not(comp(<%q3>,<## ##>,a)),
+        not(comp(<%q4>,<x-1 y-2 x-1 y-2>,a)),
+        not(comp(<%q5>,<## ##>,a)),
+        not(comp(<%q6>,<a b>,a)),
+        not(comp(<%q7>,<add%(1%,2%) b>,a))
+      )=
+  {
+    @log smoke=TC003: other texts, and values that look like code. Succeeded.
+  },
+  {
+    @log smoke=TC003: other texts, and values that look like code. Failed (0=<%q0> 1=<%q1> 2=<%q2> 3=<%q3> 4=<%q4> 5=<%q5> 6=<%q6> 7=<%q7>).
+  }
+-
+#
+# Test Case #4 - commands that are run later.  Each line adds to an attribute of
+# its own; tr.poll looks until all of them are as long as they should be.
+#
+&tr.tc004 test_loop_token_fn=
+  &r0 me=;
+  &r1 me=;
+  &r2 me=;
+  &r3 me=;
+  &r4 me=;
+  &r5 me=;
+  &r6 me=;
+  @dolist a b=@wait 0={&r0 me=[get(me/r0)]##-#@.};
+  @dolist a b=@dolist c d=&r1 me=[get(me/r1)]##-[itext(0)].;
+  @dolist a b=@if 1={&r2 me=[get(me/r2)]##.};
+  @dolist a b=@switch x=x,{@wait 0={&r3 me=[get(me/r3)]##-#$.}};
+  @dolist a b=@break 1={&r4 me=[get(me/r4)]##.};
+  @dolist a b=@wait 0={@wait 0={&r5 me=[get(me/r5)][iter(c d,##)].}};
+  @dolist a b=@assert 0={&r6 me=[get(me/r6)]##.};
+  @switch x=x,{@switch y=y,{&r7 me=#$.}};
+  &polls me=0;
+  @trig me/tr.poll
+-
+&tr.poll test_loop_token_fn=
+  @switch cor(gte(strlen([get(me/r0)][get(me/r1)][get(me/r2)][get(me/r3)][get(me/r4)][get(me/r5)][get(me/r6)][get(me/r7)]),54),gte(get(me/polls),20))=1,
+  {@trig me/tr.check},
+  {&polls me=[add(get(me/polls),1)];@wait 1=@trig me/tr.poll}
+-
+&tr.check test_loop_token_fn=
+  think setq(0,get(me/r0));
+  think setq(1,get(me/r1));
+  think setq(2,get(me/r2));
+  think setq(3,get(me/r3));
+  think setq(4,get(me/r4));
+  think setq(5,get(me/r5));
+  think setq(6,get(me/r6));
+  think setq(7,get(me/r7));
+  @if cand(
+        not(comp(<%q0>,<a-1.b-2.>,a)),
+        not(comp(<%q1>,<a-c.a-d.b-c.b-d.>,a)),
+        not(comp(<%q2>,<a.b.>,a)),
+        not(comp(<%q3>,<a-x.b-x.>,a)),
+        not(comp(<%q4>,<a.b.>,a)),
+        not(comp(<%q5>,<a a.b b.>,a)),
+        not(comp(<%q6>,<a.b.>,a)),
+        not(comp(<%q7>,<x.>,a))
+      )=
+  {
+    @log smoke=TC004: commands that are run later. Succeeded.;
+    @trig me/tr.done
+  },
+  {
+    @log smoke=TC004: commands that are run later. Failed (0=<%q0> 1=<%q1> 2=<%q2> 3=<%q3> 4=<%q4> 5=<%q5> 6=<%q6> 7=<%q7>).;
+    @trig me/tr.done
+  }
+-
+&tr.done test_loop_token_fn=
+  @log smoke=End loop token test cases.;
+  @notify smoke
+-
+drop test_loop_token_fn
+-
+#
+# End of Test Cases
+#

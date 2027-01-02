@@ -1066,6 +1066,24 @@ struct iter_ctx {
 };
 static std::vector<iter_ctx> iter_ctx_stack;
 
+// ## and #@ stand for the outermost loop of the text that they are written in
+// (see loop_token() in externs.h).  The body of an attribute that is compiled
+// into this program is a text of its own, and begins at this level.
+//
+static size_t iter_text_level = 0;
+
+class CInlinedText {
+public:
+    CInlinedText() : m_saved(iter_text_level) {
+        iter_text_level = iter_ctx_stack.size();
+    }
+    ~CInlinedText() { iter_text_level = m_saved; }
+    CInlinedText(const CInlinedText &) = delete;
+    CInlinedText &operator=(const CInlinedText &) = delete;
+private:
+    size_t m_saved;
+};
+
 // Compile-time %q register tracking.
 static int qreg[HIR_NUM_QREGS];
 static bool qreg_used;  // true if any setq/setr/r was seen
@@ -1077,6 +1095,7 @@ void qreg_init() {
     // popped in balanced pairs during lowering, but a stale entry from an
     // aborted compile must never leak ## / %iN resolution into the next.
     iter_ctx_stack.clear();
+    iter_text_level = 0;
 }
 
 // Invalidate compile-time %q tracking after emitting an ECALL whose
@@ -3202,6 +3221,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
                 bool saved_fcheck = s_fcheck_available;
                 s_fcheck_available = true;
                 s_inline_depth++;
+                CInlinedText inlined_text;
                 int ib_val = hir_lower_node(h, rc, body_ast.get());
                 s_inline_depth--;
                 s_fcheck_available = saved_fcheck;
@@ -3589,6 +3609,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
                 bool saved_fcheck = s_fcheck_available;
                 s_fcheck_available = true;
                 s_inline_depth++;
+                CInlinedText inlined_text;
                 int ib_val = hir_lower_node(h, rc, body_ast.get());
                 s_inline_depth--;
                 s_fcheck_available = saved_fcheck;
@@ -4042,6 +4063,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
                 bool saved_fcheck = s_fcheck_available;
                 s_fcheck_available = true;
                 s_inline_depth++;
+                CInlinedText inlined_text;
                 int ib_val = hir_lower_node(h, rc, body_ast.get());
                 s_inline_depth--;
                 s_fcheck_available = saved_fcheck;
@@ -4438,6 +4460,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
                         bool saved_fcheck = s_fcheck_available;
                         s_fcheck_available = true;
                         s_inline_depth++;
+                        CInlinedText inlined_text;
                         int body_result = hir_lower_node(
                             h, rc, body_ast.get());
                         s_inline_depth--;
@@ -5814,33 +5837,17 @@ int hir_lower_node(hir_program &h, rv_compiler &rc,
         // ## (itext), #@ (inum), #$ (switch token).
         // Resolved from iter/switch context set during lowering.
         if (node->text.size() >= 2 && node->text[0] == '#') {
-            if (node->text[1] == '#') {
-                if (!iter_ctx_stack.empty()) {
-                    return iter_ctx_stack.back().itext_val;
+            if (  node->text[1] == '#'
+               || node->text[1] == '@') {
+                if (iter_text_level < iter_ctx_stack.size()) {
+                    const iter_ctx &ctx = iter_ctx_stack[iter_text_level];
+                    return ('#' == node->text[1]) ? ctx.itext_val : ctx.inum1_val;
                 }
-                // Not inside JIT iter — emit ECALL itext(0).
-                uint64_t d_addr = rc.pool_str("0");
-                int d_val = h.emit_sconst(d_addr, "0");
-                int itext_idx = engine_api_lookup("ITEXT");
-                int args[1] = { d_val };
-                int result = h.emit_call(TY_STRING, itext_idx, args, 1);
-                h.ecalls++;
-                h.needs_jit = true;
-                return result;
-            }
-            if (node->text[1] == '@') {
-                if (!iter_ctx_stack.empty()) {
-                    return iter_ctx_stack.back().inum1_val;
-                }
-                // Not inside JIT iter — emit ECALL inum(0).
-                uint64_t d_addr = rc.pool_str("0");
-                int d_val = h.emit_sconst(d_addr, "0");
-                int inum_idx = engine_api_lookup("INUM");
-                int args[1] = { d_val };
-                int result = h.emit_call(TY_STRING, inum_idx, args, 1);
-                h.ecalls++;
-                h.needs_jit = true;
-                return result;
+                // Outside of a loop, it is text.  jit_eval() declines when a
+                // loop around the whole program gives it a value.
+                //
+                uint64_t addr = rc.pool_str(node->text);
+                return h.emit_sconst(addr, node->text);
             }
             if (node->text[1] == '$') {
                 // #$ — switch token (mudstate.switch_token).  The JIT

@@ -26,7 +26,8 @@ static void bind_and_queue(dbref executor, dbref caller, dbref enactor,
         nullptr,   // named_sargs
         mudconf.safer_iter ? nullptr : argstr,  // iter_token
         number,                                  // iter_number
-        nullptr);                                // switch_token
+        nullptr,                                 // switch_token
+        true);
 }
 
 static void bind_and_process(dbref executor, dbref caller, dbref enactor,

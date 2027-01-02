@@ -1373,9 +1373,39 @@ FUNCTION(fun_lit)
     UNUSED_PARAMETER(cargs);
     UNUSED_PARAMETER(ncargs);
 
-    // Just returns the argument, literally.
+    // Returns the argument as it is, except for ##, #@, and #$.
     //
-    safe_str(fargs[0], buff, bufc);
+    int number = 0;
+    const UTF8 *pLoop = loop_token(&number);
+    const UTF8 *pSwitch = mudstate.switch_token;
+    for (const UTF8 *p = fargs[0]; '\0' != *p; p++)
+    {
+        if (  '#' == p[0]
+           && '#' == p[1]
+           && nullptr != pLoop)
+        {
+            safe_str(pLoop, buff, bufc);
+            p++;
+        }
+        else if (  '#' == p[0]
+                && '@' == p[1]
+                && nullptr != pLoop)
+        {
+            safe_ltoa(number, buff, bufc);
+            p++;
+        }
+        else if (  '#' == p[0]
+                && '$' == p[1]
+                && nullptr != pSwitch)
+        {
+            safe_str(pSwitch, buff, bufc);
+            p++;
+        }
+        else
+        {
+            safe_chr(*p, buff, bufc);
+        }
+    }
 }
 
 FUNCTION(fun_dumping)
