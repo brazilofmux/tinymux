@@ -606,6 +606,7 @@ struct statedata
     int     func_nest_lev;      /* Current nesting of functions */
     int     generation;         /* DB global generation number */
     int     in_loop;            // Loop nesting level.
+    int     text_loop;          // in_loop where the current text begins.
     int     lock_nest_lev;      /* Current nesting of lock evals */
     int     logging;            /* Are we in the middle of logging? */
     int     mail_db_size;       /* Like db_size */
@@ -641,7 +642,7 @@ struct statedata
     UTF8    *pout;              /* The output of the pipe used in %| */
     UTF8    *poutbufc;          /* Buffer position for poutnew */
     UTF8    *poutnew;           /* The output being build by the current command */
-    UTF8    *itext[MAX_ITEXT];  // Text of iter(). Equivalent to ##.
+    UTF8    *itext[MAX_ITEXT];  // Text of iter().  See loop_token().
     const UTF8 *switch_token;   // switch() matched value. Equivalent to #$.
 
     reg_ref *global_regs[MAX_GLOBAL_REGS];  /* Global registers */

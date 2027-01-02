@@ -3885,6 +3885,7 @@ static int ecall_invoke_ufun(UFUN *ufp, eval_ctx *ec, rv64_ctx_t *ctx,
         }
 
         int feval = ec->eval & ~(EV_TOP | EV_FMAND);
+        CNewText new_text;
         mux_exec(tbuf, LBUF_SIZE-1, buff, &bufc, obj, ec->executor, ec->enactor,
                  AttrTrace(aflags, feval),
                  fargs, nfargs);
@@ -4104,6 +4105,7 @@ static int ecall_invoke_fun(FUN *fp, eval_ctx *ec, rv64_ctx_t *ctx,
     // program flags diverged for re-evaluating handlers: fun_eval's
     // inner mux_exec inherited EV_STRIP_CURLY and stripped nested
     // braces the AST route preserves (#991 parser TC010).
+    CNewText new_text(0 == (fp->flags & FN_NOEVAL));
     fp->fun(fp, buff, &bufc, ec->executor, ec->caller, ec->enactor,
             ec->eval & EV_TRACE, fargs, nfargs, ec->cargs, ec->ncargs);
 
@@ -6012,6 +6014,21 @@ FUNCTION(fun__write_carg)
     ec->memory[dst + len] = 0;
 }
 
+static bool has_loop_or_switch_token(const UTF8 *p, size_t n)
+{
+    for (size_t i = 0; i + 1 < n; i++)
+    {
+        if (  '#' == p[i]
+           && (  '#' == p[i + 1]
+              || '@' == p[i + 1]
+              || '$' == p[i + 1]))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // ---------------------------------------------------------------
 // Returns false if compilation failed — caller should fall back to
 // the AST evaluator.
@@ -6073,6 +6090,18 @@ bool jit_eval(const UTF8 *expr, size_t nLen,
     if (!s_tier2.loaded) return false;
 
     s_jit_stats.eval_attempts++;
+
+    // A program knows only its own loops.  The interpreter finds the values
+    // that ##, #@, and #$ have from a loop or a switch around this text.
+    //
+    if (  (  nullptr != loop_token()
+          || nullptr != mudstate.switch_token)
+       && has_loop_or_switch_token(expr, nLen))
+    {
+        s_jit_stats.eval_bailout++;
+        return false;
+    }
+    CNewText new_text;
 
     // Memoized decline (#2130): a shape already known to be bail_noop is
     // refused here, before the compile cache and before any SQLite fetch.

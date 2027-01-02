@@ -1020,39 +1020,42 @@ static void ast_eval_subst(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
         switch (txt[1])
         {
         case '#':
-            // ## — bound variable (same as %i0).
+            // ## — the value of the loop.
             //
+            if (const UTF8 *pToken = loop_token())
             {
-                int i = mudstate.in_loop - 1;
-                if (0 <= i && i < MAX_ITEXT && mudstate.itext[i])
-                {
-                    safe_str(mudstate.itext[i], buff, bufc);
-                }
+                safe_str(pToken, buff, bufc);
+                return;
             }
             break;
 
         case '@':
-            // #@ — list place number (same as inum()).
+            // #@ — the number of the value in the list.
             //
             {
-                int i = mudstate.in_loop - 1;
-                if (0 <= i && i < MAX_ITEXT)
+                int number;
+                if (loop_token(&number))
                 {
-                    safe_ltoa(mudstate.inum[i], buff, bufc);
+                    safe_ltoa(number, buff, bufc);
+                    return;
                 }
             }
             break;
 
         case '$':
-            // #$ — switch value (same as switch() matched value).
-            // Resolved from mudstate.switch_token if available.
+            // #$ — the value that the switch compares.
             //
             if (mudstate.switch_token)
             {
                 safe_str(mudstate.switch_token, buff, bufc);
+                return;
             }
             break;
         }
+
+        // Outside of a loop or a switch, they are text.
+        //
+        safe_str(reinterpret_cast<const UTF8 *>(txt.c_str()), buff, bufc);
         return;
     }
 
@@ -1600,8 +1603,7 @@ static void ast_noeval_ifelse(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
         eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
     *bp = '\0';
 
-    const UTF8 *saved_switch = mudstate.switch_token;
-    mudstate.switch_token = lbuff;
+    CSwitchToken switch_token(lbuff);
 
     if (xlate(lbuff))
     {
@@ -1614,7 +1616,6 @@ static void ast_noeval_ifelse(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
             executor, caller, enactor, eval, cargs, ncargs);
     }
 
-    mudstate.switch_token = saved_switch;
 }
 
 // Native switch/case: first-match pattern dispatch.
@@ -1656,11 +1657,9 @@ static void ast_noeval_switch(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
             : strcmp(reinterpret_cast<char *>(tbuff.get()),
                      reinterpret_cast<char *>(mbuff.get())) == 0)
         {
-            const UTF8 *saved_switch = mudstate.switch_token;
-            mudstate.switch_token = mbuff;
+            CSwitchToken switch_token(mbuff);
             ast_eval_branch(node, i + 1, node->children[i + 1].get(), buff, bufc,
                 executor, caller, enactor, eval, cargs, ncargs);
-            mudstate.switch_token = saved_switch;
             return;
         }
     }
@@ -1669,11 +1668,9 @@ static void ast_noeval_switch(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     //
     if (i < nfargs)
     {
-        const UTF8 *saved_switch = mudstate.switch_token;
-        mudstate.switch_token = mbuff;
+        CSwitchToken switch_token(mbuff);
         ast_eval_branch(node, i, node->children[i].get(), buff, bufc,
             executor, caller, enactor, eval, cargs, ncargs);
-        mudstate.switch_token = saved_switch;
     }
 }
 
@@ -1717,11 +1714,9 @@ static void ast_noeval_switchall(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
                      reinterpret_cast<char *>(mbuff.get())) == 0)
         {
             bMatched = true;
-            const UTF8 *saved_switch = mudstate.switch_token;
-            mudstate.switch_token = mbuff;
+            CSwitchToken switch_token(mbuff);
             ast_eval_branch(node, i + 1, node->children[i + 1].get(), buff, bufc,
                 executor, caller, enactor, eval, cargs, ncargs);
-            mudstate.switch_token = saved_switch;
         }
     }
 
@@ -1729,11 +1724,9 @@ static void ast_noeval_switchall(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     //
     if (!bMatched && i < nfargs)
     {
-        const UTF8 *saved_switch = mudstate.switch_token;
-        mudstate.switch_token = mbuff;
+        CSwitchToken switch_token(mbuff);
         ast_eval_branch(node, i, node->children[i].get(), buff, bufc,
             executor, caller, enactor, eval, cargs, ncargs);
-        mudstate.switch_token = saved_switch;
     }
 }
 
@@ -1977,6 +1970,7 @@ static void ast_noeval_ulambda(const ASTNode *node,
         // dodge a blob-internal float intrinsic bug (#778); now that
         // #778 is fixed, the JIT path is safe.
         //
+        CNewText new_text;
         mux_exec(atext, LBUF_SIZE - 1, buff, bufc, thing, executor, enactor,
             AttrTrace(aflags, EV_FCHECK | EV_EVAL),
             const_cast<const UTF8 **>(&fargs[1]), real_nfargs - 1);
@@ -2344,6 +2338,7 @@ static void ast_eval_funccall(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
             }
 
             int feval = eval & ~(EV_TOP | EV_FMAND);
+            CNewText new_text;
             mux_exec(tbuf, LBUF_SIZE-1, buff, bufc, obj, executor, enactor,
                 AttrTrace(aflags, feval),
                 const_cast<const UTF8 **>(fargs), nfargs);
@@ -2467,8 +2462,11 @@ static void ast_eval_funccall(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
                 }
             }
 
-            fp->fun(fp, buff, &oldp, executor, caller, enactor,
-                feval & EV_TRACE, fargs, nfargs, cargs, ncargs);
+            {
+                CNewText new_text(0 == (fp->flags & FN_NOEVAL));
+                fp->fun(fp, buff, &oldp, executor, caller, enactor,
+                    feval & EV_TRACE, fargs, nfargs, cargs, ncargs);
+            }
             *bufc = oldp;
 
             for (int i = 0; i < nfargs; i++)

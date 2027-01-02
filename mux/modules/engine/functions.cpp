@@ -9088,11 +9088,9 @@ static void switch_handler
 
         if (bSwitch ? wild_match(tbuff, mbuff) : strcmp(reinterpret_cast<char *>(tbuff), reinterpret_cast<char *>(mbuff)) == 0)
         {
-            const UTF8 *save_switch = mudstate.switch_token;
-            mudstate.switch_token = mbuff;
+            CSwitchToken switch_token(mbuff);
             mux_exec(fargs[i+1], LBUF_SIZE-1, buff, bufc, executor, caller, enactor,
                 eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
-            mudstate.switch_token = save_switch;
             return;  // mbuff_buf / tbuff_buf freed by RAII on scope exit
         }
     }
@@ -9102,11 +9100,9 @@ static void switch_handler
     if (  i < nfargs
        && fargs[i])
     {
-        const UTF8 *save_switch = mudstate.switch_token;
-        mudstate.switch_token = mbuff;
+        CSwitchToken switch_token(mbuff);
         mux_exec(fargs[i], LBUF_SIZE-1, buff, bufc, executor, caller, enactor,
             eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
-        mudstate.switch_token = save_switch;
     }
 }
 
@@ -9180,11 +9176,9 @@ static void switchall_handler
         if (bSwitch ? wild_match(tbuff, mbuff) : strcmp(reinterpret_cast<char *>(tbuff), reinterpret_cast<char *>(mbuff)) == 0)
         {
             bMatched = true;
-            const UTF8 *save_switch = mudstate.switch_token;
-            mudstate.switch_token = mbuff;
+            CSwitchToken switch_token(mbuff);
             mux_exec(fargs[i+1], LBUF_SIZE-1, buff, bufc, executor, caller, enactor,
                 eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
-            mudstate.switch_token = save_switch;
         }
     }
 
@@ -9194,11 +9188,9 @@ static void switchall_handler
        && i < nfargs
        && fargs[i])
     {
-        const UTF8 *save_switch = mudstate.switch_token;
-        mudstate.switch_token = mbuff;
+        CSwitchToken switch_token(mbuff);
         mux_exec(fargs[i], LBUF_SIZE-1, buff, bufc, executor, caller, enactor,
             eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
-        mudstate.switch_token = save_switch;
     }
 }  // mbuff_buf / tbuff_buf freed by RAII on scope exit
 

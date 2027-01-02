@@ -336,7 +336,8 @@ void do_force
             wait_que(victim, caller, executor, eval, false, lta, NOTHING, 0,
                 arg2,
                 ncargs, cargs,
-                mudstate.global_regs);
+                mudstate.global_regs,
+                nullptr, nullptr, 0, nullptr, true);
         }
     }
 }

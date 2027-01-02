@@ -32,11 +32,12 @@
 #
 # Test Case #1 - depth 3 and 4, full structure and counts (#2161).
 # The marker string asserts every level's element AND position: a lost
-# level, a stale #@, or a broken accumulator all change it.
+# level, a stale inum(0), or a broken accumulator all change it.  (#@ would mean
+# the outermost loop in all of them.)
 #
 &tr.tc001 test_iter_nest_fn=
   @if cand(
-        strmatch(iter(1 2,o#@ [iter(1 2,m#@ [iter(1 2,i#@)])]), o1 m1 i1 i2 m2 i1 i2 o2 m1 i1 i2 m2 i1 i2),
+        strmatch(iter(1 2,o#@ [iter(1 2,m[inum(0)] [iter(1 2,i[inum(0)])])]), o1 m1 i1 i2 m2 i1 i2 o2 m1 i1 i2 m2 i1 i2),
         strmatch(words(iter(lnum(3),[iter(lnum(3),[iter(lnum(3),X)])])), 27),
         strmatch(words(iter(lnum(2),[iter(lnum(2),[iter(lnum(2),[iter(lnum(2),X)])])])), 16),
         strmatch(words(iter(1 2 3,[iter(a b c,[iter(x y z,##)])])), 27)
@@ -45,7 +46,7 @@
     @log smoke=TC001: triple and quad nested iter. Succeeded.
   },
   {
-    @log smoke=TC001: triple and quad nested iter. Failed (mark=[iter(1 2,o#@ [iter(1 2,m#@ [iter(1 2,i#@)])])] w3=[words(iter(lnum(3),[iter(lnum(3),[iter(lnum(3),X)])]))] w4=[words(iter(lnum(2),[iter(lnum(2),[iter(lnum(2),[iter(lnum(2),X)])])]))]).
+    @log smoke=TC001: triple and quad nested iter. Failed (mark=[iter(1 2,o#@ [iter(1 2,m[inum(0)] [iter(1 2,i[inum(0)])])])] w3=[words(iter(lnum(3),[iter(lnum(3),[iter(lnum(3),X)])]))] w4=[words(iter(lnum(2),[iter(lnum(2),[iter(lnum(2),[iter(lnum(2),X)])])]))]).
   }
 -
 #

@@ -10,6 +10,80 @@
 #include "config.h"
 #include "externs.h"
 
+const UTF8 *loop_token(int *pNumber)
+{
+    const int i = mudstate.text_loop;
+    if (  i < mudstate.in_loop
+       && 0 <= i
+       && i < MAX_ITEXT
+       && nullptr != mudstate.itext[i])
+    {
+        if (nullptr != pNumber)
+        {
+            *pNumber = mudstate.inum[i];
+        }
+        return mudstate.itext[i];
+    }
+    return nullptr;
+}
+
+static void push_loop(UTF8 *token, int number)
+{
+    if (nullptr == token)
+    {
+        return;
+    }
+    if (  0 <= mudstate.in_loop
+       && mudstate.in_loop < MAX_ITEXT)
+    {
+        mudstate.itext[mudstate.in_loop] = token;
+        mudstate.inum[mudstate.in_loop] = number;
+    }
+    mudstate.in_loop++;
+}
+
+// Give a command that is run later the values of ##, #@, and #$ where it is
+// written.  The innermost loop is kept, too, for itext(0) and inum(0).
+//
+static void copy_tokens(BQUE *tmp)
+{
+    if (!mudconf.safer_iter)
+    {
+        int number = 0;
+        const UTF8 *token = loop_token(&number);
+        if (nullptr != token)
+        {
+            tmp->loop_token = StringClone(token);
+            tmp->loop_number = number;
+
+            const int i = mudstate.in_loop - 1;
+            if (  mudstate.text_loop < i
+               && i < MAX_ITEXT
+               && nullptr != mudstate.itext[i])
+            {
+                tmp->iter_token = StringClone(mudstate.itext[i]);
+                tmp->iter_number = mudstate.inum[i];
+            }
+        }
+    }
+    if (nullptr != mudstate.switch_token)
+    {
+        tmp->switch_token = StringClone(mudstate.switch_token);
+    }
+}
+
+static void free_tokens(BQUE *point)
+{
+    for (UTF8 **pp : { &point->switch_token, &point->loop_token, &point->iter_token })
+    {
+        if (nullptr != *pp)
+        {
+            MEMFREE(*pp);
+            *pp = nullptr;
+        }
+    }
+}
+
 bool break_called = false;
 
 static CLinearTimeDelta GetProcessorUsage(void)
@@ -254,26 +328,11 @@ static void Task_RunQueueEntry(void *pEntry, const int iUnused)
 
             // Restore iter/switch context from queue entry.
             //
-            bool bIterContext = (point->iter_token != nullptr);
-            bool bSwitchContext = (point->switch_token != nullptr);
-            const UTF8 *save_switch = nullptr;
-
-            if (bIterContext)
-            {
-                bool bLoopInBounds = (  0 <= mudstate.in_loop
-                                     && mudstate.in_loop < MAX_ITEXT);
-                if (bLoopInBounds)
-                {
-                    mudstate.itext[mudstate.in_loop] = point->iter_token;
-                    mudstate.inum[mudstate.in_loop] = point->iter_number;
-                }
-                mudstate.in_loop++;
-            }
-            if (bSwitchContext)
-            {
-                save_switch = mudstate.switch_token;
-                mudstate.switch_token = point->switch_token;
-            }
+            CNewText new_text;
+            const int save_loop = mudstate.in_loop;
+            push_loop(point->loop_token, point->loop_number);
+            push_loop(point->iter_token, point->iter_number);
+            mudstate.switch_token = point->switch_token;
 
             UTF8 *command = point->comm;
 
@@ -430,22 +489,16 @@ static void Task_RunQueueEntry(void *pEntry, const int iUnused)
             mudstate.inpipe = false;
             mudstate.poutobj = NOTHING;
 
-            // Restore iter/switch context.
+            // Leave the loops of the queue entry.
             //
-            if (bIterContext)
+            while (save_loop < mudstate.in_loop)
             {
                 mudstate.in_loop--;
-                bool bLoopInBounds = (  0 <= mudstate.in_loop
-                                     && mudstate.in_loop < MAX_ITEXT);
-                if (bLoopInBounds)
+                if (mudstate.in_loop < MAX_ITEXT)
                 {
                     mudstate.itext[mudstate.in_loop] = nullptr;
                     mudstate.inum[mudstate.in_loop] = 0;
                 }
-            }
-            if (bSwitchContext)
-            {
-                mudstate.switch_token = save_switch;
             }
         }
     }
@@ -479,16 +532,7 @@ static void Task_RunQueueEntry(void *pEntry, const int iUnused)
     }
 #endif // STUB_SLAVE
 
-    if (point->switch_token)
-    {
-        MEMFREE(point->switch_token);
-        point->switch_token = nullptr;
-    }
-    if (point->iter_token)
-    {
-        MEMFREE(point->iter_token);
-        point->iter_token = nullptr;
-    }
+    free_tokens(point);
 
     MEMFREE(point->text);
     point->text = nullptr;
@@ -582,16 +626,7 @@ static int CallBack_HaltQueue(const PTASK_RECORD p)
             }
             NamedRegsClear(point->named_scr);
 
-            if (point->switch_token)
-            {
-                MEMFREE(point->switch_token);
-                point->switch_token = nullptr;
-            }
-            if (point->iter_token)
-            {
-                MEMFREE(point->iter_token);
-                point->iter_token = nullptr;
-            }
+            free_tokens(point);
 
             MEMFREE(point->text);
             point->text = nullptr;
@@ -691,16 +726,7 @@ static int CallBack_HaltQueueByPid(const PTASK_RECORD p)
             }
             NamedRegsClear(point->named_scr);
 
-            if (point->switch_token)
-            {
-                MEMFREE(point->switch_token);
-                point->switch_token = nullptr;
-            }
-            if (point->iter_token)
-            {
-                MEMFREE(point->iter_token);
-                point->iter_token = nullptr;
-            }
+            free_tokens(point);
 
             MEMFREE(point->text);
             point->text = nullptr;
@@ -916,16 +942,7 @@ static int CallBack_NotifySemaphoreDrainOrAll(PTASK_RECORD p)
                 }
                 NamedRegsClear(point->named_scr);
 
-                if (point->switch_token)
-                {
-                    MEMFREE(point->switch_token);
-                    point->switch_token = nullptr;
-                }
-                if (point->iter_token)
-                {
-                    MEMFREE(point->iter_token);
-                    point->iter_token = nullptr;
-                }
+                free_tokens(point);
 
                 MEMFREE(point->text);
                 point->text = nullptr;
@@ -1322,6 +1339,8 @@ static BQUE *setup_que
     tmp->eval = eval;
     tmp->nargs = nargs;
     tmp->switch_token = nullptr;
+    tmp->loop_token = nullptr;
+    tmp->loop_number = 0;
     tmp->iter_token = nullptr;
     tmp->iter_number = 0;
     return tmp;
@@ -1350,7 +1369,8 @@ bool wait_que
     NamedRegsMap *named_sargs,
     const UTF8 *iter_token,
     int iter_number,
-    const UTF8 *switch_token
+    const UTF8 *switch_token,
+    bool bSameText
 )
 {
     if (!(mudconf.control_flags & CF_INTERP))
@@ -1375,12 +1395,21 @@ bool wait_que
     // per entry until dispatch — 5000 queued @dolist entries held
     // 5000 x 32KB = 164MB of pool LBUFs for <=5-byte strings (queue
     // review, 2026-07-21).
+    if (bSameText)
+    {
+        copy_tokens(tmp);
+    }
     if (iter_token)
     {
+        if (tmp->iter_token)
+        {
+            MEMFREE(tmp->iter_token);
+        }
         tmp->iter_token = StringClone(iter_token);
         tmp->iter_number = iter_number;
     }
-    if (switch_token)
+    if (  switch_token
+       && !tmp->switch_token)
     {
         tmp->switch_token = StringClone(switch_token);
     }
@@ -1462,16 +1491,7 @@ bool wait_que
         }
 #endif // STUB_SLAVE
 
-        if (tmp->switch_token)
-        {
-            MEMFREE(tmp->switch_token);
-            tmp->switch_token = nullptr;
-        }
-        if (tmp->iter_token)
-        {
-            MEMFREE(tmp->iter_token);
-            tmp->iter_token = nullptr;
-        }
+        free_tokens(tmp);
 
         MEMFREE(tmp->text);
         tmp->text = nullptr;
@@ -1618,16 +1638,7 @@ void sql_que
         }
 #endif // STUB_SLAVE
 
-        if (tmp->switch_token)
-        {
-            MEMFREE(tmp->switch_token);
-            tmp->switch_token = nullptr;
-        }
-        if (tmp->iter_token)
-        {
-            MEMFREE(tmp->iter_token);
-            tmp->iter_token = nullptr;
-        }
+        free_tokens(tmp);
 
         MEMFREE(tmp->text);
         tmp->text = nullptr;
@@ -1663,16 +1674,7 @@ void sql_que
         }
 #endif // STUB_SLAVE
 
-        if (tmp->switch_token)
-        {
-            MEMFREE(tmp->switch_token);
-            tmp->switch_token = nullptr;
-        }
-        if (tmp->iter_token)
-        {
-            MEMFREE(tmp->iter_token);
-            tmp->iter_token = nullptr;
-        }
+        free_tokens(tmp);
 
         MEMFREE(tmp->text);
         tmp->text = nullptr;
@@ -1719,7 +1721,8 @@ void do_wait
         wait_que(executor, caller, enactor, eval, true, ltaWhen, NOTHING, 0,
             cmd,
             ncargs, cargs,
-            mudstate.global_regs);
+            mudstate.global_regs,
+            nullptr, nullptr, 0, nullptr, true);
         return;
     }
 
@@ -1811,7 +1814,8 @@ void do_wait
         if (!wait_que(executor, caller, enactor, eval, bTimed, ltaWhen, thing, atr,
             cmd,
             ncargs, cargs,
-            mudstate.global_regs))
+            mudstate.global_regs,
+            nullptr, nullptr, 0, nullptr, true))
         {
             // setup_que failed after we claimed the semaphore; reverse.
             //

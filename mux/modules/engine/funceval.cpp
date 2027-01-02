@@ -2505,8 +2505,7 @@ FUNCTION(fun_ifelse)
         eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
     *bp = '\0';
 
-    const UTF8 *save_switch = mudstate.switch_token;
-    mudstate.switch_token = lbuff;
+    CSwitchToken switch_token(lbuff);
     if (!xlate(lbuff))
     {
         if (nfargs == 3)
@@ -2520,7 +2519,6 @@ FUNCTION(fun_ifelse)
         mux_exec(fargs[1], LBUF_SIZE-1, buff, bufc, executor, caller, enactor,
             eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
     }
-    mudstate.switch_token = save_switch;
 }
 
 // Mail functions borrowed from DarkZone.
@@ -3335,9 +3333,12 @@ static void default_handler(UTF8 *buff, UTF8 **bufc, dbref executor,
                 break;
 
             case DEFAULT_EDEFAULT:
-                mux_exec(atr_gotten, LBUF_SIZE-1, buff, bufc, thing, executor, executor,
-                     AttrTrace(aflags, EV_FIGNORE|EV_EVAL),
-                     nullptr, 0);
+                {
+                    CNewText new_text;
+                    mux_exec(atr_gotten, LBUF_SIZE-1, buff, bufc, thing, executor, executor,
+                         AttrTrace(aflags, EV_FIGNORE|EV_EVAL),
+                         nullptr, 0);
+                }
                 break;
 
             case DEFAULT_UDEFAULT:
@@ -3357,9 +3358,12 @@ static void default_handler(UTF8 *buff, UTF8 **bufc, dbref executor,
                         *bp2 = '\0';
                     }
 
-                    mux_exec(atr_gotten, LBUF_SIZE-1, buff, bufc, thing, caller, enactor,
-                        AttrTrace(aflags, EV_FCHECK|EV_EVAL), (const UTF8 **)xargs,
-                        nxargs);
+                    {
+                        CNewText new_text;
+                        mux_exec(atr_gotten, LBUF_SIZE-1, buff, bufc, thing, caller, enactor,
+                            AttrTrace(aflags, EV_FCHECK|EV_EVAL), (const UTF8 **)xargs,
+                            nxargs);
+                    }
 
                     for (i = 0; i < nxargs; i++)
                     {

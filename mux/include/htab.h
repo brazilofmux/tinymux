@@ -52,8 +52,10 @@ struct bque
 #endif // STUB_SLAVE
     bool    IsTimed;                // Is there a waittime time on this entry?
     UTF8    *switch_token;          // #$ context for queued @switch
-    UTF8    *iter_token;            // ## context for queued @dolist
-    int     iter_number;            // #@ context for queued @dolist
+    UTF8    *loop_token;            // ## of the text that the command is from
+    int     loop_number;            // #@ of the text that the command is from
+    UTF8    *iter_token;            // Innermost loop: itext(0)
+    int     iter_number;            // Innermost loop: inum(0)
 };
 
 class CBitField

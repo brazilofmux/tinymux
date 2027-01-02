@@ -821,42 +821,19 @@ void do_switch
         *bp = '\0';
         if (wild_match(buff, expr))
         {
-            const UTF8 *save_switch = mudstate.switch_token;
-            mudstate.switch_token = expr;
+            CSwitchToken switch_token(expr);
             if (key & SWITCH_NOW)
             {
                 process_command(executor, caller, enactor, eval, false, args[a+1], cargs, ncargs);
             }
             else
             {
-                {
-                    // Preserve enclosing iter context (## from @dolist)
-                    // so it survives into the queued @switch body.
-                    // Respect safer_iter — same guard as @dolist uses.
-                    //
-                    const UTF8 *iter_tok = nullptr;
-                    int iter_num = 0;
-                    if (!mudconf.safer_iter)
-                    {
-                        int iLoop = mudstate.in_loop - 1;
-                        if (  0 <= iLoop
-                           && iLoop < MAX_ITEXT
-                           && mudstate.itext[iLoop])
-                        {
-                            iter_tok = mudstate.itext[iLoop];
-                            iter_num = mudstate.inum[iLoop];
-                        }
-                    }
-                    wait_que(executor, caller, enactor, eval, false, lta, NOTHING, 0,
-                        args[a+1],
-                        ncargs, cargs,
-                        mudstate.global_regs,
-                        nullptr,          // named_sargs
-                        iter_tok, iter_num, // iter context
-                        expr);            // switch_token
-                }
+                wait_que(executor, caller, enactor, eval, false, lta, NOTHING, 0,
+                    args[a+1],
+                    ncargs, cargs,
+                    mudstate.global_regs,
+                    nullptr, nullptr, 0, nullptr, true);
             }
-            mudstate.switch_token = save_switch;
             bAny = true;
         }
     }
@@ -865,38 +842,19 @@ void do_switch
        && !bAny
        && args[a])
     {
-        const UTF8 *save_switch = mudstate.switch_token;
-        mudstate.switch_token = expr;
+        CSwitchToken switch_token(expr);
         if (key & SWITCH_NOW)
         {
             process_command(executor, caller, enactor, eval, false, args[a], cargs, ncargs);
         }
         else
         {
-            {
-                const UTF8 *iter_tok = nullptr;
-                int iter_num = 0;
-                if (!mudconf.safer_iter)
-                {
-                    int iLoop = mudstate.in_loop - 1;
-                    if (  0 <= iLoop
-                       && iLoop < MAX_ITEXT
-                       && mudstate.itext[iLoop])
-                    {
-                        iter_tok = mudstate.itext[iLoop];
-                        iter_num = mudstate.inum[iLoop];
-                    }
-                }
-                wait_que(executor, caller, enactor, eval, false, lta, NOTHING, 0,
-                    args[a],
-                    ncargs, cargs,
-                    mudstate.global_regs,
-                    nullptr,          // named_sargs
-                    iter_tok, iter_num, // iter context
-                    expr);            // switch_token
-            }
+            wait_que(executor, caller, enactor, eval, false, lta, NOTHING, 0,
+                args[a],
+                ncargs, cargs,
+                mudstate.global_regs,
+                nullptr, nullptr, 0, nullptr, true);
         }
-        mudstate.switch_token = save_switch;
     }
 
     if (key & SWITCH_NOTIFY)
@@ -945,7 +903,8 @@ void do_if
         wait_que(player, caller, enactor, eval, false, lta, NOTHING, 0,
             args[a],
             ncargs, cargs,
-            mudstate.global_regs);
+            mudstate.global_regs,
+            nullptr, nullptr, 0, nullptr, true);
     }
 }
 

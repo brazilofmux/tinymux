@@ -442,7 +442,61 @@ bool wait_que(dbref executor, dbref caller, dbref enactor, int, bool,
               const CLinearTimeAbsolute&, dbref, int, UTF8 *, int, const UTF8 *[], reg_ref *[],
               NamedRegsMap *named_sargs = nullptr,
               const UTF8 *iter_token = nullptr, int iter_number = 0,
-              const UTF8 *switch_token = nullptr);
+              const UTF8 *switch_token = nullptr, bool bSameText = false);
+
+// ## and #@ stand for the outermost loop of the text that they are written in,
+// and #$ for its outermost switch.  2.12 and 2.13 replaced them in the text
+// before they evaluated it, so an iter() inside the body of another one saw the
+// value of the outer loop.  The value is used as it is, and never evaluated.
+//
+// loop_token() returns nullptr if the text is not in a loop.
+//
+const UTF8 *loop_token(int *pNumber = nullptr);
+
+// The text of an attribute is not part of the text that refers to it.
+//
+class CNewText
+{
+public:
+    explicit CNewText(bool bNew = true)
+        : m_text_loop(mudstate.text_loop), m_switch_token(mudstate.switch_token)
+    {
+        if (bNew)
+        {
+            mudstate.text_loop = mudstate.in_loop;
+            mudstate.switch_token = nullptr;
+        }
+    }
+    ~CNewText()
+    {
+        mudstate.text_loop = m_text_loop;
+        mudstate.switch_token = m_switch_token;
+    }
+    CNewText(const CNewText &) = delete;
+    CNewText &operator=(const CNewText &) = delete;
+private:
+    int m_text_loop;
+    const UTF8 *m_switch_token;
+};
+
+// Binds #$, unless an outer switch of the same text has done so.
+//
+class CSwitchToken
+{
+public:
+    explicit CSwitchToken(const UTF8 *pValue) : m_saved(mudstate.switch_token)
+    {
+        if (nullptr == m_saved)
+        {
+            mudstate.switch_token = pValue;
+        }
+    }
+    ~CSwitchToken() { mudstate.switch_token = m_saved; }
+    CSwitchToken(const CSwitchToken &) = delete;
+    CSwitchToken &operator=(const CSwitchToken &) = delete;
+private:
+    const UTF8 *m_saved;
+};
 void query_complete(uint32_t hQuery, uint32_t iError, CResultsSet *prs);
 
 #if defined(UNIX_CRYPT)
