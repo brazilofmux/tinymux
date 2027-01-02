@@ -72,6 +72,22 @@ static CLuaMod *get_lua_mod(lua_State *L)
 // mux.* bridge functions (Lua C functions)
 // =========================================================================
 
+// A string argument as text for the server.  A Lua string can hold any bytes.
+// The memory belongs to Lua, because an error in Lua does not run destructors.
+//
+static const char *check_text(lua_State *L, int idx)
+{
+    size_t n;
+    const char *p = luaL_checklstring(L, idx, &n);
+    luaL_Buffer b;
+    char *pText = luaL_buffinitsize(L, &b, LBUF_SIZE);
+    n = text_from_bytes(reinterpret_cast<const UTF8 *>(p), n,
+        reinterpret_cast<UTF8 *>(pText), LBUF_SIZE);
+    luaL_pushresultsize(&b, n);
+    lua_replace(L, idx);
+    return lua_tostring(L, idx);
+}
+
 // mux.notify(dbref, message) — send text to a player.
 //
 // Permission model matches @pemit: executor must be nearby, have
@@ -88,7 +104,7 @@ static int bridge_notify(lua_State *L)
     if (nullptr == ctx) return 0;
 
     dbref target = static_cast<dbref>(luaL_checkinteger(L, 1));
-    const char *msg = luaL_checkstring(L, 2);
+    const char *msg = check_text(L, 2);
     dbref executor = ctx->executor;
 
     if (!Good_obj(target))
@@ -258,7 +274,7 @@ static int bridge_get(lua_State *L)
     if (nullptr == ctx) { lua_pushnil(L); return 1; }
 
     int obj = static_cast<int>(luaL_checkinteger(L, 1));
-    const char *attrname = luaL_checkstring(L, 2);
+    const char *attrname = check_text(L, 2);
 
     mux_IAttributeAccess *pAA = nullptr;
     MUX_RESULT mr = mux_CreateInstance(CID_AttributeAccess, nullptr,
@@ -266,15 +282,16 @@ static int bridge_get(lua_State *L)
         reinterpret_cast<void **>(&pAA));
     if (MUX_SUCCEEDED(mr) && nullptr != pAA)
     {
-        UTF8 value[8000];
+        luaL_Buffer b;
+        UTF8 *value = reinterpret_cast<UTF8 *>(luaL_buffinitsize(L, &b, LBUF_SIZE));
         size_t nValue = 0;
         mr = pAA->GetAttribute(ctx->executor, static_cast<dbref>(obj),
             reinterpret_cast<const UTF8 *>(attrname),
-            value, sizeof(value), &nValue);
+            value, LBUF_SIZE, &nValue);
         pAA->Release();
         if (MUX_SUCCEEDED(mr))
         {
-            lua_pushlstring(L, reinterpret_cast<const char *>(value), nValue);
+            luaL_pushresultsize(&b, nValue);
             return 1;
         }
     }
@@ -290,8 +307,8 @@ static int bridge_set(lua_State *L)
     if (nullptr == ctx) return luaL_error(L, "no execution context");
 
     int obj = static_cast<int>(luaL_checkinteger(L, 1));
-    const char *attrname = luaL_checkstring(L, 2);
-    const char *value = luaL_checkstring(L, 3);
+    const char *attrname = check_text(L, 2);
+    const char *value = check_text(L, 3);
 
     mux_IAttributeAccess *pAA = nullptr;
     MUX_RESULT mr = mux_CreateInstance(CID_AttributeAccess, nullptr,
@@ -318,7 +335,7 @@ static int bridge_eval(lua_State *L)
     lua_exec_ctx *ctx = get_exec_ctx(L);
     if (nullptr == ctx) { lua_pushnil(L); return 1; }
 
-    const char *expr = luaL_checkstring(L, 1);
+    const char *expr = check_text(L, 1);
 
     mux_IEvaluator *pEval = nullptr;
     MUX_RESULT mr = mux_CreateInstance(CID_Evaluator, nullptr,
@@ -326,16 +343,16 @@ static int bridge_eval(lua_State *L)
         reinterpret_cast<void **>(&pEval));
     if (MUX_SUCCEEDED(mr) && nullptr != pEval)
     {
-        UTF8 result[8000];
+        luaL_Buffer b;
+        UTF8 *result = reinterpret_cast<UTF8 *>(luaL_buffinitsize(L, &b, LBUF_SIZE));
         size_t nResult = 0;
         mr = pEval->Eval(ctx->executor, ctx->caller, ctx->enactor,
             reinterpret_cast<const UTF8 *>(expr),
-            result, sizeof(result), &nResult);
+            result, LBUF_SIZE, &nResult);
         pEval->Release();
         if (MUX_SUCCEEDED(mr))
         {
-            lua_pushlstring(L, reinterpret_cast<const char *>(result),
-                nResult);
+            luaL_pushresultsize(&b, nResult);
             return 1;
         }
     }
@@ -1593,10 +1610,10 @@ MUX_RESULT CLuaMod::CallAttr(dbref executor, dbref caller, dbref enactor,
         return MUX_E_FAIL;
     }
 
-    UTF8 source[8000];
+    LBuf source = LBuf_Src("CLuaMod.CallAttr");
     size_t nSource = 0;
     MUX_RESULT mr = m_pIAttributeAccess->GetAttribute(executor, obj,
-        pAttrName, source, sizeof(source), &nSource);
+        pAttrName, source, LBUF_SIZE, &nSource);
     if (MUX_FAILED(mr))
     {
         size_t n = mux_snprintf(pResult, nResultMax,
@@ -1620,7 +1637,7 @@ MUX_RESULT CLuaMod::CallAttr(dbref executor, dbref caller, dbref enactor,
     mux_snprintf(reinterpret_cast<UTF8 *>(chunkname), sizeof(chunkname),
         T("@#%d/%s"), static_cast<int>(obj), pAttrName);
 
-    if (!LoadCached(reinterpret_cast<const char *>(source), nSource,
+    if (!LoadCached(reinterpret_cast<const char *>(source.get()), nSource,
                     chunkname))
     {
         const char *errmsg = lua_tostring(m_L, -1);
@@ -1636,7 +1653,7 @@ MUX_RESULT CLuaMod::CallAttr(dbref executor, dbref caller, dbref enactor,
     // Try JIT execution.  The compiled chunk is on top of the Lua stack.
     // If JIT succeeds, pop the chunk and return.
     //
-    std::string cache_key(reinterpret_cast<const char *>(source), nSource);
+    std::string cache_key(reinterpret_cast<const char *>(source.get()), nSource);
     auto cache_it = m_cache.find(cache_key);
     if (cache_it != m_cache.end())
     {

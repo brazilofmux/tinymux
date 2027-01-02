@@ -5123,8 +5123,14 @@ FUNCTION(fun_crecall)
     sep.str[1] = '\0';
     if (nfargs >= 3)
     {
-        memcpy(sep.str, fargs[2], strlen(reinterpret_cast<const char *>(fargs[2])) + 1);
-        sep.n = strlen(reinterpret_cast<const char *>(fargs[2]));
+        const size_t nSep = strlen(reinterpret_cast<const char *>(fargs[2]));
+        if (MAX_SEP_LEN < nSep)
+        {
+            safe_str(S_("#-1 SEPARATOR IS TOO LARGE"), buff, bufc);
+            return;
+        }
+        memcpy(sep.str, fargs[2], nSep + 1);
+        sep.n = nSep;
     }
 
     int histnum = ch->num_messages - nLines;

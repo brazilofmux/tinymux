@@ -14732,15 +14732,16 @@ SANDBOX()
 
   Evaluates <expression> with selected built-in functions temporarily
   disabled (or, in reverse mode, with only the listed functions
-  enabled).  Permissions are restored when evaluation finishes.
+  enabled).  Functions that are disabled in the configuration, or by a
+  sandbox around this one, stay disabled.
 
   <function list> is a space-separated list of function names.  By
   default those names are blocked for the duration of <expression>.  If
   <reverse> is true, every built-in except those listed is blocked
   instead.
 
-  Arguments are not pre-evaluated (FN_NOEVAL).  The JIT is forced off
-  for the sandboxed evaluation so permission checks are honoured.
+  This applies to everything that runs with your permissions.  Locks and
+  functions which belong to somebody else can still use every function.
 
   Useful for evaluating untrusted softcode with a reduced function set.
 

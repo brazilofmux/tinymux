@@ -1677,6 +1677,12 @@ LIBMUX_API UTF8 *StringClone(const UTF8 *str);
 LIBMUX_API void safe_copy_str(const UTF8 *src, UTF8 *buff, UTF8 **bufp, size_t nSizeOfBuffer);
 LIBMUX_API void safe_copy_str_lbuf(const UTF8 *src, UTF8 *buff, UTF8 **bufp);
 LIBMUX_API size_t safe_copy_buf(const UTF8 *src, size_t nLen, UTF8 *buff, UTF8 **bufp);
+
+// Text from outside, such as decoded bytes or a Lua string.  It can hold
+// anything, but inside the server all text is valid UTF-8 in NFC without
+// control characters.  Returns the length of what is in pOut.
+//
+LIBMUX_API size_t text_from_bytes(const UTF8 *pIn, size_t nIn, UTF8 *pOut, size_t nOutMax);
 LIBMUX_API size_t safe_fill(UTF8 *buff, UTF8 **bufc, UTF8 chFile, size_t nSpaces);
 LIBMUX_API void safe_chr_utf8(const UTF8 *src, UTF8 *buff, UTF8 **bufp);
 #define utf8_safe_chr safe_chr_utf8

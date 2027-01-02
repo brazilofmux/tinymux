@@ -149,6 +149,9 @@ FUNCTION(fun_decode64)
         return;
     }
 
+    LBuf raw = LBuf_Src("fun_decode64.raw");
+    UTF8 *rp = raw;
+
     // Decode 4-character groups.
     //
     uint32_t accum = 0;
@@ -166,9 +169,9 @@ FUNCTION(fun_decode64)
 
         if (24 == nBits)
         {
-            safe_chr(static_cast<UTF8>((accum >> 16) & 0xFF), buff, bufc);
-            safe_chr(static_cast<UTF8>((accum >>  8) & 0xFF), buff, bufc);
-            safe_chr(static_cast<UTF8>((accum      ) & 0xFF), buff, bufc);
+            safe_chr(static_cast<UTF8>((accum >> 16) & 0xFF), raw, &rp);
+            safe_chr(static_cast<UTF8>((accum >>  8) & 0xFF), raw, &rp);
+            safe_chr(static_cast<UTF8>((accum      ) & 0xFF), raw, &rp);
             accum = 0;
             nBits = 0;
         }
@@ -181,10 +184,10 @@ FUNCTION(fun_decode64)
         // 2 or 3 base64 chars left over → 1 or 2 bytes.
         //
         accum <<= (24 - nBits);
-        safe_chr(static_cast<UTF8>((accum >> 16) & 0xFF), buff, bufc);
+        safe_chr(static_cast<UTF8>((accum >> 16) & 0xFF), raw, &rp);
         if (nBits >= 18)
         {
-            safe_chr(static_cast<UTF8>((accum >> 8) & 0xFF), buff, bufc);
+            safe_chr(static_cast<UTF8>((accum >> 8) & 0xFF), raw, &rp);
         }
     }
     else if (nBits == 6)
@@ -194,6 +197,9 @@ FUNCTION(fun_decode64)
         safe_str(S_("#-1 INVALID BASE64"), buff, bufc);
         return;
     }
+
+    LBuf text = LBuf_Src("fun_decode64.text");
+    safe_copy_buf(text, text_from_bytes(raw, rp - raw, text, LBUF_SIZE), buff, bufc);
 }
 
 // --------------------------------------------------------------------------
@@ -1130,6 +1136,8 @@ XFUNCTION(fun_url_unescape)
     UNUSED_PARAMETER(ncargs);
     UNUSED_PARAMETER(fp);
 
+    LBuf raw = LBuf_Src("fun_url_unescape.raw");
+    UTF8 *rp = raw;
     const UTF8 *p = fargs[0];
     while (*p)
     {
@@ -1139,7 +1147,7 @@ XFUNCTION(fun_url_unescape)
             int lo = hex_val(p[2]);
             if (hi >= 0 && lo >= 0)
             {
-                safe_chr(static_cast<UTF8>((hi << 4) | lo), buff, bufc);
+                safe_chr(static_cast<UTF8>((hi << 4) | lo), raw, &rp);
                 p += 3;
                 continue;
             }
@@ -1148,11 +1156,14 @@ XFUNCTION(fun_url_unescape)
         {
             // application/x-www-form-urlencoded: + is space.
             //
-            safe_chr(' ', buff, bufc);
+            safe_chr(' ', raw, &rp);
             p++;
             continue;
         }
-        safe_chr(*p, buff, bufc);
+        safe_chr(*p, raw, &rp);
         p++;
     }
+
+    LBuf text = LBuf_Src("fun_url_unescape.text");
+    safe_copy_buf(text, text_from_bytes(raw, rp - raw, text, LBUF_SIZE), buff, bufc);
 }

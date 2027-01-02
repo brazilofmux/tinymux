@@ -112,6 +112,10 @@ void ufun_clr(dbref thing);
 
 #define print_sep(ps,b,p) safe_copy_buf((ps).str,(ps).n,(b),(p))
 
+// Whether a sandbox() around the evaluation forbids this function to executor.
+//
+bool sandbox_forbids(dbref executor, const FUN *fp);
+
 #define MAX_SEP_LEN 50
 typedef struct
 {
