@@ -60,6 +60,10 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
    shares its limit, and `__gc` is refused.
  - A Lua script could fill the memory that all scripts share, and no script
    worked until the next restart.
+ - A command can have 100 named registers at a time.  There was no limit, and
+   every command in the queue has its own, so one player could use up the
+   memory of the computer.  The setting is `max_named_qregs`.  `unsetq()` also
+   clears registers with names.
  - Strings from `json_query()` are valid text.  A part of a `\ud83d\ude00` pair
    could hang the server, and control characters got through.
  - `printf()` with a character of more than one byte after the percent sign read

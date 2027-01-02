@@ -15119,7 +15119,8 @@ SETQ()
 
   There are thirty-six single-character local registers, numbered 0
   through 9 and A through Z. In addition, you may use named registers
-  of up to 32 characters (alphanumeric and underscore, case-insensitive).
+  of up to 32 characters (alphanumeric and underscore, case-insensitive),
+  by default 100 at a time.
   Registers are cleared at the start of each interactive command, but are
   preserved across the command queue. They are most useful for storing
   complex function evaluations which are used repeatedly within a single
@@ -17093,9 +17094,9 @@ UNSETQ()
 
   FUNCTION: unsetq([<register>[,<registerN>...]])
 
-  Clears the specified q-registers.  Registers may be given as digits 0–9 or
-  letters A–Z.  When called with no arguments, all global q-registers are
-  cleared.  Use listq() to see which registers currently contain data.
+  Clears the specified q-registers.  Registers may be given as digits 0–9,
+  letters A–Z, or names.  When called with no arguments, all global q-registers
+  are cleared.  Use listq() to see which registers currently contain data.
 
   Related Topics: setq(), listq(), ulocal().
 

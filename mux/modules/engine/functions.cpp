@@ -11023,7 +11023,11 @@ static FUNCTION(fun_setq)
             if (IsValidNamedReg(fargs[i], nName))
             {
                 size_t n = strlen(reinterpret_cast<const char *>(fargs[i + 1]));
-                NamedRegAssign(mudstate.named_regs, fargs[i], nName, n, fargs[i + 1]);
+                if (!NamedRegAssign(mudstate.named_regs, fargs[i], nName, n, fargs[i + 1]))
+                {
+                    safe_str(S_("#-1 TOO MANY REGISTERS"), buff, bufc);
+                    return;
+                }
             }
             else
             {
@@ -11067,7 +11071,11 @@ static FUNCTION(fun_setr)
             if (IsValidNamedReg(fargs[i], nName))
             {
                 size_t n = strlen(reinterpret_cast<const char *>(fargs[i + 1]));
-                NamedRegAssign(mudstate.named_regs, fargs[i], nName, n, fargs[i + 1]);
+                if (!NamedRegAssign(mudstate.named_regs, fargs[i], nName, n, fargs[i + 1]))
+                {
+                    safe_str(S_("#-1 TOO MANY REGISTERS"), buff, bufc);
+                    return;
+                }
                 if (i + 2 >= nfargs)
                 {
                     safe_copy_buf(fargs[i + 1], n, buff, bufc);
@@ -14862,6 +14870,7 @@ static FUNCTION(fun_unsetq)
                 mudstate.global_regs[i] = nullptr;
             }
         }
+        NamedRegsClear(mudstate.named_regs);
         return;
     }
 
@@ -14875,6 +14884,11 @@ static FUNCTION(fun_unsetq)
                 RegRelease(mudstate.global_regs[regnum]);
                 mudstate.global_regs[regnum] = nullptr;
             }
+        }
+        else
+        {
+            NamedRegAssign(mudstate.named_regs, fargs[i],
+                strlen(reinterpret_cast<const char *>(fargs[i])), 0, nullptr);
         }
     }
 }

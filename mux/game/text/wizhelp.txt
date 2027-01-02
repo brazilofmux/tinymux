@@ -2054,7 +2054,8 @@ CONFIG PARAMETERS (continued)
   mail_expiration  mail_max_per_player  mail_per_hour  email_per_hour
   mail_sendaddr  mail_sendname
   mail_server
-  mail_subject  master_room  match_own_commands  max_cache_size  max_players
+  mail_subject  master_room  match_own_commands  max_cache_size
+  max_named_qregs  max_players
   min_guests  module  money_name_plural  money_name_singular  motd_file
   motd_message  mud_name  newuser_file  noguest_site  nositemon_site
   notify_recursion_limit  number_guests  open_cost
@@ -3808,6 +3809,19 @@ MAX_CACHE_SIZE
   The old name 'max_cache_size' is accepted as an alias.
 
   Related Topics: cache_preload_depth, cache_tick_period, @list cache.
+
+& MAX_NAMED_QREGS
+MAX_NAMED_QREGS
+
+  CONFIG PARAMETER: max_named_qregs <num>
+  DEFAULT: 100
+
+  The number of registers with names that a command can have at a time.  One
+  more is refused with #-1 TOO MANY REGISTERS.  The registers 0 to 9 and A to Z
+  do not count.  Each register can hold a whole buffer, and every command that
+  waits in the queue keeps its own.
+
+  Related Topics: function_invocation_limit.
 
 & MAX_PLAYERS
 MAX_PLAYERS

@@ -356,6 +356,7 @@ void cf_init(void)
     mudconf.lua_memory_limit = 1048576;
     mudconf.func_nest_lim = 750;
     mudconf.func_invk_lim = 25000;
+    mudconf.named_reg_lim = 100;
     mudconf.wild_invk_lim = 100000;
     mudconf.ntfy_nest_lim = 20;
     mudconf.lock_nest_lim = 20;
@@ -2253,6 +2254,7 @@ static CONFPARM conftable[] =
     {T("reset_site"),                cf_site,        CA_GOD,    CA_DISABLED, nullptr,    nullptr,     HC_RESET},
     {T("restrict_home"),             cf_bool,        CA_GOD,    CA_DISABLED, reinterpret_cast<int *>(&mudconf.restrict_home),   nullptr,            0},
     {T("max_lastsite_cnt"),          cf_live_driver_int, CA_GOD, CA_WIZARD,  &mudconf.max_lastsite_cnt,       nullptr,            0},
+    {T("max_named_qregs"),           cf_int,         CA_GOD,    CA_PUBLIC,   &mudconf.named_reg_lim,          nullptr,            0},
     {T("min_con_attempt"),           cf_live_driver_int, CA_GOD, CA_WIZARD,  &mudconf.min_con_attempt,        nullptr,            0},
     {T("nospam_connect"),            cf_live_driver_int, CA_GOD, CA_WIZARD,  &mudconf.nospam_connect,         nullptr,            0},
     {T("login_fail_limit"),          cf_live_driver_int, CA_GOD, CA_WIZARD,  &mudconf.login_fail_limit,       nullptr,            0},

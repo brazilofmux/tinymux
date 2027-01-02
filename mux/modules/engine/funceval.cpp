@@ -1772,7 +1772,12 @@ FUNCTION(fun_letq)
             size_t nName = tp - tbuf.get();
             if (IsValidNamedReg(tbuf, nName))
             {
-                NamedRegAssign(mudstate.named_regs, tbuf, nName, nVal, vbuf);
+                if (!NamedRegAssign(mudstate.named_regs, tbuf, nName, nVal, vbuf))
+                {
+                    safe_str(S_("#-1 TOO MANY REGISTERS"), buff, bufc);
+                    bError = true;
+                    break;
+                }
             }
             else
             {

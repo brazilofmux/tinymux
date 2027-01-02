@@ -412,6 +412,10 @@ commands => sub {
     my $grown = $size->() - $before;
     check('sortkey() needs little memory', $grown < 100_000, "$grown KB");
 
+    # A command has up to 100 named registers.
+    $out = ask($s, 'think <[iter(lnum(1,102),setq(n##,##))]> <[setr(n5,new)]%q<n100>%q<n101>> <[letq(other,1,x)]> <[unsetq(n7)][setr(other,ok)]> <[setr(q,y)]> <[unsetq()][r(n100)][r(q)]>', 'think <[setr(later,z)]>');
+    check('100 named registers', $out =~ /<[^<>]*#-1 TOO MANY REGISTERS #-1 TOO MANY REGISTERS> <new100> <#-1 TOO MANY REGISTERS> <ok> <y> <>\s+<z>/, $out);
+
     # The same text on two objects, and the second one ends it.
     $out = ask($s, '@create Ender', '&X me=v(tag)', '&TAG me=mine', '&X Ender=v(tag)', '&TAG Ender=stop', 'think <[while(me/X,Ender/X,a b c,stop)]>');
     check('while() looks at the second object', $out =~ /<mine>/, $out);
