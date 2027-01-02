@@ -8,6 +8,10 @@
 #include "config.h"
 #include "externs.h"
 
+#if defined(WINDOWS_FILES)
+#include <share.h>
+#endif // WINDOWS_FILES
+
 // Factory class declarations — internal to engine.so (no DCL_EXPORT).
 //
 class CLogFactory : public mux_IClassFactory
@@ -279,6 +283,21 @@ void log_type_and_name(dbref thing)
     return;
 }
 
+// Open a file of @log.  On Windows, mux_fopen() does not share the file, so a
+// line was lost whenever another program had it open: a backup, an editor, or
+// only something that asks for the size.
+//
+static bool open_log_shared(FILE **pFile, const UTF8 *filename, const UTF8 *mode)
+{
+#if defined(WINDOWS_FILES)
+    *pFile = _fsopen(reinterpret_cast<const char *>(filename),
+        reinterpret_cast<const char *>(mode), _SH_DENYNO);
+    return nullptr != *pFile;
+#else
+    return mux_fopen(pFile, filename, mode);
+#endif // WINDOWS_FILES
+}
+
 void do_log
 (
     dbref executor,
@@ -368,10 +387,10 @@ void do_log
     }
 
     FILE *hFile;
-    if (mux_fopen(&hFile, pFullName, T("r")))
+    if (open_log_shared(&hFile, pFullName, T("r")))
     {
         mux_fclose(hFile);
-        if (mux_fopen(&hFile, pFullName, T("a")))
+        if (open_log_shared(&hFile, pFullName, T("a")))
         {
             // Okay, at this point, the file exists.
             //
