@@ -218,6 +218,10 @@ void do_cheader(dbref player, UTF8 *channel, const UTF8 *header);
 //! @return struct channel pointer or nullptr if not found
 struct channel *select_channel(const UTF8 *channel_name);
 
+// The users of a channel, the newest arrival first.
+//
+std::vector<const comuser *> users_by_arrival(const struct channel *ch);
+
 //! \brief Locate player in the user list for the given channel
 //! \param ch - channel data to search
 //! \param player - dbref of the player to locate

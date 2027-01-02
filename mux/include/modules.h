@@ -588,7 +588,7 @@ const MUX_CID CID_Comsys                = UINT64_C(0x00000002C5A2F193);
 // IID bumped ..63D7 -> ..63D8 when GetRevision was added to the vtable
 // (#1191): a stale comsys_mod.so must fail discovery rather than be
 // called through a slot it does not implement (the #817 pattern).
-const MUX_IID IID_IComsysControl        = UINT64_C(0x000000028E4B63D9);
+const MUX_IID IID_IComsysControl        = UINT64_C(0x000000028E4B63DA);
 
 interface mux_IComsysControl : public mux_IUnknown
 {
@@ -652,6 +652,12 @@ public:
     // written.
     //
     virtual MUX_RESULT SaveAll(void) = 0;
+
+    // When somebody came to a channel: a larger number is later.  This is not
+    // in the database.
+    //
+    virtual MUX_RESULT GetArrival(const UTF8 *pChannel, dbref who,
+        uint64_t *pnArrival) = 0;
 };
 
 // Attribute read/write with built-in permission checks.

@@ -390,6 +390,20 @@ commands => sub {
     $out = ask($s, '@create Dying', '@ccreate Wake', '@cset/object Wake=Dying', 'addcom wk=Wake', '&MOGRIFY`MESSAGE Dying=[strcat(M,%1)]', 'wk one', '@destroy Dying', 'wk two');
     check('a channel whose object is destroyed', $out =~ /M\[Wake\] Wizard says, "one"/ && $out =~ /^\[Wake\] Wizard says, "two"/m, $out);
 
+    # Who sees a channel in softcode, and whom they see on it.
+    ask($s, '@pcreate Una=unapassword', '@pcreate Vic=vicpassword', '@pcreate Dim=dimpassword', '@set *Dim=DARK', '@ccreate Den',
+        '@create DenObj', '@cset/object Den=DenObj', '@cset/log Den=9', 'addcom den=Den');
+    my ($una, $vic, $dim) = map { login($_, lc($_) . 'password') } qw(Una Vic Dim);
+    ask($_, 'addcom den=Den') for $una, $dim;
+    ask($s, 'den psst');
+    $out = ask($s, 'think <[iter(cwho(Den,all),name(##))]> <[iter(cwho(Den),name(##))]> <[words(cwho(Den,on,1,1))]>');
+    check('cwho() lists everybody, the newest first', $out =~ /<Wizard Una Dim> <Dim Una Wizard> <1>/, $out);
+    my $ask = 'think <[crecall(Den)]> <[cusers(Den)]> <[chanusers(Den,,name)]> <[cstatus(Den,*Una)]> <[cstatus(Den,*Dim)]>';
+    $out = ask($una, $ask);
+    check('somebody on a private channel', $out =~ /<\[Den\] Wizard says, "psst"> <3> <Wizard Una> <On> <Off>/, $out);
+    $out = ask($vic, $ask);
+    check('somebody who is not on it', $out =~ /(?:<#-1 CHANNEL NOT FOUND> ?){5}/, $out);
+
     $out = ask($s, '@flag/remove nosuchflag');
     check('@flag/remove says that there is no such flag', $out =~ /flag not found/, $out);
 
