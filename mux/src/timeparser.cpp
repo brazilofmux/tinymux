@@ -1380,36 +1380,21 @@ static bool PD_GetFields(ALLFIELDS* paf, NodeList& nodes)
                         // Need to parse subsecond from string_view
                         unsigned short ms = 0, us = 0, ns = 0;
 
-                        // Convert this to use string_view and parse appropriately
-                        // This might need a separate implementation to work with string_view
-                        if (iter->tokenView.size() <= 7) {
-                            // Parse as decimal: convert to string and use standard function
-                            // or directly parse from the string_view
-                            char buff[8];
-                            size_t len = mux_min(iter->tokenView.size(), size_t(7));
-                            for (size_t i = 0; i < len; i++) {
-                                buff[i] = iter->tokenView[i];
-                            }
-                            buff[len] = '\0';
-
-                            // Simple parsing directly in this function
-                            long val = std::atol(buff);
-
-                            // Scale the value to get ms/us/ns parts
-                            size_t digits = len;
-                            if (digits >= 3) {
-                                ms = (val / 10000) % 1000;
-                                us = (val / 10) % 1000;
-                                ns = (val % 10) * 100;
-                            }
-                            else if (digits == 2) {
-                                ms = (val / 10) % 1000;
-                                us = (val % 10) * 100;
-                            }
-                            else if (digits == 1) {
-                                ms = val % 1000;
+                        // The digits are a fraction: .5 is the same as
+                        // .5000000.  Seven digits are 100ns.
+                        //
+                        int val = 0;
+                        for (size_t i = 0; i < 7; i++)
+                        {
+                            val *= 10;
+                            if (i < iter->tokenView.size())
+                            {
+                                val += iter->tokenView[i] - '0';
                             }
                         }
+                        ms = static_cast<unsigned short>(val / 10000);
+                        us = static_cast<unsigned short>((val / 10) % 1000);
+                        ns = static_cast<unsigned short>((val % 10) * 100);
 
                         paf->iMillisecondTime = ms;
                         paf->iMicrosecondTime = us;
