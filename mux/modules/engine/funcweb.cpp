@@ -751,7 +751,13 @@ static bool json_sql_exec(
                 sqlite3_column_text(pStmt, 0));
             if (pResult)
             {
-                safe_str(pResult, buff, bufc);
+                // A JSON string can hold any character as \uXXXX, also half
+                // of a surrogate pair and control characters.
+                //
+                LBuf text = LBuf_Src("json_sql_exec");
+                const size_t nResult = sqlite3_column_bytes(pStmt, 0);
+                safe_copy_buf(text, text_from_bytes(pResult, nResult, text,
+                    LBUF_SIZE), buff, bufc);
             }
         }
         sqlite3_finalize(pStmt);
@@ -775,6 +781,61 @@ static bool json_sql_exec(
     }
     sqlite3_finalize(pStmt);
     return false;
+}
+
+// Split the next value from a space-separated list of JSON values.  Spaces in
+// a string, an array, or an object belong to the value.
+//
+static UTF8 *json_split_value(UTF8 **ppList)
+{
+    UTF8 *pValue = *ppList;
+    UTF8 *p = pValue;
+    int  depth = 0;
+    bool bString = false;
+    for (; '\0' != *p; p++)
+    {
+        if (bString)
+        {
+            if (  '\\' == *p
+               && '\0' != p[1])
+            {
+                p++;
+            }
+            else if ('"' == *p)
+            {
+                bString = false;
+            }
+        }
+        else if ('"' == *p)
+        {
+            bString = true;
+        }
+        else if ('[' == *p || '{' == *p)
+        {
+            depth++;
+        }
+        else if (']' == *p || '}' == *p)
+        {
+            depth--;
+        }
+        else if (' ' == *p && depth <= 0)
+        {
+            break;
+        }
+    }
+
+    if ('\0' == *p)
+    {
+        *ppList = nullptr;
+        return pValue;
+    }
+    *p++ = '\0';
+    while (' ' == *p)
+    {
+        p++;
+    }
+    *ppList = p;
+    return pValue;
 }
 
 // json(<type>, <value>)
@@ -814,12 +875,19 @@ FUNCTION(fun_json)
         // Validate as JSON number via SQLite.
         //
         const UTF8 *args[1] = { pValue };
-        if (!json_sql_exec("SELECT json(?1)", args, 1, buff, bufc))
+        LBuf type = LBuf_Src("fun_json.type");
+        UTF8 *tp = type;
+        const bool bValid = json_sql_exec("SELECT json_type(?1)", args, 1,
+            type, &tp);
+        *tp = '\0';
+        if (  !bValid
+           || (  0 != mux_stricmp(type, T("integer"))
+              && 0 != mux_stricmp(type, T("real"))))
         {
-            // json_sql_exec already reported the error. But if the
-            // input wasn't JSON, try wrapping as a number directly.
-            // Reset buffer and try as bare number.
+            safe_str(S_("#-1 INVALID JSON"), buff, bufc);
+            return;
         }
+        json_sql_exec("SELECT json(?1)", args, 1, buff, bufc);
     }
     else if (0 == mux_stricmp(pType, T("boolean")))
     {
@@ -841,18 +909,11 @@ FUNCTION(fun_json)
         if (pList)
         {
             mux_strncpy(pList, pValue, LBUF_SIZE - 1);
-            SEP sep;
-            sep.n = 1;
-            sep.str[0] = ' ';
-            sep.str[1] = '\0';
-            UTF8 *pWord = trim_space_sep(pList, sep);
+            UTF8 *pWord = trim_space_sep(pList, sepSpace);
             bool bFirst = true;
             while (pWord && *pWord)
             {
-                // split_token NUL-terminates the element in place;
-                // next_token would leave the tail attached.
-                //
-                UTF8 *pElem = split_token(&pWord, sep);
+                UTF8 *pElem = json_split_value(&pWord);
 
                 if (!bFirst)
                 {
@@ -879,18 +940,11 @@ FUNCTION(fun_json)
         if (pList)
         {
             mux_strncpy(pList, pValue, LBUF_SIZE - 1);
-            SEP sep;
-            sep.n = 1;
-            sep.str[0] = ' ';
-            sep.str[1] = '\0';
-            UTF8 *pWord = trim_space_sep(pList, sep);
+            UTF8 *pWord = trim_space_sep(pList, sepSpace);
             bool bFirst = true;
             while (pWord && *pWord)
             {
-                // split_token NUL-terminates each token in place;
-                // next_token would leave the tail attached.
-                //
-                UTF8 *pKey = split_token(&pWord, sep);
+                UTF8 *pKey = json_split_value(&pWord);
                 if (!pWord || !*pWord)
                 {
                     // Odd number of elements — missing value.  Rewind only
@@ -901,7 +955,7 @@ FUNCTION(fun_json)
                     free_lbuf(pList);
                     return;
                 }
-                UTF8 *pVal = split_token(&pWord, sep);
+                UTF8 *pVal = json_split_value(&pWord);
 
                 if (!bFirst)
                 {
@@ -995,17 +1049,17 @@ FUNCTION(fun_json_query)
     }
     else if (0 == mux_stricmp(pOp, T("keys")))
     {
-        const UTF8 *args[1] = { pJson };
+        const UTF8 *args[2] = { pJson, pPath };
         json_sql_exec(
-            "SELECT group_concat(key, ' ') FROM json_each(?1)",
-            args, 1, buff, bufc);
+            "SELECT group_concat(key, ' ') FROM json_each(?1, ?2)",
+            args, 2, buff, bufc);
     }
     else if (0 == mux_stricmp(pOp, T("values")))
     {
-        const UTF8 *args[1] = { pJson };
+        const UTF8 *args[2] = { pJson, pPath };
         json_sql_exec(
-            "SELECT group_concat(value, ' ') FROM json_each(?1)",
-            args, 1, buff, bufc);
+            "SELECT group_concat(value, ' ') FROM json_each(?1, ?2)",
+            args, 2, buff, bufc);
     }
     else
     {

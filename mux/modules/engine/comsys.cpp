@@ -1414,7 +1414,10 @@ UTF8 *eval_channel_attr
     int nargs
 )
 {
-    if (!Good_obj(obj))
+    // Nothing can be evaluated on an object which waits for its destruction.
+    //
+    if (  !Good_obj(obj)
+       || Going(obj))
     {
         return nullptr;
     }

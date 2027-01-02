@@ -10850,7 +10850,12 @@ static FUNCTION(fun_printf)
             break;
         }
 
-        UTF8 cConv = *fmt++;
+        // The character after the modifiers can be any, and more than one byte.
+        //
+        const UTF8 *pConv = fmt;
+        const size_t nConv = utf8_FirstByte[*fmt];
+        const UTF8 cConv = *fmt;
+        fmt += nConv;
 
         if ('%' == cConv)
         {
@@ -10915,16 +10920,11 @@ static FUNCTION(fun_printf)
 
         case 'c':
             {
-                size_t d = utf8_FirstByte[*pArg];
-                if (d > 0 && *pArg)
-                {
-                    memcpy(valBuf, pArg, d);
-                    valBuf[d] = '\0';
-                }
-                else
-                {
-                    valBuf[0] = '\0';
-                }
+                // The first visible character, with its color.
+                //
+                const size_t n = co_mid_cluster(valBuf, pArg,
+                    strlen(reinterpret_cast<const char *>(pArg)), 0, 1);
+                valBuf[n] = '\0';
             }
             break;
 
@@ -10932,7 +10932,7 @@ static FUNCTION(fun_printf)
             // Unknown conversion — output literal.
             //
             safe_chr('%', buff, bufc);
-            safe_chr(cConv, buff, bufc);
+            safe_copy_buf(pConv, nConv, buff, bufc);
             continue;
         }
 
@@ -10950,10 +10950,7 @@ static FUNCTION(fun_printf)
                 unsigned char trunc[LBUF_SIZE];
                 size_t nOut = co_copy_columns(trunc, pv, pv + pvlen,
                                   static_cast<size_t>(nPrec));
-                size_t nMax = buff + (LBUF_SIZE-1) - *bufc;
-                if (nOut > nMax) nOut = nMax;
-                memcpy(*bufc, trunc, nOut);
-                *bufc += nOut;
+                safe_copy_buf(trunc, nOut, buff, bufc);
             }
             else
             {
@@ -11014,10 +11011,7 @@ static FUNCTION(fun_printf)
             // written whole.  Only a precision truncates, and it has already
             // been applied above.
             //
-            size_t nMax = buff + (LBUF_SIZE-1) - *bufc;
-            if (truncLen > nMax) truncLen = nMax;
-            memcpy(*bufc, pOutput, truncLen);
-            *bufc += truncLen;
+            safe_copy_buf(pOutput, truncLen, buff, bufc);
             continue;
         }
 
@@ -11049,10 +11043,7 @@ static FUNCTION(fun_printf)
         // Value.
         //
         {
-            size_t nMax = buff + (LBUF_SIZE-1) - *bufc;
-            if (truncLen > nMax) truncLen = nMax;
-            memcpy(*bufc, pOutput, truncLen);
-            *bufc += truncLen;
+            safe_copy_buf(pOutput, truncLen, buff, bufc);
         }
 
         // Trailing padding.
@@ -13816,9 +13807,12 @@ static FUNCTION(fun_lua)
         return;
     }
 
-    // Parse obj/attr from first argument.
+    // Parse obj/attr from a copy of the first argument.  Compiled code uses
+    // its arguments again.
     //
-    UTF8 *pSlash = (UTF8 *)strchr((const char *)fargs[0], '/');
+    LBuf what = LBuf_Src("fun_lua.what");
+    mux_strncpy(what, fargs[0], LBUF_SIZE - 1);
+    UTF8 *pSlash = reinterpret_cast<UTF8 *>(strchr(reinterpret_cast<char *>(what.get()), '/'));
     if (nullptr == pSlash)
     {
         safe_str(S_("#-1 NO ATTRIBUTE SPECIFIED"), buff, bufc);
@@ -13829,10 +13823,10 @@ static FUNCTION(fun_lua)
 
     // Resolve the object.
     //
-    dbref obj = lookup_player(executor, fargs[0], true);
+    dbref obj = lookup_player(executor, what, true);
     if (NOTHING == obj)
     {
-        init_match(executor, fargs[0], NOTYPE);
+        init_match(executor, what, NOTYPE);
         match_everything(MAT_EXIT_PARENTS);
         obj = match_result();
     }

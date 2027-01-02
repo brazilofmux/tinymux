@@ -291,10 +291,33 @@
       )=
   {
     @log smoke=TC010: all-zero fraction digits drop the dot. Succeeded.;
-    @trig me/tr.done
+    @trig me/tr.tc011
   },
   {
     @log smoke=TC010: all-zero fraction digits drop the dot. Failed (cs=[convsecs(1.004,utc,2)] ct=[convtime(Thu Jan 01 00:00:01.004 1970,utc,2)] cs5=[convsecs(1.5,utc,2)] ct3=[convtime(Thu Jan 01 00:00:01.004 1970,utc,3)]).;
+    @trig me/tr.tc011
+  }
+-
+#
+# Test Case #11 - Names of time zones, fractions of a second, and week 53.
+#
+&tr.tc011 test_convtime_fn=
+  @if cand(
+        strmatch(
+          iter(UTC HST AKST AKDT PST PDT MST MDT CST CDT EST EDT AST ADT BST IST CET CEST EET EEST AEST,
+            div(sub(convtime(2023-07-01T00:00:00 ##,utc),convtime(2023-07-01T00:00:00,utc)),3600)),
+          0 10 9 8 8 7 7 6 6 5 5 4 4 3 -1 -1 -1 -2 -2 -3 -10),
+        strmatch(convtime(2023-01-01T00:00:00.5Z,utc,7), 1672531200.5),
+        strmatch(convtime(2023-01-01T00:00:00.123Z,utc,7), 1672531200.123),
+        strmatch(convtime(2020W53-7T00:00:00,utc), 1609632000),
+        strmatch(convtime(2023W53-1T00:00:00,utc), #-1 *)
+      )=
+  {
+    @log smoke=TC011: zones, fractions, and week 53. Succeeded.;
+    @trig me/tr.done
+  },
+  {
+    @log smoke=TC011: zones, fractions, and week 53. Failed (edt=[convtime(2023-07-01T00:00:00 EDT,utc)] .5=[convtime(2023-01-01T00:00:00.5Z,utc,7)] w53=[convtime(2023W53-1T00:00:00,utc)]).;
     @trig me/tr.done
   }
 -
