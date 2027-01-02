@@ -42,6 +42,8 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
    disabled in the configuration, and those that a sandbox around it forbids.
  - `sandbox()` also took functions away from locks and global functions of other
    players.  With `hasflag()` blocked, a lock could let the wrong player pass.
+ - `posn()` with an empty pattern counted up to its number, for example
+   `posn(,abc,4000000000)`, and hung the server.
  - `decode64()`, `url_unescape()`, `garble()` and Lua could make text that is not
    valid, and the list functions never ended on it.  Any player could hang the
    server.  Such bytes now become the character U+FFFD, and control characters

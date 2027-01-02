@@ -4899,8 +4899,11 @@ static FUNCTION(fun_posn)
     size_t nStr = strlen(reinterpret_cast<const char *>(pStr));
 
     int64_t iN = mux_atoi64(fargs[2]);
-    if (iN < 1)
+    if (  iN < 1
+       || 0 == nPat)
     {
+        // As in pos(), an empty pattern is not found.
+        //
         safe_nothing(buff, bufc);
         return;
     }
@@ -4909,7 +4912,7 @@ static FUNCTION(fun_posn)
     size_t nRemain = nStr;
     const unsigned char *pe = pStr + nStr;
 
-    for (int i = 0; i < iN; i++)
+    for (int64_t i = 0; i < iN; i++)
     {
         const unsigned char *match = co_search(pCur, nRemain, pPat, nPat);
         if (nullptr == match)
@@ -4940,6 +4943,10 @@ static FUNCTION(fun_posn)
             else if (ch < 0xF0)  cplen = 3;
             else                 cplen = 4;
             pNext += cplen;
+        }
+        if (pe <= pNext)
+        {
+            break;
         }
         nRemain = static_cast<size_t>(pe - pNext);
         pCur = pNext;

@@ -353,6 +353,9 @@ commands => sub {
         'think <[u(me/LEN)]> <[setq(0,5)][u(me/DEF)]> <[default(me/NOPE,iter(1 2,##|##))]> <[if(strlen(get(me/NOPE)),a,%q0)]> <[if(strlen(get(me/NOPE)),a,x[{y z}])]>');
     check('a branch in a branch', $out =~ /<c> <5d> <1\|1 2\|2> <5> <xy z>/, $out);
 
+    $out = ask($s, 'think <[posn(,abc,4000000000)] [posn(a,banana,4000000000)] [posn(a,banana,3)]>');
+    check('posn() with an empty pattern', $out =~ /<#-1 #-1 6>/, $out);
+
     # A long topic went past the end of a buffer.
     $out = ask($s, '&HELP_ONE me=text', 'think D=[dynhelp(me,repeat(x,3000))].[dynhelp(me,x,repeat(x,3000))].[dynhelp(me,on)]');
     check('dynhelp() takes a long topic', $out =~ /D=#-1 NO SUCH TOPIC\.#-1 NO SUCH TOPIC\.text/, $out);
