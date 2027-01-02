@@ -1879,6 +1879,11 @@ void GanlAdapter::run_main_loop() {
 #endif
 
     while (!mudstate.shutdown_flag) {
+        process_signals();
+        if (mudstate.shutdown_flag) {
+            break;
+        }
+
         int timeout_ms = 100; // Default timeout for processEvents
 
         // Calculate minimum timeout based on scheduled tasks

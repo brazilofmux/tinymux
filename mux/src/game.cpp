@@ -1655,6 +1655,7 @@ static void dump_database(void)
             // child exits.
             //
             alarm_clock.sleep(time_1s);
+            process_signals();
         }
     }
     mudstate.dumping = true;
@@ -1847,7 +1848,7 @@ void fork_and_dump(int key)
                 // At the this point, we can be sure, however, there's
                 // nothing much left to do.
                 //
-                // See SIGCHLD handler in bsd.cpp.
+                // See SIGCHLD in signals.cpp.
                 //
                 mudstate.dumper = 0;
                 mudstate.dumped = 0;

@@ -426,6 +426,44 @@ telnet => sub {
     check('the second variable of a client', $out =~ /site=joeuser\@/, $out);
 },
 
+signals => sub {
+    # A signal may come at any time, also while the server holds a lock.
+    my $s = login('#1', 'potrzebie');
+    my $sender = fork();
+    die $! unless defined $sender;
+    if (0 == $sender) {
+        my $end = time + 8;
+        while (time < $end) {
+            kill('USR2', $pid);
+            select(undef, undef, undef, 0.0002);
+        }
+        POSIX::_exit(0);
+    }
+    my ($out, $ok, $end) = ('', 1, time + 6);
+    while ($ok && time < $end) {
+        $out = ask($s, 'think T=[words(iter(lnum(400),convsecs(secs())))]');
+        $ok = $out =~ /T=1600/;
+    }
+    check('signals while the time is looked up', $ok, $out);
+    waitpid($sender, 0);
+
+    kill('HUP', $pid);
+    $out = ask($s, 'think still=[add(1,1)]');
+    check('a dump by signal', $out =~ /still=2/, $out);
+
+    print $s "think last\n";
+    until_text($s, qr/last/);
+    kill('TERM', $pid);
+    $out = until_text($s, qr/never there/);
+    check('SIGTERM: the players are told', $out =~ /Caught signal SIGTERM/, $out);
+    my $gone = 0;
+    for (1 .. 100) {
+        last if $gone = !alive();
+        select(undef, undef, undef, 0.1);
+    }
+    check('SIGTERM: the server ends', $gone);
+},
+
 crash => sub {
     my $s = login('#1', 'potrzebie');
     my $min = '-9223372036854775808,-1';

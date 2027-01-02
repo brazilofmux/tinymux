@@ -233,6 +233,7 @@ extern bool dump_restart_db(void);
 
 extern void build_signal_names_table();
 extern void set_signals();
+extern void process_signals();
 
 // From netcommon.cpp
 //
