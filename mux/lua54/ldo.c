@@ -88,6 +88,23 @@ struct lua_longjmp {
 };
 
 
+/*
+** TinyMUX: set the place where errors go, and return the previous one.  The
+** host takes it away while it works outside of a protected call, so that
+** nothing jumps across its own frames.
+*/
+LUA_API void *lua_swaperrorjmp (lua_State *L, void *jmp) {
+  void *previous = L->errorJmp;
+  L->errorJmp = (struct lua_longjmp *)jmp;
+  return previous;
+}
+
+
+LUA_API int lua_isprotected (lua_State *L) {
+  return L->errorJmp != NULL;
+}
+
+
 void luaD_seterrorobj (lua_State *L, int errcode, StkId oldtop) {
   switch (errcode) {
     case LUA_ERRMEM: {  /* memory error? */

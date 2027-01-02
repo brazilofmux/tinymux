@@ -1040,12 +1040,8 @@ static uint64_t fp_intrinsic_addr(const char *blob_sym) {
 // Produces a linear sequence of HIR instructions from the AST.
 // Constant folding and native arithmetic decisions happen here.
 //
-// %q register tracking (M2):
-//   For single-block programs, setq/setr/r are handled at compile
-//   time via the qreg[] array.  Each entry tracks the HIR instruction
-//   index currently holding that register's value.
-//   For multi-block programs (M4+), STORE_Q/LOAD_Q instructions
-//   are emitted and SSA construction promotes them.
+// %q registers are read and written at run time.  Which setq() was the last
+// one can depend on a branch.
 // ===============================================================
 
 // Iter context: set during body lowering so AST_SUBST nodes (## / #@)
@@ -1084,33 +1080,18 @@ private:
     size_t m_saved;
 };
 
-// Compile-time %q register tracking.
-static int qreg[HIR_NUM_QREGS];
-static bool qreg_used;  // true if any setq/setr/r was seen
-
 // True in text where no function call is recognised: in braces, and after a
 // comma that is text.  Square brackets end it.
 //
 static bool s_literal_calls = false;
 
-void qreg_init() {
-    for (int i = 0; i < HIR_NUM_QREGS; i++) qreg[i] = -1;
-    qreg_used = false;
+void hir_lower_init() {
     // Defensive per-compile reset (#2170): the iter context is pushed and
     // popped in balanced pairs during lowering, but a stale entry from an
     // aborted compile must never leak ## / %iN resolution into the next.
     iter_ctx_stack.clear();
     iter_text_level = 0;
     s_literal_calls = false;
-}
-
-// Invalidate compile-time %q tracking after emitting an ECALL whose
-// callee may mutate mudstate.global_regs (u()/ufuns, edefault, any
-// opaque host function).  Subsequent tracked r(n) reads then fall back
-// to the ECALL fun_r path, which reads the authoritative global_regs
-// (docs/plan-jit-evalbracket-lift.md, Phase 3).
-static void qreg_clobber() {
-    for (int i = 0; i < HIR_NUM_QREGS; i++) qreg[i] = -1;
 }
 
 // Single choke point for runtime %q register reads (#996 step 2).
@@ -1209,7 +1190,7 @@ static constexpr int MAX_INLINE_DEPTH = 3;
 
 // Materialize a scope-body result that is a raw reference into
 // RESTORABLE guest state (#2183).  A body of exactly one substitution
-// (%!, %0, %+, cold-tracked %q0) lowers to an emit_sref — a lazy
+// (%!, %0, %+, %q0) lowers to an emit_sref — a lazy
 // address whose bytes are only read when a consumer copies them, and
 // for a scope's result value that consumer is the merge PHI's edge
 // copy or the caller's STRCAT, both of which execute AFTER the scope's
@@ -1689,7 +1670,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
     }
 
     // ---------------------------------------------------------------
-    // %q register operations (compile-time tracking for single block).
+    // %q register operations.
     // ---------------------------------------------------------------
 
     // Uppercase name for comparison.
@@ -1717,22 +1698,6 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
             uint64_t addr = rc.pool_str("");
             return h.emit_sconst(addr, "");
         }
-    }
-
-    // r(n) — read %q register.
-    // Only single-char register names (0-9, a-z via mux_RegisterSet);
-    // multi-char / named registers fall through to ECALL (#1054).
-    if (fname == "R" && node->children.size() == 1) {
-        const ASTNode *arg0 = node->children[0].get();
-        if (arg0->type == AST_LITERAL && arg0->text.size() == 1) {
-            int rn = mux_RegisterSet[
-                static_cast<unsigned char>(arg0->text[0])];
-            if (rn >= 0 && rn < HIR_NUM_QREGS && qreg[rn] >= 0) {
-                qreg_used = true;
-                return qreg[rn];
-            }
-        }
-        // Fall through to ECALL if register number unknown or not set.
     }
 
     // itext(K) / inum(K) with a constant K naming a level in THIS program
@@ -1771,8 +1736,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
     // setq(n, value) — set %q register, return empty string.
     // Match letq: require a single-char register name via mux_RegisterSet
     // so multi-char literals (e.g. "10") do not take only the first
-    // character (#1054).  Letter regs a-z still emit SETQ_SYNC; only
-    // slots in [0, HIR_NUM_QREGS) are tracked for compile-time r(n).
+    // character (#1054).
     if (fname == "SETQ" && node->children.size() == 2) {
         const ASTNode *arg0 = node->children[0].get();
         if (arg0->type == AST_LITERAL && arg0->text.size() == 1) {
@@ -1780,11 +1744,6 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
                 static_cast<unsigned char>(arg0->text[0])];
             if (rn >= 0 && rn < MAX_GLOBAL_REGS) {
                 int val = hir_lower_argument(h, rc, node->children[1].get());
-                if (rn < HIR_NUM_QREGS) {
-                    qreg[rn] = val;
-                    qreg_used = true;
-                }
-
                 // Emit write-through: sync to SUBST slot + mudstate.
                 int sval = val;
                 if (h.ty[sval] == TY_INT) {
@@ -1811,11 +1770,6 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
                 static_cast<unsigned char>(arg0->text[0])];
             if (rn >= 0 && rn < MAX_GLOBAL_REGS) {
                 int val = hir_lower_argument(h, rc, node->children[1].get());
-                if (rn < HIR_NUM_QREGS) {
-                    qreg[rn] = val;
-                    qreg_used = true;
-                }
-
                 // Emit write-through: sync to SUBST slot + mudstate.
                 int sval = val;
                 if (h.ty[sval] == TY_INT) {
@@ -3324,9 +3278,6 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
                 int mvals[2] = { fb_res, in_res };
                 int phi = h.emit_phi(TY_STRING, -1, mblocks, mvals, 2);
 
-                // The body may setq; like non-local u(), mutations leak
-                // by design and which path ran is a runtime fact.
-                qreg_clobber();
                 h.needs_jit = true;
                 return phi;
             }
@@ -3740,7 +3691,6 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
                 int mvals[2] = { fb_res, in_res };
                 int phi = h.emit_phi(TY_STRING, -1, mblocks, mvals, 2);
 
-                qreg_clobber();
                 h.needs_jit = true;
                 return phi;
             }
@@ -4173,7 +4123,6 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
                 int mvals[2] = { fb_res, in_res };
                 int phi = h.emit_phi(TY_STRING, -1, mblocks, mvals, 2);
 
-                qreg_clobber();
                 h.needs_jit = true;
                 return phi;
             }
@@ -4470,20 +4419,12 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
 
                         // ULOCAL: save qregs.
                         int qreg_handle = -1;
-                        int saved_qreg[HIR_NUM_QREGS];
                         if (is_local)
                         {
                             int save_q = engine_api_lookup("_SAVE_QREGS");
                             qreg_handle = h.emit_call(TY_STRING,
                                 save_q, nullptr, 0);
                             h.ecalls++;
-
-                            // Snapshot compile-time %q tracking: body
-                            // setq/setr are reverted by the runtime
-                            // restore, so post-scope r(n) reads must
-                            // resolve to the pre-scope SSA values
-                            // (docs/plan-jit-evalbracket-lift.md, Ph 2).
-                            memcpy(saved_qreg, qreg, sizeof(qreg));
                         }
 
                         // Inline the body AST.
@@ -4510,10 +4451,6 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
                             int rqargs[1] = { qreg_handle };
                             h.emit_call(TY_STRING, restore_q, rqargs, 1);
                             h.ecalls++;
-                        }
-                        if (is_local)
-                        {
-                            memcpy(qreg, saved_qreg, sizeof(qreg));
                         }
 
                         // Restore CARGS.
@@ -4586,16 +4523,6 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
                         int phi = h.emit_phi(TY_STRING, -1,
                                              blocks, vals, 2);
 
-                        // Non-local u(): register mutations leak by
-                        // design, but WHICH mutations depends on the
-                        // runtime path (inline body vs fun_u
-                        // fallback), so tracked values lowered along
-                        // the inline path are not valid post-merge.
-                        // (ulocal restores registers on both paths;
-                        // its snapshot restore above handles it.)
-                        if (!is_local) {
-                            qreg_clobber();
-                        }
                         return phi;
                 }
             }
@@ -4650,27 +4577,10 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
         h.ecalls++;
         h.needs_jit = true;
 
-        // Snapshot compile-time %q tracking around the scope: the
-        // assignments below and any body setq/setr are reverted by the
-        // runtime restore, so post-scope r(n) reads must resolve to
-        // the pre-scope SSA values
-        // (docs/plan-jit-evalbracket-lift.md, Phase 2).
-        int saved_qreg[HIR_NUM_QREGS];
-        memcpy(saved_qreg, qreg, sizeof(qreg));
-
         // Evaluate and assign each value.
         for (int i = 0; i < npairs; i++) {
             int val = hir_lower_argument(h, rc,
                 node->children[i * 2 + 1].get());
-
-            // Track the assignment so r(n) reads inside the body see
-            // the letq-bound value, not a stale pre-letq one (mirrors
-            // the setq lowering; slots > digit range are never read
-            // via tracked r(n), so the guard is just bounds safety).
-            if (regnums[i] < HIR_NUM_QREGS) {
-                qreg[regnums[i]] = val;
-                qreg_used = true;
-            }
 
             // Convert to string for SETQ_SYNC if needed.
             int sval = val;
@@ -4695,8 +4605,6 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
         int rqargs[1] = { save_handle };
         h.emit_call(TY_STRING, restore_idx, rqargs, 1);
         h.ecalls++;
-
-        memcpy(qreg, saved_qreg, sizeof(qreg));
 
         return body_result;
     }
@@ -4733,11 +4641,6 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
         int lookup_result = h.emit_call(TY_STRING, helper_idx, hargs, 1);
         h.ecalls++;
         h.needs_jit = true;
-        if (is_edefault) {
-            // _EDEFAULT_GET evaluates the attribute body, which may
-            // setq — invalidate compile-time %q tracking.
-            qreg_clobber();
-        }
 
         // Check if result is non-empty: strlen(result) > 0.
         int len = h.emit(HIR_STRCMP, TY_INT, lookup_result,
@@ -4792,13 +4695,6 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
         h.ecalls++;
         h.needs_jit = true;
 
-        // Snapshot compile-time %q tracking: body setq/setr update
-        // qreg[], but the runtime restore reverts the registers, so
-        // post-scope r(n) reads must resolve to the pre-scope SSA
-        // values (docs/plan-jit-evalbracket-lift.md, Phase 2).
-        int saved_qreg[HIR_NUM_QREGS];
-        memcpy(saved_qreg, qreg, sizeof(qreg));
-
         int body_result = hir_lower_trimmed(h, rc,
             node->children[0].get());
 
@@ -4810,8 +4706,6 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
         int rqargs[1] = { save_handle };
         h.emit_call(TY_STRING, restore_idx, rqargs, 1);
         h.ecalls++;
-
-        memcpy(qreg, saved_qreg, sizeof(qreg));
 
         return body_result;
     }
@@ -5770,10 +5664,6 @@ general_lowering:
         h.tier2_calls++;
     } else {
         h.ecalls++;
-        // Host ECALL: the callee may mutate global registers (u(),
-        // regmatch(), any ufun) — invalidate compile-time %q tracking.
-        // Tier2 wrappers above are pure string/math and skip this.
-        qreg_clobber();
     }
     if (returns_int(upper)) {
         h.known_int[i] = true;

@@ -353,6 +353,14 @@ commands => sub {
         'think <[u(me/LEN)]> <[setq(0,5)][u(me/DEF)]> <[default(me/NOPE,iter(1 2,##|##))]> <[if(strlen(get(me/NOPE)),a,%q0)]> <[if(strlen(get(me/NOPE)),a,x[{y z}])]>');
     check('a branch in a branch', $out =~ /<c> <5d> <1\|1 2\|2> <5> <xy z>/, $out);
 
+    # A register that is set in a branch which does not run.
+    $out = ask($s, '&REG me=[setq(1,zy)][if(strlen(%0),setq(1,no),x)][r(1)] [setq(1,7)][case(0,1,setq(1,no),y)][add(r(1),1)]', 'think <[u(me/REG)]> <[letq(1,a,[if(strlen(%0),setq(1,no))][r(1)])]>');
+    check('r() after a setq() in a branch', $out =~ /<xzy y8> <a>/, $out);
+
+    # A function must not change its arguments: a loop uses them again.
+    $out = ask($s, '&LUA me=return mux.args[1]', 'think <[iter(a b c,lua(me/LUA,##))]>');
+    check('lua() in a loop', $out =~ /<a b c>/ || $out =~ /LUA MODULE NOT LOADED/, $out);
+
     $out = ask($s, 'think <[posn(,abc,4000000000)] [posn(a,banana,4000000000)] [posn(a,banana,3)]>');
     check('posn() with an empty pattern', $out =~ /<#-1 #-1 6>/, $out);
 
@@ -367,6 +375,20 @@ commands => sub {
     # The same from Lua, and Lua has the whole buffer.
     $out = ask($s, '&B me=return string.char(255,195)', '&L me=return string.rep("x",30000)', 'think L=[strlen(shuffle(lua(me/B)))] [strlen(lua(me/L))]');
     check('text from Lua is valid and complete', $out =~ /L=2 30000/ || $out =~ /LUA MODULE NOT LOADED/, $out);
+
+    # JSON can hold any character, and half a one.
+    $out = ask($s, '&J me={"a":"\\ud800\\ud800 q","b":"x\\u001b[2Jy","c":{"d":1,"e":[1,"x y"]}}', 'think J=[strlen(shuffle(json_query(get(me/J),get,$.a)))] [json_query(get(me/J),get,$.b)] [json_query(get(me/J),keys,$.c)] [json_query(get(me/J),size,$.c.e)]');
+    check('text from JSON is valid', $out =~ /J=8 x\[2Jy d e 2/, $out);
+    $out = ask($s, 'think A=[json(array,"Hello World" 2 {"a b": 1} [lit([1, 2])])] [json(object,"a b" "c d")] [json(number,-1.5e3)] [json(number,"x")]');
+    check('json() keeps a value in one piece', $out =~ /A=\["Hello World",2,\{?"a b": 1\}?,\[1, 2\]\] \{"a b":"c d"\} -1\.5e3 #-1 INVALID JSON/, $out);
+
+    # The character after the percent sign can be longer than one byte.
+    $out = ask($s, 'think <[printf(%%[chr(26085)]x,1)]> <[strlen(printf(%%5[ansi(r,d)],5))]> <[printf(%%3c|,[ansi(r,xyz)])]>');
+    check('printf() and characters of more than one byte', $out =~ /<%[^<>]+x> <2> <  x\|>/, $out);
+
+    # A destroyed channel object does not speak for the channel.
+    $out = ask($s, '@create Dying', '@ccreate Wake', '@cset/object Wake=Dying', 'addcom wk=Wake', '&MOGRIFY`MESSAGE Dying=[strcat(M,%1)]', 'wk one', '@destroy Dying', 'wk two');
+    check('a channel whose object is destroyed', $out =~ /M\[Wake\] Wizard says, "one"/ && $out =~ /^\[Wake\] Wizard says, "two"/m, $out);
 
     $out = ask($s, '@flag/remove nosuchflag');
     check('@flag/remove says that there is no such flag', $out =~ /flag not found/, $out);
@@ -1065,6 +1087,57 @@ panic => sub {
 },
 
 storage => \&storage,
+'lua' => sub {
+    my $s = login('#1', 'potrzebie');
+    my $out = ask($s, '&A me=return 42', 'think L=[lua(me/A)]');
+    if ($out !~ /L=42/) {
+        print "# no Lua here: $out\n";
+        return;
+    }
+
+    # What is over its limits ends, whatever it does to catch the error.
+    my %endless = (
+        'pcall()' => 'while true do pcall(function() while true do end end) end',
+        'xpcall()' => 'xpcall(function() while true do end end,function() while true do end end) return 1',
+        'a coroutine' => 'local function f() while true do coroutine.resume(coroutine.create(f)) end end f()',
+        '__close' => 'while true do pcall(function() local x <close> = setmetatable({},{__close=function() while true do end end}) error("x") end) end',
+        'table.move()' => 'table.move({},1,1e15,2,{}) return 1',
+        'table.insert()' => 'table.insert(setmetatable({},{__len=function() return 1e15 end}),1,5) return 1',
+        'a pattern' => 'while true do pcall(string.find,string.rep("a",32),string.rep("a?",32)..string.rep("a",33)) end',
+        'Lua in Lua' => 'while true do pcall(mux.eval,"lua(me/PC)") end',
+    );
+    ask($s, "&PC me=$endless{'pcall()'}");
+    for my $how (sort keys %endless) {
+        $out = ask($s, "&E me=$endless{$how}", 'think E=[lua(me/E)]');
+        check("$how does not get around the limits of Lua", $out =~ /E=#-1 LUA ERROR: .*instruction limit exceeded/ && alive(), $out);
+    }
+    $out = ask($s, '&G me=for i=1,20000 do setmetatable({},{__gc=function() while true do end end}) end return 1', 'think G=[lua(me/G)]', 'think R=[strlen(lua(me/R))]');
+    check('Lua has no finalizers', $out =~ /G=#-1 LUA ERROR: .*__gc is not available/, $out);
+
+    $out = ask($s, '&P me=local ok,e=pcall(error,"x") return tostring(ok)..e..select(2,xpcall(error,function(m) return "<"..m..">" end,"y"))',
+        '&C me=local c=coroutine.wrap(function(a) local ok,b=pcall(coroutine.yield,a+1) return b*2 end) return c(1)..","..c(5)',
+        '&M me=return setmetatable({},{__index=function(t,k) return k.."!" end}).hi', 'think P=[lua(me/P)] [lua(me/C)] [lua(me/M)]');
+    check('the functions of Lua which catch errors', $out =~ /P=falsex<y> 2,10 hi!/, $out);
+
+    # Every script has its own globals: another one may run as a wizard.
+    ask($s, '@pcreate Lou=loupassword', '&N me=return mux.name(1)..string.upper("ok")..tostring(7)..("x"):upper()..tostring(foo)');
+    my $lou = login('Lou', 'loupassword');
+    $out = ask($lou, '&X me=foo=1 mux.name=function() return "MINE" end string.upper=mux.name tostring=mux.name return mux.name()..foo', 'think X=[lua(me/X)]',
+        '&Y me=getmetatable("").__index=function() return function() return "MINE" end end return 1', 'think Y=[lua(me/Y)]', '&Z me=setmetatable(_G,{}) return 1', 'think Z=[lua(me/Z)]');
+    check('a script can change its own globals', $out =~ /X=MINE1/ && $out =~ /Y=#-1/ && $out =~ /Z=#-1/, $out);
+    $out = ask($s, 'think N=[lua(me/N)]');
+    check('a script does not change the globals of another', $out =~ /N=WizardOK7Xnil/, $out);
+
+    # Nor does it leave its memory full.
+    ask($lou, '&H me=local function f() while true do hog={hog} end end pcall(f) return 1', 'think [lua(me/H)]');
+    $out = ask($s, 'think N=[lua(me/N)]');
+    check('a script does not leave the memory of Lua full', $out =~ /N=WizardOK7Xnil/, $out);
+
+    $out = ask($s, '&I me=x=1 local r=mux.eval("lua(me/I2)") return x..r..mux.args[1]', '&I2 me=x=2 return tostring(x)..#mux.args', 'think I=[lua(me/I,a)]');
+    check('a script in a script', $out =~ /I=120a/, $out);
+    close $lou if $lou;
+},
+
 'routes' => sub {
     my $s = login('#1', 'potrzebie');
     my %n;

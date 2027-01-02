@@ -472,6 +472,10 @@ LUA_API int (lua_gethookcount) (lua_State *L);
 
 LUA_API int (lua_setcstacklimit) (lua_State *L, unsigned int limit);
 
+/* TinyMUX: see ldo.c */
+LUA_API void *(lua_swaperrorjmp) (lua_State *L, void *jmp);
+LUA_API int (lua_isprotected) (lua_State *L);
+
 struct lua_Debug {
   int event;
   const char *name;	/* (n) */

@@ -281,11 +281,13 @@ def main():
             # result.  That is exactly what #1602 got wrong.
             t0 = time.monotonic()
             sendline(wiz, "@pemit me=P<[lua(me/CPUPAT)]>")
-            buf = read_for(wiz, CPU_LIMITED, ABORT_WAIT)
+            buf = read_for(wiz, "limit exceeded", ABORT_WAIT)
             elapsed = time.monotonic() - t0
-            check(CPU_LIMITED in buf,
+            # The steps of a pattern count toward the instruction limit, which
+            # is usually reached first.
+            check("limit exceeded" in buf or CPU_LIMITED in buf,
                   "a runaway Lua pattern is stopped by the 1s budget",
-                  "no CPU-limited answer within %.1fs" % elapsed)
+                  "no answer within %.1fs" % elapsed)
 
             check(elapsed < 6.0,
                   "the Lua stop happens on the budget, not on completion",

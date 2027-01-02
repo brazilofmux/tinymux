@@ -79,7 +79,6 @@ private:
     //
     size_t m_nMemUsed;
     size_t m_nMemPeak;
-    bool   m_bMemExceeded;
 
     // Wall-clock abort (#1591).  Set by InsnCountHook (VM instructions) or
     // MatchInterrupt (inside the pattern matcher, where the count hook cannot
@@ -94,6 +93,13 @@ private:
     // m_nInsnLimit so the instruction limit keeps its old meaning.
     int    m_nInsnPoll;
     int    m_nInsnUsed;
+
+    // The run is over its limits.  Nothing in Lua may catch this: see
+    // StopRun().  m_nRunDepth counts runs inside of runs, which share the
+    // limits of the first.
+    //
+    bool   m_bStopped;
+    int    m_nRunDepth;
 
     // Execution statistics.
     //
@@ -130,6 +136,17 @@ private:
         UTF8 *pResult, size_t nResultMax, size_t *pnResultLen);
 
     static void InsnCountHook(lua_State *L, lua_Debug *ar);
+
+    friend class CLuaRun;
+    static CLuaMod *FromState(lua_State *L);
+    static void StopRun(lua_State *L);
+    static void RethrowStop(lua_State *L);
+    static void WorkHook(lua_State *L, size_t n);
+    static int  CatcherDone(lua_State *L, int status, lua_KContext ctx);
+    static int  Catcher(lua_State *L);
+    static int  XpcallHandler(lua_State *L);
+    static int  Xpcall(lua_State *L);
+    void WrapFunction(const char *pTable, const char *pName, lua_CFunction fn);
 
     // The C-function half of the same budget (#1591).  InsnCountHook cannot
     // fire inside string.find, so lstrlib.c calls this instead; a static

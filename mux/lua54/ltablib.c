@@ -58,6 +58,20 @@ static void checktab (lua_State *L, int arg, int what) {
 }
 
 
+/*
+** TinyMUX: with a '__len' metamethod, or with the limits of table.move(),
+** these loops can be as long as the script likes, and the count hook does not
+** fire in them.
+*/
+extern void (*lua_work_hook) (lua_State *L, size_t n);
+
+static void checkwork (lua_State *L) {
+  static unsigned int steps = 0;
+  if (l_unlikely((++steps & 0x3Fu) == 0) && lua_work_hook != NULL)
+    lua_work_hook(L, 1);
+}
+
+
 static int tinsert (lua_State *L) {
   lua_Integer pos;  /* where to insert new element */
   lua_Integer e = aux_getn(L, 1, TAB_RW);
@@ -74,6 +88,7 @@ static int tinsert (lua_State *L) {
       luaL_argcheck(L, (lua_Unsigned)pos - 1u < (lua_Unsigned)e, 2,
                        "position out of bounds");
       for (i = e; i > pos; i--) {  /* move up elements */
+        checkwork(L);
         lua_geti(L, 1, i - 1);
         lua_seti(L, 1, i);  /* t[i] = t[i - 1] */
       }
@@ -97,6 +112,7 @@ static int tremove (lua_State *L) {
                      "position out of bounds");
   lua_geti(L, 1, pos);  /* result = t[pos] */
   for ( ; pos < size; pos++) {
+    checkwork(L);
     lua_geti(L, 1, pos + 1);
     lua_seti(L, 1, pos);  /* t[pos] = t[pos + 1] */
   }
@@ -128,12 +144,14 @@ static int tmove (lua_State *L) {
                   "destination wrap around");
     if (t > e || t <= f || (tt != 1 && !lua_compare(L, 1, tt, LUA_OPEQ))) {
       for (i = 0; i < n; i++) {
+        checkwork(L);
         lua_geti(L, 1, f + i);
         lua_seti(L, tt, t + i);
       }
     }
     else {
       for (i = n - 1; i >= 0; i--) {
+        checkwork(L);
         lua_geti(L, 1, f + i);
         lua_seti(L, tt, t + i);
       }
@@ -273,6 +291,7 @@ static void set2 (lua_State *L, IdxT i, IdxT j) {
 ** index 'b' (according to the order of the sort).
 */
 static int sort_comp (lua_State *L, int a, int b) {
+  checkwork(L);
   if (lua_isnil(L, 2))  /* no function? */
     return lua_compare(L, a, b, LUA_OPLT);  /* a < b */
   else {  /* function */

@@ -743,7 +743,7 @@ struct eval_ctx {
 struct ASTNode;
 int hir_lower_node(hir_program &h, rv_compiler &rc, const ASTNode *node);
 int hir_lower_text(hir_program &h, rv_compiler &rc, const ASTNode *node);
-void qreg_init();
+void hir_lower_init();
 bool returns_int(const std::string &upper);
 
 // Compile-time eval flag tracking (defined in hir_lower.cpp).

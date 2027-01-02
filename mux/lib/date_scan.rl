@@ -104,66 +104,42 @@ static int classify_dow(const UTF8 *ts, const UTF8 *te)
     return 0;
 }
 
+// The scanner has recognised one of these names.
+//
 static int classify_tz(const UTF8 *ts, const UTF8 *te)
 {
-    int len = (int)(te - ts);
-    // Build a simple key from first chars for fast dispatch.
-    int c0 = toupper_ascii(ts[0]);
-    int c1 = (len > 1) ? toupper_ascii(ts[1]) : 0;
-    int c2 = (len > 2) ? toupper_ascii(ts[2]) : 0;
+    static const struct
+    {
+        const char *pName;
+        int iMinutes;
+    } zones[] =
+    {
+        { "UTC",     0 }, { "GMT",     0 }, { "UT",      0 },
+        { "HST",  -600 }, { "AKST", -540 }, { "AKDT", -480 },
+        { "PST",  -480 }, { "PDT",  -420 }, { "MST",  -420 },
+        { "MDT",  -360 }, { "CST",  -360 }, { "CDT",  -300 },
+        { "EST",  -300 }, { "EDT",  -240 }, { "AST",  -240 },
+        { "ADT",  -180 }, { "BST",    60 }, { "IST",    60 },
+        { "CET",    60 }, { "CEST",  120 }, { "EET",   120 },
+        { "EEST",  180 }, { "AEST",  600 }
+    };
 
-    if (len == 2)
+    const size_t n = te - ts;
+    for (const auto &zone : zones)
     {
-        // UT
-        return 0;
-    }
-    if (len == 3)
-    {
-        switch (c0)
+        if (strlen(zone.pName) != n)
         {
-        case 'U': return 0;            // UTC
-        case 'G': return 0;            // GMT
-        case 'E':
-            return (c2 == 'T') ? -300 : // EST
-                   (c2 == 'T') ? -300 : // EET handled below
-                   -240;                 // EDT
-        case 'C':
-            if (c1 == 'S') return -360; // CST
-            if (c1 == 'D') return -300; // CDT
-            if (c1 == 'E') return 60;   // CET
-            break;
-        case 'M':
-            return (c2 == 'T') ? -420 : -360; // MST / MDT
-        case 'P':
-            return (c2 == 'T') ? -480 : -420; // PST / PDT
-        case 'H': return -600;          // HST
-        case 'A':
-            if (c1 == 'S') return -240; // AST
-            if (c1 == 'D') return -180; // ADT
-            break;
-        case 'B': return 60;            // BST
-        case 'I': return 60;            // IST
+            continue;
         }
-
-        // 3-letter: EST/EDT/EET
-        if (c0 == 'E')
+        size_t i = 0;
+        while (i < n && toupper_ascii(ts[i]) == zone.pName[i])
         {
-            if (c1 == 'S') return -300; // EST
-            if (c1 == 'D') return -240; // EDT
-            if (c1 == 'E') return 120;  // EET
+            i++;
         }
-    }
-    if (len == 4)
-    {
-        // AKST, AKDT, CEST, EEST, AEST
-        if (c0 == 'A' && c1 == 'K')
-            return (c2 == 'S') ? -540 : -480; // AKST / AKDT
-        if (c0 == 'C' && c1 == 'E')
-            return 120;                 // CEST
-        if (c0 == 'E' && c1 == 'E')
-            return 180;                 // EEST
-        if (c0 == 'A' && c1 == 'E')
-            return 600;                 // AEST
+        if (i == n)
+        {
+            return zone.iMinutes;
+        }
     }
     return 0;
 }
@@ -1287,6 +1263,21 @@ static bool ConvertWeekDateToLinearTime(CLinearTimeAbsolute &lta, int iYear,
     CLinearTimeDelta oneDay;
     oneDay.Set100ns(FACTOR_100NS_PER_DAY);
     lta -= oneDay * (jan4_iso_dow - 1);
+
+    // A week belongs to the year of its Thursday, so not every year has a
+    // week 53.
+    //
+    if (53 <= iWeek)
+    {
+        CLinearTimeAbsolute ltaThursday = lta;
+        ltaThursday += oneDay * ((iWeek - 1) * 7 + 3);
+        FIELDEDTIME ftThursday;
+        ltaThursday.ReturnFields(&ftThursday);
+        if (ftThursday.iYear != iYear)
+        {
+            return false;
+        }
+    }
 
     // Now advance to the target week and day.
     // iDayOfWeek is 0=Sun..6=Sat from our parser, but for ISO week dates

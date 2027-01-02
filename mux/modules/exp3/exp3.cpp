@@ -481,13 +481,12 @@ MUX_RESULT CExp3::Call(unsigned int nKey, UTF8 *buff, UTF8 **bufc,
             {
                 // One-arg form: mget(#obj/attrname)
                 //
-                UTF8 *pSlash = (UTF8 *)strchr((const char *)fargs[0], '/');
+                const UTF8 *pSlash = (const UTF8 *)strchr((const char *)fargs[0], '/');
                 if (nullptr == pSlash)
                 {
                     safe_copy_str(S_("#-1 NO ATTR NAME"), buff, bufc);
                     break;
                 }
-                *pSlash = '\0';
                 obj = parse_dbref(fargs[0]);
                 pAttrName = pSlash + 1;
             }
@@ -708,13 +707,12 @@ MUX_RESULT CExp3::Call(unsigned int nKey, UTF8 *buff, UTF8 **bufc,
 
     case 7: // MSET(obj/attr, value)
         {
-            UTF8 *pSlash = (UTF8 *)strchr((const char *)fargs[0], '/');
+            const UTF8 *pSlash = (const UTF8 *)strchr((const char *)fargs[0], '/');
             if (nullptr == pSlash)
             {
                 safe_copy_str(S_("#-1 NO ATTR NAME"), buff, bufc);
                 break;
             }
-            *pSlash = '\0';
             int obj = parse_dbref(fargs[0]);
             const UTF8 *pAttrName = pSlash + 1;
 

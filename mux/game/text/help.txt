@@ -10979,6 +10979,9 @@ LUA()
   the Lua module is not loaded or if the script raises an error, the function
   returns `#-1 LUA ERROR`.
 
+  Each run has its own global variables, which are gone afterwards.  Use
+  attributes to keep a value.
+
   Related Topics: @lua, gmcp().
 
 & LOCALIZE()
