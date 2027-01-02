@@ -493,6 +493,32 @@ static void set_player_folder(dbref player, int fnum)
     free_sbuf(tbuf1);
 }
 
+// Find the record of a folder in the list "1:WORK:1 11:OLD:11".  The pattern
+// is "1:", which must not match in the middle of "11:".
+//
+static bool find_folder(size_t *pi, size_t nPattern, const UTF8 *pPattern,
+    size_t nFolders, const UTF8 *pFolders)
+{
+    for (size_t iStart = 0; iStart < nFolders; )
+    {
+        size_t i;
+        if (!BMH_StringSearch(&i, nPattern, pPattern, nFolders - iStart,
+                pFolders + iStart))
+        {
+            return false;
+        }
+        i += iStart;
+        if (  0 == i
+           || mux_isspace(pFolders[i - 1]))
+        {
+            *pi = i;
+            return true;
+        }
+        iStart = i + 1;
+    }
+    return false;
+}
+
 static void add_folder_name(dbref player, int fld, UTF8 *name)
 {
     // Fetch current list of folders
@@ -528,12 +554,10 @@ static void add_folder_name(dbref player, int fld, UTF8 *name)
         *q = '\0';
         size_t nPattern = q - aPattern;
 
-        BMH_State bmhs;
-        BMH_Prepare(&bmhs, nPattern, aPattern);
         for (;;)
         {
             size_t i;
-            if (!BMH_Execute(&bmhs, &i, nPattern, aPattern, nFolders, aFolders))
+            if (!find_folder(&i, nPattern, aPattern, nFolders, aFolders))
             {
                 break;
             }
@@ -623,7 +647,7 @@ static const UTF8 *get_folder_name(dbref player, int fld)
         size_t nPattern = p - aPattern;
 
         size_t i;
-        bool bSucceeded = BMH_StringSearch(&i, nPattern, aPattern, nFolders, aFolders);
+        bool bSucceeded = find_folder(&i, nPattern, aPattern, nFolders, aFolders);
         free_lbuf(aPattern);
 
         if (bSucceeded)
@@ -4881,6 +4905,11 @@ void do_postpend(dbref executor, dbref caller, dbref enactor, int eval, int key,
     if (  text[1] == '-'
        && text[2] == '\0')
     {
+        if (nullptr != mudstate.pIMailControl)
+        {
+            mudstate.pIMailControl->MailCommand(executor, MAIL_SEND, T(""), T(""));
+            return;
+        }
         do_expmail_stop(executor, 0);
         return;
     }
@@ -5310,7 +5339,7 @@ static void do_malias_status(dbref player)
     {
         raw_notify(player, tprintf(M_("MAIL: Number of mail aliases defined: %d"),
                        static_cast<int>(malias.size())));
-        raw_notify(player, tprintf(M_("MAIL: Vector capacity: %d"),
+        raw_notify(player, tprintf(M_("MAIL: Allocated slots %d"),
                        static_cast<int>(malias.capacity())));
     }
 }
@@ -5554,6 +5583,16 @@ void do_mail
     UNUSED_PARAMETER(cargs);
     UNUSED_PARAMETER(ncargs);
 
+    // Only @mail/quick is allowed from non-player executors. All other
+    // @mail subcommands use interactive state (composing buffer, folder
+    // selection, etc.) that only makes sense in a player session.
+    //
+    if (  (key & ~MAIL_QUOTE) != MAIL_QUICK
+       && !isPlayer(executor))
+    {
+        return;
+    }
+
     if (nullptr != mudstate.pIMailControl)
     {
         // #1198: with the module loaded, never fall through into engine
@@ -5568,16 +5607,6 @@ void do_mail
         {
             raw_notify(executor, M_("MAIL: That @mail command is not available."));
         }
-        return;
-    }
-
-    // Only @mail/quick is allowed from non-player executors. All other
-    // @mail subcommands use interactive state (composing buffer, folder
-    // selection, etc.) that only makes sense in a player session.
-    //
-    if (  (key & ~MAIL_QUOTE) != MAIL_QUICK
-       && !isPlayer(executor))
-    {
         return;
     }
 

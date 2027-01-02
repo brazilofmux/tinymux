@@ -153,6 +153,159 @@ sub survivor {
     return login('#1', 'potrzebie');
 }
 
+sub storage {
+    # While the database cannot be written, an attribute without a name in it
+    # must not be made.  It looked fine until the next start.
+    my $s = login('#1', 'potrzebie');
+    ask($s, '&OLDNAME me=x', 'think x');
+    select(undef, undef, undef, 1);
+    my $lock = open(my $locker, '|-', 'python3', '-c', "import sqlite3, sys\n"
+        . "c = sqlite3.connect('$dir/d/t.sqlite', isolation_level=None)\n"
+        . "c.execute('BEGIN IMMEDIATE')\nopen('$dir/locked', 'w').close()\nsys.stdin.read()\n");
+    for (1 .. 50) {
+        last if -e "$dir/locked";
+        select(undef, undef, undef, 0.1);
+    }
+    if (!-e "$dir/locked") {
+        print "# storage: no python3 with sqlite3, skipped\n";
+        return;
+    }
+    ask($s, '&NEWNAME me=one') =~ /ENDMARK/ or ask($s);
+    ask($s, '@attribute/rename OLDNAME=OTHER') =~ /ENDMARK/ or ask($s);
+    close($locker);
+    ask($s, '&NEWNAME me=two');
+    my $out = ask($s, 'think N=[get(me/NEWNAME)] O=[get(me/OLDNAME)][get(me/OTHER)]');
+    check('the attribute can be set later', $out =~ /N=two O=x/, $out);
+    print $s "\@shutdown\n";
+    waitpid($pid, 0);
+    start();
+    $s = login('#1', 'potrzebie');
+    $out = ask($s, 'think N=[get(me/NEWNAME)] O=[get(me/OLDNAME)] [hasattr(me,OTHER)]');
+    check('the attributes are there after the next start', $out =~ /N=two O=x 0/, $out);
+
+    # When the database cannot be written, the game goes on.  What is changed
+    # then must be saved later.
+    my $sql = sub {
+        open(my $fh, '|-', 'python3', '-c', "import sqlite3, sys\n"
+            . "c = sqlite3.connect('$dir/d/t.sqlite', timeout=20, isolation_level=None)\nc.executescript(sys.stdin.read())\n") or die $!;
+        print $fh @_;
+        return close($fh);
+    };
+    my @tables = qw(objects attributes channels channel_users player_channels mail_headers mail_bodies metadata);
+    my ($refuse, $accept) = ('', '');
+    for my $t (@tables) {
+        for my $op (qw(INSERT UPDATE DELETE)) {
+            $refuse .= "CREATE TRIGGER no_${t}_$op BEFORE $op ON $t BEGIN SELECT RAISE(ABORT, 'refused'); END;\n";
+            $accept .= "DROP TRIGGER no_${t}_$op;\n";
+        }
+    }
+    ask($s, '@pcreate Ann=annpassword', '@ccreate Old', 'addcom old=Old', '@mail/quick me/First=one');
+
+    # Money is kept in memory for a while, but not for long.
+    ask($s, '@pcreate Kim=kimpassword', 'give Kim=500');
+    my $money = 'think money=[money(*Kim)].';
+    my $had = ask($s, $money);
+    select(undef, undef, undef, 12);
+    kill('KILL', $pid);
+    waitpid($pid, 0);
+    start();
+    $s = login('#1', 'potrzebie');
+    $out = ask($s, $money);
+    check('money is there after a crash', $had =~ /money=[5-9]\d\d\./ && $out eq $had, "$had / $out");
+
+    for my $how ('crash', 'shutdown') {
+        my ($box) = ask($s, "\@create Box$how", "\&KEPT Box$how=$how", "think box=[num(Box$how)].") =~ /box=(#\d+)\./;
+        ask($s, 'give Ann=1000', "\@create Bin$how", "\@ccreate Gone$how");
+        my $trash = (ask($s, '@create Trash', 'think trash=[num(Trash)].') =~ /trash=(#\d+)\./)[0];
+        select(undef, undef, undef, 1);
+        check("writes are refused ($how)", $sql->($refuse));
+        ask($s, "\@set $box=dark", "\@parent $box=Bin$how", "\@chown $box=Ann", '@power *Ann=builder', "\@destroy/instant $trash",
+            "\@ccreate New$how", "\@cdestroy Gone$how", "comtitle old=Title$how", "\@mail/quick me/While$how=two");
+        my $state = "think [hasflag($box,dark)] [name(parent($box))] [name(owner($box))] [get($box/KEPT)] [haspower(*Ann,builder)] [type($trash)] [mail()] [money(*Ann)]";
+        my @state = ($state, '@clist', 'old who');
+        my $now = ask($s, @state);
+        check("the changes are made ($how)", $now =~ /^1 Bin$how Ann $how 1 #-1 NOT FOUND \d+ .*New$how.*Title$how/s && $now !~ /Gone/, $now);
+        if ($how eq 'crash') {
+            my $told = until_text($s, qr/cannot be saved/, 25);
+            check('wizards are told that nothing is saved', $told =~ /cannot be saved/, $told);
+            $sql->($accept);
+            $told = until_text($s, qr/can be saved again/, 25);
+            check('wizards are told that it works again', $told =~ /can be saved again/, $told);
+            kill('KILL', $pid);
+        } else {
+            $sql->($accept);
+            print $s "\@shutdown\n";
+        }
+        waitpid($pid, 0);
+        start();
+        $s = login('#1', 'potrzebie');
+        $out = ask($s, @state);
+        check("the changes are there after the $how", $out eq $now, "$now / $out");
+        $out = ask($s, '@mail');
+        check("the mail is there after the $how", $out =~ /First/ && $out =~ /While$how/, $out);
+    }
+}
+
+# Run the commands of a file with the built-in code and with the modules.
+# Everything that a player sees must be the same.
+#
+my $with_modules = "module comsys_mod\nmodule mail_mod\n";
+sub same_with_modules {
+    my ($file) = @_;
+    open(my $fh, '<', $file) or die "$file: $!";
+    my @script = grep { !/^#/ } <$fh>;
+    close $fh;
+    chomp @script;
+
+    my @seen;
+    for my $round (0, 1) {
+        if ($round) {
+            kill('KILL', $pid);
+            waitpid($pid, 0);
+            unlink glob("$dir/d/*");
+            open(my $conf, '>>', "$dir/t.conf") or die $!;
+            print $conf $with_modules;
+            close $conf;
+            start();
+        }
+        my %s = (W => login('#1', 'potrzebie'));
+        ask($s{W}, '@pcreate Ann=annpassword', '@pcreate Bea=beapassword',
+            '@create Box', 'drop Box', '@link Box=here');
+        $s{A} = login('Ann', 'annpassword');
+        $s{B} = login('Bea', 'beapassword');
+        ask($s{$_}) for qw(W A B);
+        for (@script) {
+            my ($who, $command) = /^(\w) (.*)$/ or die "$file: $_";
+            ($who, $command) = ('W', "\@force Box=$command") if 'O' eq $who;
+            my $out = '';
+            for my $player ($who, grep { $_ ne $who } sort keys %s) {
+                next unless $s{$player};
+                my $text = ask($s{$player}, $player eq $who ? $command : ());
+                $text .= ask($s{$player}) if $player eq $who && $command =~ /^\@force/;
+                $out .= "$player: $_\n" for split(/\r?\n/, $text);
+            }
+            $out =~ s/\w{3} \w{3} [ \d]\d \d\d:\d\d(?::\d\d(?:\.\d+)?)?(?: \d{4})?/<time>/g;
+            push @{$seen[$round]}, $out;
+            delete $s{A} if /\@nuke Ann/;
+            delete $s{B} if /\@nuke Bea/;
+        }
+        return check('the server is still there', 0, $script[-1]) unless alive();
+    }
+    open(my $log, '<', "$dir/server.out");
+    my $started = join('', <$log>);
+    check('the modules are used', 2 == (() = $started =~ /using module implementation/g), $started);
+    my $different = 0;
+    for my $i (0 .. $#script) {
+        my ($old, $new) = ($seen[0][$i], $seen[1][$i]);
+        next if $old eq $new;
+        $different++;
+        check("the same with the modules: $script[$i]", 0, substr($old, 0, 90) . ' / ' . substr($new, 0, 90)) if $different <= 10;
+    }
+    check(scalar(@script) . " commands do the same with the modules", 0 == $different, "$different differ");
+}
+
+my %config = ('modules-storage' => $with_modules);
+my %files = map { $_ => abs_path("modules-$_.txt") } qw(mail channels);
 my %groups = (
 commands => sub {
     my $s = login('#1', 'potrzebie');
@@ -860,97 +1013,10 @@ panic => sub {
     check('the game starts without the connections', $out =~ /keep=kept who=1/, $out);
 },
 
-storage => sub {
-    # While the database cannot be written, an attribute without a name in it
-    # must not be made.  It looked fine until the next start.
-    my $s = login('#1', 'potrzebie');
-    ask($s, '&OLDNAME me=x', 'think x');
-    select(undef, undef, undef, 1);
-    my $lock = open(my $locker, '|-', 'python3', '-c', "import sqlite3, sys\n"
-        . "c = sqlite3.connect('$dir/d/t.sqlite', isolation_level=None)\n"
-        . "c.execute('BEGIN IMMEDIATE')\nopen('$dir/locked', 'w').close()\nsys.stdin.read()\n");
-    for (1 .. 50) {
-        last if -e "$dir/locked";
-        select(undef, undef, undef, 0.1);
-    }
-    if (!-e "$dir/locked") {
-        print "# storage: no python3 with sqlite3, skipped\n";
-        return;
-    }
-    ask($s, '&NEWNAME me=one') =~ /ENDMARK/ or ask($s);
-    ask($s, '@attribute/rename OLDNAME=OTHER') =~ /ENDMARK/ or ask($s);
-    close($locker);
-    ask($s, '&NEWNAME me=two');
-    my $out = ask($s, 'think N=[get(me/NEWNAME)] O=[get(me/OLDNAME)][get(me/OTHER)]');
-    check('the attribute can be set later', $out =~ /N=two O=x/, $out);
-    print $s "\@shutdown\n";
-    waitpid($pid, 0);
-    start();
-    $s = login('#1', 'potrzebie');
-    $out = ask($s, 'think N=[get(me/NEWNAME)] O=[get(me/OLDNAME)] [hasattr(me,OTHER)]');
-    check('the attributes are there after the next start', $out =~ /N=two O=x 0/, $out);
-
-    # When the database cannot be written, the game goes on.  What is changed
-    # then must be saved later.
-    my $sql = sub {
-        open(my $fh, '|-', 'python3', '-c', "import sqlite3, sys\n"
-            . "c = sqlite3.connect('$dir/d/t.sqlite', timeout=20, isolation_level=None)\nc.executescript(sys.stdin.read())\n") or die $!;
-        print $fh @_;
-        return close($fh);
-    };
-    my @tables = qw(objects attributes channels channel_users player_channels mail_headers mail_bodies metadata);
-    my ($refuse, $accept) = ('', '');
-    for my $t (@tables) {
-        for my $op (qw(INSERT UPDATE DELETE)) {
-            $refuse .= "CREATE TRIGGER no_${t}_$op BEFORE $op ON $t BEGIN SELECT RAISE(ABORT, 'refused'); END;\n";
-            $accept .= "DROP TRIGGER no_${t}_$op;\n";
-        }
-    }
-    ask($s, '@pcreate Ann=annpassword', '@ccreate Old', 'addcom old=Old', '@mail/quick me/First=one');
-
-    # Money is kept in memory for a while, but not for long.
-    ask($s, '@pcreate Kim=kimpassword', 'give Kim=500');
-    my $money = 'think money=[money(*Kim)].';
-    my $had = ask($s, $money);
-    select(undef, undef, undef, 12);
-    kill('KILL', $pid);
-    waitpid($pid, 0);
-    start();
-    $s = login('#1', 'potrzebie');
-    $out = ask($s, $money);
-    check('money is there after a crash', $had =~ /money=[5-9]\d\d\./ && $out eq $had, "$had / $out");
-
-    for my $how ('crash', 'shutdown') {
-        my ($box) = ask($s, "\@create Box$how", "\&KEPT Box$how=$how", "think box=[num(Box$how)].") =~ /box=(#\d+)\./;
-        ask($s, 'give Ann=1000', "\@create Bin$how", "\@ccreate Gone$how");
-        my $trash = (ask($s, '@create Trash', 'think trash=[num(Trash)].') =~ /trash=(#\d+)\./)[0];
-        select(undef, undef, undef, 1);
-        check("writes are refused ($how)", $sql->($refuse));
-        ask($s, "\@set $box=dark", "\@parent $box=Bin$how", "\@chown $box=Ann", '@power *Ann=builder', "\@destroy/instant $trash",
-            "\@ccreate New$how", "\@cdestroy Gone$how", "comtitle old=Title$how", "\@mail/quick me/While$how=two");
-        my $state = "think [hasflag($box,dark)] [name(parent($box))] [name(owner($box))] [get($box/KEPT)] [haspower(*Ann,builder)] [type($trash)] [mail()] [comtitle(me,Old)] [money(*Ann)] [channels()]";
-        my $now = ask($s, $state);
-        check("the changes are made ($how)", $now =~ /^1 Bin$how Ann $how 1 #-1 NOT FOUND \d+ Title$how .*New$how/ && $now !~ /Gone/, $now);
-        if ($how eq 'crash') {
-            my $told = until_text($s, qr/cannot be saved/, 25);
-            check('wizards are told that nothing is saved', $told =~ /cannot be saved/, $told);
-            $sql->($accept);
-            $told = until_text($s, qr/can be saved again/, 25);
-            check('wizards are told that it works again', $told =~ /can be saved again/, $told);
-            kill('KILL', $pid);
-        } else {
-            $sql->($accept);
-            print $s "\@shutdown\n";
-        }
-        waitpid($pid, 0);
-        start();
-        $s = login('#1', 'potrzebie');
-        $out = ask($s, $state);
-        check("the changes are there after the $how", $out eq $now, "$now / $out");
-        $out = ask($s, '@mail');
-        check("the mail is there after the $how", $out =~ /First/ && $out =~ /While$how/, $out);
-    }
-},
+storage => \&storage,
+'modules-storage' => \&storage,
+'modules-mail' => sub { same_with_modules($files{mail}) },
+'modules-channels' => sub { same_with_modules($files{channels}) },
 
 restart => sub {
     my $s = login('#1', 'potrzebie');
@@ -1099,6 +1165,7 @@ logout_cmd_alias WHOIS WHO
 include alias.conf
 include compat.conf
 END
+    print $conf $config{$name} // '';
     close $conf;
     start();
     $groups{$name}->();

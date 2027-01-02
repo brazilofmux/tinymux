@@ -1,0 +1,288 @@
+# Commands for the "modules" groups of tools/ServerChecks, which runs them
+# with the built-in code and with the modules, and compares what the players
+# see.  W is the wizard, A is Ann, B is Bea, and O is Box, an object.
+#
+W @mail
+W @mail/quick Ann/First=Hello there
+W @mail/quick Ann Bea/Two people=Body two
+W @mail/quick me/Mine=To myself
+W @mail/quick *Ann/Star=x
+W @mail/quick "Ann"/Quoted=x
+W @mail/quick #4/Dbref=x
+W @mail/quick Nobody/Gone=x
+W @mail/quick Nobody Ann/Half=x
+W @mail/quick Ann=nosubject
+W @mail/quick Ann/=emptysubject
+W @mail/quick Ann/NoBody
+W @mail/quick /x=y
+W @mail/quick
+W @mail/quick Ann/A/B=slashes
+W @mail/quick Ann/[add(1,2)]=[add(3,4)] %r two %t tab
+W @mail/quick Ann/[ansi(r,Red)]=[ansi(g,Green)]
+W @mail/quick Ann/[repeat(s,300)]=long subject
+W @mail/quick me Ann me/Twice=x
+W @mail/urgent
+W @mail/quick Box/Thing=x
+O @mail/quick Ann/FromThing=x
+O @mail
+O @mail 1
+O @mail/purge
+O @mail/clear all
+A @mail
+A @mail 1
+A @mail 2
+A @mail 99
+A @mail 0
+A @mail -1
+A @mail 1-3
+A @mail 2-
+A @mail -2
+A @mail *Wizard
+A @mail #1
+A @mail First
+A @mail u
+A @mail new
+A @mail urgent
+A @mail all
+A @mail 0:1
+A @mail/list
+A @mail/list 1-2
+A @mail/list unread
+A @mail/list read
+A @mail/list cleared
+A @mail/list tagged
+A @mail/list safe
+A @mail/list mass
+A @mail/list 1d
+A @mail/list >1
+A @mail/list <2
+A @mail/list ~0
+A @mail/list bogus
+A @mail/read 1
+A @mail/read 1-2
+A @mail/read
+A @mail/next
+A @mail/next
+A @mail/clear 1
+A @mail/clear 50
+A @mail/clear
+A @mail/clear bogus
+A @mail
+A @mail/unclear 1
+A @mail/tag 2
+A @mail/tag 2-3
+A @mail/list tagged
+A @mail/untag all
+A @mail/safe 3
+A @mail/clear 3
+A @mail/unsafe 3
+A @mail/file 2=1
+A @mail/file 2=99
+A @mail/file 2=
+A @mail/file 2=Nofolder
+A @mail/folder
+A @mail/folder 1
+A @mail
+A @mail/folder 1=Saved
+A @mail/folder Saved
+A @mail/folder 2=Saved
+A @mail/folder 3=Bad Name
+A @mail/folder 99
+A @mail/folder 0
+A @mail/folder
+A @mail/file 3=Saved
+A @mail 1:1
+A @mail/review Wizard
+A @mail/stats
+A @mail/stats me
+A @mail/stats all
+A @mail/stats Wizard
+A @mail/dstats
+A @mail/fstats
+W @mail/stats
+W @mail/stats all
+W @mail/dstats all
+W @mail/fstats all
+W @mail/stats Ann
+W @mail/dstats Ann
+W @mail/fstats Ann
+W @mail/review Ann
+W @mail/review Ann=1
+W @mail/review Ann=1-3
+W @mail/review
+W @mail/review all
+W @mail/review all=1
+W @mail/retract Ann=1
+W @mail/retract Ann=2
+W @mail/retract Ann
+W @mail/retract Nobody=1
+W @mail/retract all=1
+A @mail/reply 1
+A -more text
+A @mail/proof
+A @mail/send
+A @mail/reply/quote 1
+A @mail/proof
+A @mail/abort
+A @mail/replyall 2
+A @mail/abort
+A @mail/reply 99
+A @mail/reply
+A @mail/fwd 1=Bea
+A @mail/forward 1=Bea
+A @mail/abort
+A @mail/forward 1=
+A @mail/forward 99=Bea
+W @mail Ann=Composed
+W @mail Ann=Again
+W -line one
+W -line two %r three
+W ~before
+W @mail/edit one=ONE
+W @mail/edit zzz=y
+W @mail/edit $=end
+W @mail/edit ^=begin
+W @mail/cc Bea
+W @mail/bcc Wizard
+W @mail/cc Nobody
+W @mail/proof
+W --
+W @mail/send
+W -stray
+W @mail Ann=Empty
+W @mail/send
+W @mail Ann=Urgent
+W -quick
+W @mail/urgent
+W @mail/proof
+W @mail/abort
+W @mail/edit a=b
+W @mail/cc Bea
+W @mail Nobody=x
+W @mail Ann,Bea=commas
+W @mail/abort
+B @mail
+B @mail 1
+B @mail 2
+B @mail 3
+B @mail purge
+B @mail clear=1
+B @mail unclear=1
+B @mail Ann
+W @malias
+W @malias *grp=Ann Bea
+W @malias *grp=Ann
+W @malias grp2=Ann
+W @malias *1bad=Ann
+W @malias *empty=
+W @malias *bad=Nobody
+W @malias *grp
+W @malias *nosuch
+W @malias/desc *grp=The Group
+W @malias/add *grp=me
+W @malias/add *grp=Ann
+W @malias/remove *grp=Bea
+W @malias/remove *grp=Bea
+W @malias/rename *grp=*friends
+W @malias/rename *friends=nostar
+W @malias/list
+W @malias/list *friends
+W @malias/status
+W @malias
+W @mail/quick *friends/Alias=mail
+W @mail/alias *viaM=Ann
+W @mail/alist
+W @malias/chown *friends=Ann
+A @malias
+A @malias *friends
+A @malias *mine=Bea
+B @malias *mine
+W @malias/delete *viaM
+W @malias/delete *nosuch
+W @malias/bogus
+W @mail/debug
+W @mail/debug sanity
+W @mail/debug clear=Ann
+W @mail/debug fix
+W @mail/nuke
+A @mail/nuke
+A think [mail()] | [mail(1)] | [mail(me)] | [mail(Wizard)] | [mail(99)] | [mail(me,1)]
+A think [mailfrom(1)] | [mailfrom(99)] | [mailfrom(Ann,1)]
+A think [mailsize(me)] | [mailsubj(1)] | [mailsubj(99)] | [mailstats(me)] | [mailflags(1)] | [malias()] | [malias(*friends)]
+W think [mail(Ann)] | [mail(Ann,1)] | [mailfrom(Ann,1)] | [mailsubj(Ann,1)] | [mailsize(Ann)] | [mailstats(all)] | [mailstats(Ann)] | [malias()]
+B think [mail(Ann)] | [mail(Ann,1)] | [mailfrom(Ann,1)]
+A &MAILJ me=x
+A @mail/clear all
+A @mail/purge
+A @mail
+W &SIGNATURE me=-- Sig [name(me)]
+A @set me=!connected
+W &MFAIL Bea=Sorry %n
+B @lock/mail me=me
+A @mail/quick Bea/Locked=x
+W @mail/quick Bea/LockedWiz=x
+B &MAILFOLDERS me
+W @mail/quick Bea/Sig=x
+B @mail
+B @mail 5
+W @wall/mail x
+W @mail/quick *friends Bea/Mix=y
+B @mail/expire
+W @moniker Ann=[ansi(r,A,gh,n,b,n)]
+W @moniker me=[ansi(hc,Wizard)]
+W @mail/quick Ann/Colored=x
+A @mail
+A @mail 1
+A @mail/folder 1=Work
+A @mail/folder 11=Eleven
+A @mail/folder 1=Other
+A @mail/folder
+A @mail/file 1=Other
+A @mail/list Other=*
+A @mail/list other=1
+A @mail/list Nix=1
+A @mail/read Other=1
+A @mail/read 1=1
+A @folder
+A @folder 1
+A @folder/list Other=all
+A @folder/list 1
+A @folder/read Other=1
+A @folder/file 1=0
+A @folder/set 0
+A @mail/review Wizard
+W @mail/review Ann
+W @malias *z=Ann me #1 #999 Nobody
+W @malias *Z=Ann
+W @malias *z
+W @malias *Z
+W @malias/list
+W @mail/stats Ann
+W @mail/dstats Ann
+A @mail a
+A @mail al
+A @mail m
+A @mail me
+A @mail mass
+A @mail f
+A @mail #99999
+A @mail #0
+W @mail/quick Ann/Long=[repeat(0123456789,1900)]
+W think size=[mailsize(Ann)]
+A think size=[strlen(mail(2))] [strlen(mail(1))] [strlen(mail(3))]
+W @mail Ann=LongComposed
+W -[repeat(abcdefghij,700)]
+W -[repeat(klmnopqrst,700)]
+W --
+A think size=[strlen(mail(4))] [strlen(mail(3))] [strlen(mail(2))]
+W @mail/quick [repeat(Ann%b,3000)]/Many=x
+W @mail/quick Ann/Blank=[space(5)]
+W @mail Ann=Flags
+W -x
+W @mail/urgent
+A @mail
+A @mail/list urgent
+W @nuke Ann
+W @mail/stats all
+W @malias *z
+W @mail/expire Ann=noexpire

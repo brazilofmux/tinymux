@@ -21,6 +21,7 @@
 #include "autoconf.h"
 #include "config.h"
 #include "libmux.h"
+#include "alloc.h"
 #include "modules.h"
 #include "timeutil.h"
 // Column layout: co_copy_field (#1649 / #1653 / #1656).  cheader storage
@@ -34,6 +35,7 @@
 #include "mux_table.h"
 #include "comsys_mod.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdarg>
 #include <cstring>
@@ -555,94 +557,26 @@ const UTF8 *CComsysMod::get_channel_from_alias(dbref player, const UTF8 *alias)
 void CComsysMod::do_comconnectraw_notify(dbref player, const UTF8 *chan)
 {
     struct channel *ch = select_channel(chan);
-    if (nullptr == ch)
-    {
-        return;
-    }
     struct comuser *cu = select_user(ch, player);
-    if (nullptr == cu)
+    if (  nullptr != cu
+       && (ch->type & CHANNEL_LOUD)
+       && cu->bUserIsOn
+       && !is_hidden(player))
     {
-        return;
-    }
-
-    // Only send if channel is LOUD, user is on, and player is not hidden.
-    //
-    if (  (ch->type & CHANNEL_LOUD)
-       && cu->bUserIsOn)
-    {
-        UTF8 msg[MOD_LBUF_SIZE];
-        const UTF8 *pName = nullptr;
-        if (nullptr != m_pIObjectInfo)
-        {
-            m_pIObjectInfo->GetName(player, &pName);
-        }
-        if (nullptr == pName)
-        {
-            pName = T("???");
-        }
-
-        mux_sprintf(msg, sizeof(msg),
-                 M_("%s %s has connected."),
-                 reinterpret_cast<const char *>(ch->header),
-                 reinterpret_cast<const char *>(pName));
-
-        if (nullptr != m_pINotify)
-        {
-            for (auto &kv : ch->users)
-            {
-                comuser &u = kv.second;
-                if (u.bConnected && u.bUserIsOn && !u.bGagJoinLeave)
-                {
-                    m_pINotify->RawNotify(u.who, msg);
-                }
-            }
-        }
+        announce(ch, cu, M_("%s has connected."));
     }
 }
 
 void CComsysMod::do_comdisconnectraw_notify(dbref player, const UTF8 *chan)
 {
     struct channel *ch = select_channel(chan);
-    if (nullptr == ch)
-    {
-        return;
-    }
     struct comuser *cu = select_user(ch, player);
-    if (nullptr == cu)
+    if (  nullptr != cu
+       && (ch->type & CHANNEL_LOUD)
+       && cu->bUserIsOn
+       && !is_hidden(player))
     {
-        return;
-    }
-
-    if (  (ch->type & CHANNEL_LOUD)
-       && cu->bUserIsOn)
-    {
-        UTF8 msg[MOD_LBUF_SIZE];
-        const UTF8 *pName = nullptr;
-        if (nullptr != m_pIObjectInfo)
-        {
-            m_pIObjectInfo->GetName(player, &pName);
-        }
-        if (nullptr == pName)
-        {
-            pName = T("???");
-        }
-
-        mux_sprintf(msg, sizeof(msg),
-                 M_("%s %s has disconnected."),
-                 reinterpret_cast<const char *>(ch->header),
-                 reinterpret_cast<const char *>(pName));
-
-        if (nullptr != m_pINotify)
-        {
-            for (auto &kv : ch->users)
-            {
-                comuser &u = kv.second;
-                if (u.bConnected && u.bUserIsOn && !u.bGagJoinLeave)
-                {
-                    m_pINotify->RawNotify(u.who, msg);
-                }
-            }
-        }
+        announce(ch, cu, M_("%s has disconnected."));
     }
 }
 
@@ -655,12 +589,12 @@ void CComsysMod::do_comconnectchannel(dbref player, const UTF8 *channel,
         struct comuser *user = select_user(ch, player);
         if (nullptr != user)
         {
-            user->bConnected = true;
+            user->arrive();
         }
         else if (nullptr != m_pINotify)
         {
-            UTF8 msg[256];
-            mux_sprintf(msg, sizeof(msg),
+            LBuf msg = LBuf_Src("comsys_mod");
+            mux_sprintf(msg, LBUF_SIZE,
                      M_("Bad Comsys Alias: %s for Channel: %s"),
                      alias.c_str(),
                      reinterpret_cast<const char *>(channel));
@@ -669,8 +603,8 @@ void CComsysMod::do_comconnectchannel(dbref player, const UTF8 *channel,
     }
     else if (nullptr != m_pINotify)
     {
-        UTF8 msg[256];
-        mux_sprintf(msg, sizeof(msg),
+        LBuf msg = LBuf_Src("comsys_mod");
+        mux_sprintf(msg, LBUF_SIZE,
                  M_("Bad Comsys Alias: %s for Channel: %s"),
                  alias.c_str(),
                  reinterpret_cast<const char *>(channel));
@@ -807,6 +741,13 @@ void CComsysMod::sqlite_wt_delete_channel_user(const UTF8 *channel_name,
 static constexpr int kA_LOCK   = 42;
 static constexpr int kA_LENTER = 59;
 static constexpr int kA_LUSE   = 62;
+static constexpr int kA_DESC      = 6;
+static constexpr int kA_COMJOIN   = 149;
+static constexpr int kA_COMLEAVE  = 150;
+static constexpr int kA_COMON     = 151;
+static constexpr int kA_COMOFF    = 152;
+static constexpr int kA_SAYSTRING = 214;
+static constexpr int kA_SPEECHMOD = 215;
 
 // #1084: type-bit OR could_doit on channel object — engine comsys parity.
 //
@@ -1015,79 +956,6 @@ bool CComsysMod::pay_channel_charge(dbref player, struct channel *ch)
     return true;
 }
 
-bool CComsysMod::blocked_by_mogrify(dbref player, struct channel *ch,
-    const UTF8 *arg2)
-{
-    // Engine call_mogrifier(MOGRIFY`BLOCK): non-empty result suppresses send.
-    //
-    if (  nullptr == ch
-       || ch->chan_obj < 0
-       || nullptr == m_pIAttributeAccess
-       || nullptr == m_pIEvaluator
-       || nullptr == arg2)
-    {
-        return false;
-    }
-
-    bool bValid = false;
-    if (nullptr != m_pIObjectInfo)
-    {
-        m_pIObjectInfo->IsValid(ch->chan_obj, &bValid);
-    }
-    if (!bValid)
-    {
-        return false;
-    }
-
-    UTF8 atext[MOD_LBUF_SIZE];
-    atext[0] = '\0';
-    size_t nLen = 0;
-    // GOD executor so AF_DARK channel-object attrs are readable.
-    //
-    MUX_RESULT mr = m_pIAttributeAccess->GetAttribute(1, ch->chan_obj,
-        T("MOGRIFY`BLOCK"), atext, sizeof(atext) - 1, &nLen);
-    if (MUX_FAILED(mr) || 0 == nLen || '\0' == atext[0])
-    {
-        return false;
-    }
-
-    UTF8 chattype[2];
-    chattype[0] = (':' == arg2[0] || ';' == arg2[0]) ? arg2[0] : '"';
-    chattype[1] = '\0';
-
-    UTF8 sdrBuf[32];
-    mux_sprintf(sdrBuf, sizeof(sdrBuf), T("#%d"), player);
-
-    const UTF8 *pName = nullptr;
-    if (nullptr != m_pIObjectInfo)
-    {
-        m_pIObjectInfo->GetName(player, &pName);
-    }
-    if (nullptr == pName)
-    {
-        pName = T("???");
-    }
-
-    const UTF8 *block_args[5] = {
-        chattype, ch->name, arg2, pName, sdrBuf
-    };
-
-    UTF8 result[MOD_LBUF_SIZE];
-    result[0] = '\0';
-    size_t nResult = 0;
-    mr = m_pIEvaluator->EvalWithArgs(ch->chan_obj, ch->chan_obj, player,
-        atext, block_args, 5, result, sizeof(result), &nResult);
-    if (MUX_FAILED(mr) || 0 == nResult || '\0' == result[0])
-    {
-        return false;
-    }
-
-    if (nullptr != m_pINotify)
-    {
-        m_pINotify->RawNotify(player, result);
-    }
-    return true;
-}
 
 // ---------------------------------------------------------------------------
 // Unsubscribe a player from a channel completely.
@@ -1096,9 +964,12 @@ bool CComsysMod::blocked_by_mogrify(dbref player, struct channel *ch,
 void CComsysMod::do_delcomchannel(dbref player, const UTF8 *channel,
     bool bQuiet)
 {
+    LBuf msg = LBuf_Src("comsys_mod");
     struct channel *ch = select_channel(channel);
     if (nullptr == ch)
     {
+        mux_sprintf(msg, LBUF_SIZE, M_("Unknown channel %s."), channel);
+        m_pINotify->RawNotify(player, msg);
         return;
     }
 
@@ -1108,52 +979,24 @@ void CComsysMod::do_delcomchannel(dbref player, const UTF8 *channel,
         return;
     }
 
-    // Order matters, and it is the engine's (comsys.cpp:2591).  Clearing
-    // bConnected FIRST is why the leaver does not see their own departure
-    // broadcast -- SendChannelMessage skips disconnected users -- and is what
-    // makes the two implementations agree on the visible result.
+    // First, so that the player does not see the announcement.
     //
-    do_comdisconnectchannel(player, channel);
+    user->bConnected = false;
 
     if (!bQuiet)
     {
         if (  user->bUserIsOn
            && !is_hidden(player))
         {
-            UTF8 pfxNormal[MOD_LBUF_SIZE];
-            UTF8 pfxNoComtitle[MOD_LBUF_SIZE];
-            BuildSpeakerPrefix(ch, user, pfxNormal, sizeof(pfxNormal),
-                               pfxNoComtitle, sizeof(pfxNoComtitle));
-
-            UTF8 msg[MOD_LBUF_SIZE];
-            UTF8 msgNoComtitle[MOD_LBUF_SIZE];
-            mux_sprintf(msg, sizeof(msg),
-                     M_("%s has left this channel."),
-                     reinterpret_cast<const char *>(pfxNormal));
-            mux_sprintf(msgNoComtitle, sizeof(msgNoComtitle), M_("%s has left this channel."),
-                     reinterpret_cast<const char *>(pfxNoComtitle));
-            SendChannelMessage(player, ch, msg,
-                ('\0' != pfxNoComtitle[0]) ? msgNoComtitle : nullptr, true);
+            announce(ch, user, M_("%s has left this channel."));
         }
-
-        // The engine gives the leaver a personal confirmation (#1640).  The
-        // module emitted only the channel broadcast, which the leaver cannot
-        // even see -- so `delcom` looked like it had done nothing, and any
-        // softcode or client trigger matching "^You have left channel"
-        // stopped firing under the module.
-        //
-        if (nullptr != m_pINotify)
-        {
-            UTF8 msg[256];
-            mux_sprintf(msg, sizeof(msg),
-                     M_("You have left channel %s."),
-                     reinterpret_cast<const char *>(channel));
-            m_pINotify->RawNotify(player, msg);
-        }
+        mux_sprintf(msg, LBUF_SIZE, M_("You have left channel %s."), channel);
+        m_pINotify->RawNotify(player, msg);
     }
 
+    m_pIStorage->ShowChannelMOTD(ch->chan_obj, player, kA_COMLEAVE);
+    sqlite_wt_delete_channel_user(ch->name, player);
     ch->users.erase(player);
-    sqlite_wt_delete_channel_user(channel, player);
 }
 
 // ---------------------------------------------------------------------------
@@ -1196,46 +1039,31 @@ void CComsysMod::sort_com_aliases(comsys_t &c)
 // branch, including that ComTitleStatus is ignored when the channel is spoof.
 // ---------------------------------------------------------------------------
 
-void CComsysMod::BuildSpeakerPrefix(struct channel *ch,
-    const struct comuser *user, UTF8 *pNormal, size_t nNormal,
-    UTF8 *pNoComtitle, size_t nNoComtitle)
+// The speaker of a channel line: the comtitle and the name.  On a spoof
+// channel, the comtitle stands in for the name, and there is no second text.
+//
+void CComsysMod::BuildSpeaker(struct channel *ch, const struct comuser *user,
+    UTF8 *pNormal, UTF8 *pNoComtitle)
 {
-    pNormal[0] = '\0';
-    pNoComtitle[0] = '\0';
-
     const bool bSpoof = ((ch->type & CHANNEL_SPOOF) != 0);
 
     const UTF8 *pMoniker = nullptr;
-    if (nullptr != m_pIObjectInfo)
-    {
-        m_pIObjectInfo->GetMoniker(user->who, &pMoniker);
-    }
+    m_pIObjectInfo->GetMoniker(user->who, &pMoniker);
     if (nullptr == pMoniker)
     {
         pMoniker = T("???");
     }
+    mux_sprintf(pNoComtitle, LBUF_SIZE, T("%s"), bSpoof ? T("") : pMoniker);
 
-    const bool bHasComTitle = !user->title.empty();
-    if (  !bHasComTitle
-       || (!user->ComTitleStatus && !bSpoof))
+    if (  user->title.empty()
+       || (  !user->ComTitleStatus
+          && !bSpoof))
     {
-        mux_sprintf(pNormal, nNormal, T("%s %s"),
-                 reinterpret_cast<const char *>(ch->header),
-                 reinterpret_cast<const char *>(pMoniker));
-        if (!bSpoof)
-        {
-            mux_sprintf(pNoComtitle, nNoComtitle, T("%s"),
-                     reinterpret_cast<const char *>(pNormal));
-        }
+        mux_sprintf(pNormal, LBUF_SIZE, T("%s"), pMoniker);
         return;
     }
 
-    // The engine evaluates the comtitle as softcode unless `eval_comtitle 0`
-    // (mudconf.eval_comtitle, default on).  Since #1654 the flag reaches the
-    // module through mux_IGameConfig, queried per call rather than cached --
-    // a boot-time snapshot is #1613's bug.  Against an engine without the
-    // interface, fall back to the default (evaluate), which is the old
-    // behaviour.
+    // Ask for the setting each time, because @admin can change it.
     //
     bool bEvalComtitle = true;
     if (nullptr != m_pIGameConfig)
@@ -1249,41 +1077,168 @@ void CComsysMod::BuildSpeakerPrefix(struct channel *ch,
         }
     }
 
-    UTF8 title[MOD_LBUF_SIZE];
-    mux_sprintf(title, sizeof(title), T("%s"),
-             user->title.c_str());
+    LBuf title = LBuf_Src("comsys_mod");
+    mux_sprintf(title, LBUF_SIZE, T("%s"), user->title.c_str());
     if (  bEvalComtitle
        && nullptr != m_pIEvaluator)
     {
-        UTF8 evaled[MOD_LBUF_SIZE];
+        LBuf expr = LBuf_Src("comsys_mod");
+        mux_sprintf(expr, LBUF_SIZE, T("%s"), title.get());
         size_t nOut = 0;
-        if (MUX_SUCCEEDED(m_pIEvaluator->EvalWithArgs(user->who, user->who,
-                user->who, title, nullptr, 0, evaled, sizeof(evaled) - 1,
-                &nOut)))
-        {
-            evaled[nOut] = '\0';
-            mux_sprintf(title, sizeof(title), T("%s"),
-                     reinterpret_cast<const char *>(evaled));
-        }
+        m_pIEvaluator->EvalWithArgs(user->who, user->who, user->who, expr,
+            nullptr, 0, title, LBUF_SIZE, &nOut);
     }
 
     if (bSpoof)
     {
-        // The comtitle stands in for the speaker.
-        //
-        mux_sprintf(pNormal, nNormal, T("%s %s"),
-                 reinterpret_cast<const char *>(ch->header),
-                 reinterpret_cast<const char *>(title));
-        return;
+        mux_sprintf(pNormal, LBUF_SIZE, T("%s"), title.get());
+    }
+    else
+    {
+        mux_sprintf(pNormal, LBUF_SIZE, T("%s %s"), title.get(), pMoniker);
+    }
+}
+
+// SPEECHMOD and SAYSTRING come from the channel object if it has them, and
+// otherwise from the speaker.
+//
+bool CComsysMod::mod_speech(struct channel *ch, dbref player, const UTF8 *msg,
+    bool bWhich, const UTF8 *cmd, UTF8 *out)
+{
+    dbref obj = player;
+    bool bValid = false;
+    m_pIObjectInfo->IsValid(ch->chan_obj, &bValid);
+    if (bValid)
+    {
+        LBuf attr = LBuf_Src("comsys_mod");
+        attr[0] = '\0';
+        dbref aowner;
+        int aflags;
+        m_pIObjectInfo->AtrGet(ch->chan_obj, bWhich ? kA_SPEECHMOD : kA_SAYSTRING,
+            attr, LBUF_SIZE, &aowner, &aflags);
+        if ('\0' != attr[0])
+        {
+            obj = ch->chan_obj;
+        }
+    }
+    return MUX_S_OK == m_pIStorage->ModSpeech(obj, msg, bWhich, cmd, out,
+        LBUF_SIZE);
+}
+
+// Say that a player has come or gone.  The format has one %s for the speaker.
+//
+void CComsysMod::announce(struct channel *ch, const struct comuser *user,
+    const UTF8 *fmt)
+{
+    LBuf spk0 = LBuf_Src("comsys_mod");
+    LBuf spk1 = LBuf_Src("comsys_mod");
+    BuildSpeaker(ch, user, spk0, spk1);
+
+    LBuf mess0 = LBuf_Src("comsys_mod");
+    LBuf mess1 = LBuf_Src("comsys_mod");
+    mess1[0] = '\0';
+    const UTF8 *speakers[2] = { spk0, spk1 };
+    UTF8 *messages[2] = { mess0, mess1 };
+    const int nVariants = (ch->type & CHANNEL_SPOOF) ? 1 : 2;
+    for (int i = 0; i < nVariants; i++)
+    {
+        LBuf sentence = LBuf_Src("comsys_mod");
+        mux_sprintf(sentence, LBUF_SIZE, fmt, speakers[i]);
+        LBuf modded = LBuf_Src("comsys_mod");
+        const bool bModded = mod_speech(ch, user->who, sentence, true,
+            T("channel/pose"), modded);
+        mux_sprintf(messages[i], LBUF_SIZE, T("%s %s"), ch->header,
+            bModded ? modded.get() : sentence.get());
+    }
+    SendChannelMessage(user->who, ch, mess0,
+        (2 == nVariants) ? mess1.get() : nullptr, true);
+}
+
+// What a player says or poses on a channel.  Without a header for the second
+// half of a @cboot.
+//
+void CComsysMod::build_message(struct channel *ch, const struct comuser *user,
+    const UTF8 *header, const UTF8 *pPose, UTF8 *pNormal, UTF8 *pNoComtitle)
+{
+    LBuf spk0 = LBuf_Src("comsys_mod");
+    LBuf spk1 = LBuf_Src("comsys_mod");
+    BuildSpeaker(ch, user, spk0, spk1);
+
+    const UTF8 *pBefore = T("");
+    const UTF8 *pAfter = T("");
+    LBuf modded = LBuf_Src("comsys_mod");
+    LBuf said = LBuf_Src("comsys_mod");
+    LBuf before = LBuf_Src("comsys_mod");
+    if (  ':' == pPose[0]
+       || ';' == pPose[0])
+    {
+        const bool bSpace = (':' == pPose[0]);
+        pPose++;
+        if (bSpace)
+        {
+            if (' ' == *pPose)
+            {
+                pPose++;
+            }
+            else
+            {
+                pBefore = T(" ");
+            }
+        }
+        if (mod_speech(ch, user->who, pPose, true, T("channel/pose"), modded))
+        {
+            pPose = modded;
+        }
+    }
+    else
+    {
+        if (mod_speech(ch, user->who, pPose, true, T("channel"), modded))
+        {
+            pPose = modded;
+        }
+        pBefore = T(" says, “");
+        if (mod_speech(ch, user->who, pPose, false, T("channel"), said))
+        {
+            mux_sprintf(before, LBUF_SIZE, T(" %s “"), said.get());
+            pBefore = before;
+        }
+        pAfter = T("”");
     }
 
-    mux_sprintf(pNormal, nNormal, T("%s %s %s"),
-             reinterpret_cast<const char *>(ch->header),
-             reinterpret_cast<const char *>(title),
-             reinterpret_cast<const char *>(pMoniker));
-    mux_sprintf(pNoComtitle, nNoComtitle, T("%s %s"),
-             reinterpret_cast<const char *>(ch->header),
-             reinterpret_cast<const char *>(pMoniker));
+    mux_sprintf(pNormal, LBUF_SIZE, T("%s %s%s%s%s"), header, spk0.get(),
+        pBefore, pPose, pAfter);
+    pNoComtitle[0] = '\0';
+    if (0 == (ch->type & CHANNEL_SPOOF))
+    {
+        mux_sprintf(pNoComtitle, LBUF_SIZE, T("%s %s%s%s%s"), header,
+            spk1.get(), pBefore, pPose, pAfter);
+    }
+}
+
+// MOGRIFY`<suffix> of the channel object.
+//
+bool CComsysMod::mogrify_eval(struct channel *ch, dbref executor,
+    const UTF8 *suffix, const UTF8 *args[], int nargs, UTF8 *out)
+{
+    UTF8 aname[64];
+    mux_sprintf(aname, sizeof(aname), T("MOGRIFY`%s"), suffix);
+    out[0] = '\0';
+    return MUX_S_OK == m_pIStorage->EvalAttr(ch->chan_obj, executor, aname,
+        args, nargs, out, LBUF_SIZE);
+}
+
+bool CComsysMod::is_true(const UTF8 *text)
+{
+    bool bTrue = false;
+    m_pIStorage->IsTrue(text, &bTrue);
+    return bTrue;
+}
+
+bool CComsysMod::wild_match(const UTF8 *pattern, const UTF8 *text)
+{
+    bool bMatch = false;
+    m_pIStorage->WildMatch(pattern, text, &bMatch);
+    return bMatch;
 }
 
 void CComsysMod::SendChannelMessage(dbref executor, struct channel *ch,
@@ -1292,379 +1247,135 @@ void CComsysMod::SendChannelMessage(dbref executor, struct channel *ch,
     ch->num_messages++;
     sqlite_wt_channel(ch);
 
-    if (nullptr == m_pINotify)
-    {
-        return;
-    }
+    bool bObject = false;
+    m_pIObjectInfo->IsValid(ch->chan_obj, &bObject);
 
-    // MOGRIFY`MESSAGE / `OVERRIDE / `FORMAT, and per-player CHATFORMAT
-    // (#1572).  Only BLOCK and NOBUFFER were implemented here; the other
-    // three hooks and CHATFORMAT were silently ignored, so a channel
-    // configured with them behaved differently depending on which
-    // implementation happened to be live.
-    //
-    // Order and precedence follow the engine exactly (comsys.cpp:1705-1822),
-    // because "mostly the same" is what produced the divergence in the first
-    // place.
-    //
     UTF8 sdrBuf[32];
-    mux_sprintf(sdrBuf, sizeof(sdrBuf), T("#%d"),
-             static_cast<int>(executor));
+    mux_sprintf(sdrBuf, sizeof(sdrBuf), T("#%d"), static_cast<int>(executor));
 
-    UTF8 mogMsg[MOD_LBUF_SIZE];
-    UTF8 mogFmt[MOD_LBUF_SIZE];
+    // The MOGRIFY attributes of the channel object change what is said, once
+    // for the whole channel.  FORMAT sees what MESSAGE made of the message.
+    //
+    LBuf mogMsg = LBuf_Src("comsys_mod");
+    LBuf mogFmt = LBuf_Src("comsys_mod");
     mogMsg[0] = '\0';
     mogFmt[0] = '\0';
     bool bMogOverride = false;
-
-    // The engine evaluates these only for non-join/leave traffic
-    // (comsys.cpp:1701).
-    //
-    if (!bJoinLeaveMsg)
+    bool bMogNobuffer = false;
+    if (  bObject
+       && !bJoinLeaveMsg)
     {
         const UTF8 *mog_args[3] = { ch->name, msg, sdrBuf };
+        mogrify_eval(ch, executor, T("MESSAGE"), mog_args, 3, mogMsg);
 
-        mogrify_eval(ch, executor, T("MESSAGE"), mog_args, 3,
-                     mogMsg, sizeof(mogMsg));
-
-        UTF8 ovr[MOD_LBUF_SIZE];
-        if (mogrify_eval(ch, executor, T("OVERRIDE"), mog_args, 3,
-                         ovr, sizeof(ovr)))
+        LBuf result = LBuf_Src("comsys_mod");
+        if (mogrify_eval(ch, executor, T("OVERRIDE"), mog_args, 3, result))
         {
-            bMogOverride = mogrify_truthy(ovr);
+            bMogOverride = is_true(result);
+        }
+        if (mogrify_eval(ch, executor, T("NOBUFFER"), mog_args, 3, result))
+        {
+            bMogNobuffer = is_true(result);
         }
 
-        // FORMAT sees the message AFTER MESSAGE may have replaced it.
-        //
-        const UTF8 *fmt_msg = ('\0' != mogMsg[0]) ? mogMsg : msg;
-        const UTF8 *fmt_args[3] = { ch->name, fmt_msg, sdrBuf };
-        mogrify_eval(ch, executor, T("FORMAT"), fmt_args, 3,
-                     mogFmt, sizeof(mogFmt));
+        const UTF8 *fmt_args[3] = { ch->name,
+            ('\0' != mogMsg[0]) ? mogMsg.get() : msg, sdrBuf };
+        mogrify_eval(ch, executor, T("FORMAT"), fmt_args, 3, mogFmt);
     }
 
-    const UTF8 *effMsg = ('\0' != mogMsg[0]) ? mogMsg : msg;
-
-    // The no-comtitle variant follows the same mogrify substitution the
-    // normal one does (engine comsys.cpp:1766-1767): a MOGRIFY`MESSAGE
-    // result replaces both, because it replaced the whole line.
-    //
-    const UTF8 *effMsgNoComtitle = nullptr;
-    if (  nullptr != msgNoComtitle
-       && '\0' != msgNoComtitle[0])
-    {
-        effMsgNoComtitle = ('\0' != mogMsg[0]) ? mogMsg : msgNoComtitle;
-    }
+    const UTF8 *effMsg = ('\0' != mogMsg[0]) ? mogMsg.get() : msg;
+    const UTF8 *effMsgNoComtitle = ('\0' != mogMsg[0]) ? mogMsg.get() : msgNoComtitle;
 
     for (auto &kv : ch->users)
     {
-        comuser &user = kv.second;
-        if (bJoinLeaveMsg && user.bGagJoinLeave)
+        const comuser &user = kv.second;
+        if (  (  bJoinLeaveMsg
+              && user.bGagJoinLeave)
+           || !user.bConnected
+           || !user.bUserIsOn
+           || !test_receive_access(user.who, ch))
         {
             continue;
         }
-        if (user.bConnected && user.bUserIsOn
-            && test_receive_access(user.who, ch))
-        {
-            // Whether a comtitle is shown is the LISTENER's setting, not the
-            // speaker's.  On a spoof channel there is no second variant.
-            //
-            const UTF8 *pMsg = (  user.ComTitleStatus
-                               || nullptr == effMsgNoComtitle)
-                             ? effMsg : effMsgNoComtitle;
 
-            // Channel-wide FORMAT wins outright when OVERRIDE is set.
-            //
-            if ('\0' != mogFmt[0] && bMogOverride)
+        if (  '\0' != mogFmt[0]
+           && bMogOverride)
+        {
+            m_pIStorage->NotifyComsys(user.who, executor, mogFmt);
+            continue;
+        }
+
+        // The listener decides whether comtitles are shown.
+        //
+        const UTF8 *pMsg = (  user.ComTitleStatus
+                           || nullptr == effMsgNoComtitle)
+                         ? effMsg : effMsgNoComtitle;
+
+        if (!bMogOverride)
+        {
+            const UTF8 *cfa[3] = { ch->name, pMsg, sdrBuf };
+            LBuf result = LBuf_Src("comsys_mod");
+            if (MUX_S_OK == m_pIStorage->EvalAttr(user.who, executor,
+                    T("CHATFORMAT"), cfa, 3, result, LBUF_SIZE))
             {
-                m_pINotify->RawNotify(user.who, mogFmt);
+                m_pIStorage->NotifyComsys(user.who, executor, result);
                 continue;
             }
-
-            // Per-player CHATFORMAT, unless OVERRIDE suppresses it.
-            //
-            if (!bMogOverride && nullptr != m_pIEvaluator)
-            {
-                UTF8 chatfmt[MOD_LBUF_SIZE];
-                size_t nFmt = 0;
-                if (MUX_SUCCEEDED(m_pIAttributeAccess->GetAttribute(
-                        user.who, user.who, T("CHATFORMAT"),
-                        chatfmt, sizeof(chatfmt) - 1, &nFmt))
-                    && 0 < nFmt)
-                {
-                    chatfmt[nFmt] = '\0';
-                    if ('\0' != chatfmt[0])
-                    {
-                        const UTF8 *cfa[3] = { ch->name, pMsg, sdrBuf };
-                        UTF8 fmtbuf[MOD_LBUF_SIZE];
-                        size_t nOut = 0;
-                        if (MUX_SUCCEEDED(m_pIEvaluator->EvalWithArgs(
-                                user.who, user.who, executor, chatfmt,
-                                cfa, 3, fmtbuf, sizeof(fmtbuf) - 1, &nOut)))
-                        {
-                            fmtbuf[nOut] = '\0';
-                            m_pINotify->RawNotify(user.who, fmtbuf);
-                            continue;
-                        }
-                    }
-                }
-            }
-
-            if ('\0' != mogFmt[0])
-            {
-                m_pINotify->RawNotify(user.who, mogFmt);
-            }
-            else
-            {
-                m_pINotify->RawNotify(user.who, pMsg);
-            }
         }
+        m_pIStorage->NotifyComsys(user.who, executor,
+            ('\0' != mogFmt[0]) ? mogFmt.get() : pMsg);
     }
 
-    // Engine only evaluates MOGRIFY`* for non-join/leave traffic
-    // (comsys.cpp:1701).  Pass that through so join/leave history is not
-    // suppressed by a sticky NOBUFFER=1 under the module alone.
-    //
-    RecordChannelHistory(executor, ch, msg, bJoinLeaveMsg);
+    if (!bObject)
+    {
+        ch->chan_obj = NOTHING;
+    }
+    else if (!bMogNobuffer)
+    {
+        RecordChannelHistory(ch, msg);
+    }
 }
 
-// ---------------------------------------------------------------------------
-// Append a message to the channel's recall buffer (#1564).
+// The number of messages which the channel keeps, or nDefault if this has
+// never been set.
 //
-// The engine's SendChannelMessage writes HISTORY_n at comsys.cpp:1851.  The
-// module never did, so do_crecall above read HISTORY_n attributes that
-// nothing wrote: recall came back empty on a channel with obvious traffic,
-// with cmsgs and cbuffer both reporting healthy values because those come
-// from elsewhere.  Silent, and invisible to any test that did not read the
-// history back.
-//
-// The index must be num_messages % logmax computed AFTER the increment in
-// the caller, which is exactly what do_crecall's read expects.
-//
-// Join and leave messages are logged too.  The engine guards its logging
-// block only on the channel object being valid, not on bJoinLeaveMsg, and
-// its recall output does include "has joined this channel".
-//
-// GOD (dbref 1) is the executor, matching both the engine -- which writes
-// with atr_add(..., GOD, ...) -- and this module's existing use of a GOD
-// executor for channel-object attributes.  The speaker is an ordinary
-// member who will not usually control the channel object, so passing the
-// executor through would fail bCanSetAttr for most messages.
-//
-// LOG_TIMESTAMPS (#1570): when the attribute is present and non-empty on the
-// channel object, wrap the line as the engine does -- "[%s] %s" with
-// CLinearTimeAbsolute::ReturnDateString(0).  libmux exports that class, so
-// the module can match the engine's format rather than inventing a second
-// one with strftime.  @cset/timestamp_logs sets or clears the attribute;
-// without this consult it reported success while history stayed plain.
-//
-// MOGRIFY`NOBUFFER (#1572).
-//
-// The engine evaluates the hook with three arguments -- channel name, message,
-// and the sender as "#<dbref>" -- and skips the recall buffer when the result
-// is true by xlate() (comsys.cpp:1727).  The module can do the same: it already
-// holds mux_IEvaluator, whose EvalWithArgs exists for exactly this (the
-// interface comment cites MOGRIFY`BLOCK, #1194).
-//
-// Evaluated via EvalWithArgs (same path as blocked_by_mogrify), with xlate-
-// style truth on the result so "0" and empty stay off.  A hook added now
-// should match the engine rather than invent a second meaning.
-//
-// Evaluate MOGRIFY`<suffix> on the channel object (#1572).
-//
-// The engine's call_mogrifier (comsys.cpp:1307) reads the attribute and runs
-// it with mux_exec as the channel object, with the speaker as enactor.  This
-// is that, through the module's evaluator interface.  A GOD executor is used
-// for the attribute READ so AF_DARK channel-object attributes are visible --
-// the speaker is an ordinary member and usually cannot see them.
-//
-bool CComsysMod::mogrify_eval(struct channel *ch, dbref executor,
-    const UTF8 *suffix, const UTF8 *args[], int nargs,
-    UTF8 *out, size_t outsz)
+int64_t CComsysMod::channel_logmax(struct channel *ch, int64_t nDefault)
 {
-    if (nullptr != out && 0 < outsz)
-    {
-        out[0] = '\0';
-    }
-    if (  nullptr == ch
-       || ch->chan_obj < 0
-       || nullptr == out
-       || nullptr == m_pIAttributeAccess
-       || nullptr == m_pIEvaluator)
-    {
-        return false;
-    }
-
-    bool bValid = false;
-    if (nullptr != m_pIObjectInfo)
-    {
-        m_pIObjectInfo->IsValid(ch->chan_obj, &bValid);
-    }
-    if (!bValid)
-    {
-        return false;
-    }
-
-    UTF8 aname[64];
-    mux_sprintf(aname, sizeof(aname), T("MOGRIFY`%s"),
-             reinterpret_cast<const char *>(suffix));
-
-    UTF8 expr[MOD_LBUF_SIZE];
-    size_t nExpr = 0;
-    if (MUX_FAILED(m_pIAttributeAccess->GetAttribute(1, ch->chan_obj, aname,
-            expr, sizeof(expr) - 1, &nExpr))
-        || 0 == nExpr)
-    {
-        return false;
-    }
-    expr[nExpr] = '\0';
-    if ('\0' == expr[0])
-    {
-        return false;
-    }
-
-    size_t nResult = 0;
-    if (MUX_FAILED(m_pIEvaluator->EvalWithArgs(ch->chan_obj, ch->chan_obj,
-            executor, expr, args, nargs, out, outsz - 1, &nResult)))
-    {
-        out[0] = '\0';
-        return false;
-    }
-    out[nResult] = '\0';
-    return true;
-}
-
-// Approximate xlate() (functions.cpp) for the common 0/1/empty results
-// without pulling engine-private xlate into the module.  Leading "#-" is
-// false; bare "#N" is true; "0" is false; other non-empty is true.
-//
-bool CComsysMod::mogrify_truthy(const UTF8 *result)
-{
-    const char *p = reinterpret_cast<const char *>(result);
-    while (' ' == *p) p++;
-    if ('\0' == *p) return false;
-    if ('#' == *p) return ('-' != p[1]);
-    if ('0' == p[0] && '\0' == p[1]) return false;
-    return true;
-}
-
-bool CComsysMod::nobuffer_by_mogrify(dbref executor, struct channel *ch,
-    const UTF8 *msg)
-{
-    if (  nullptr == ch
-       || ch->chan_obj < 0
-       || nullptr == m_pIAttributeAccess
-       || nullptr == m_pIEvaluator
-       || nullptr == msg)
-    {
-        return false;
-    }
-
-    bool bValid = false;
-    if (nullptr != m_pIObjectInfo)
-    {
-        m_pIObjectInfo->IsValid(ch->chan_obj, &bValid);
-    }
-    if (!bValid)
-    {
-        return false;
-    }
-
-    UTF8 expr[MOD_LBUF_SIZE];
-    size_t nExpr = 0;
-    MUX_RESULT mr = m_pIAttributeAccess->GetAttribute(1, ch->chan_obj,
-        T("MOGRIFY`NOBUFFER"), expr, sizeof(expr) - 1, &nExpr);
-    if (MUX_FAILED(mr) || 0 == nExpr)
-    {
-        return false;
-    }
-    expr[nExpr] = '\0';
-
-    UTF8 sdrBuf[32];
-    mux_sprintf(sdrBuf, sizeof(sdrBuf), T("#%d"),
-             static_cast<int>(executor));
-    const UTF8 *args[3] = { ch->name, msg, sdrBuf };
-
-    UTF8 result[MOD_LBUF_SIZE];
-    size_t nResult = 0;
-    // Match call_mogrifier / blocked_by_mogrify: evaluate as the channel
-    // object with the speaker as enactor (comsys.cpp:1342).
-    //
-    mr = m_pIEvaluator->EvalWithArgs(ch->chan_obj, ch->chan_obj, executor,
-        expr, args, 3, result, sizeof(result) - 1, &nResult);
-    if (MUX_FAILED(mr) || 0 == nResult)
-    {
-        return false;
-    }
-    result[nResult] = '\0';
-
-    // Approximate xlate() (functions.cpp) for the common 0/1/empty results
-    // without pulling engine-private xlate into the module.  Leading "#-" is
-    // false; bare "#N" is true; "0" is false; other non-empty is true.
-    //
-    const char *p = reinterpret_cast<const char *>(result);
-    while (' ' == *p) p++;
-    if ('\0' == *p) return false;
-    if ('#' == *p) return ('-' != p[1]);
-    if ('0' == p[0] && '\0' == p[1]) return false;
-    return true;
-}
-
-void CComsysMod::RecordChannelHistory(dbref executor, struct channel *ch,
-    const UTF8 *msg, bool bJoinLeaveMsg)
-{
-    // MOGRIFY`NOBUFFER keeps a line out of the recall buffer (#1572).  The
-    // engine honours it; the module did not, so a channel that suppressed
-    // history under the engine still recorded it under the module.
-    // Join/leave is not evaluated by the engine either (comsys.cpp:1701).
-    //
-    if (  !bJoinLeaveMsg
-       && nobuffer_by_mogrify(executor, ch, msg))
-    {
-        return;
-    }
-
-    if (  nullptr == m_pIAttributeAccess
-       || nullptr == m_pIObjectInfo
-       || nullptr == ch
-       || nullptr == msg)
-    {
-        return;
-    }
-
-    bool bValid = false;
-    m_pIObjectInfo->IsValid(ch->chan_obj, &bValid);
-    if (!bValid)
-    {
-        return;
-    }
-
     UTF8 valbuf[64];
+    valbuf[0] = '\0';
     size_t nLen = 0;
-    int64_t logmax = 0;
-    MUX_RESULT mr = m_pIAttributeAccess->GetAttribute(1, ch->chan_obj,
-        T("MAX_LOG"), valbuf, sizeof(valbuf) - 1, &nLen);
-    if (MUX_SUCCEEDED(mr) && 0 < nLen)
-    {
-        valbuf[nLen] = '\0';
-        logmax = mux_atoi64(valbuf);
-    }
+    m_pIAttributeAccess->GetAttribute(1, ch->chan_obj, T("MAX_LOG"), valbuf,
+        sizeof(valbuf) - 1, &nLen);
+    return (0 < nLen) ? mux_atoi64(valbuf) : nDefault;
+}
 
+// Keep a message as HISTORY_n on the channel object, for 'last' and crecall().
+//
+void CComsysMod::RecordChannelHistory(struct channel *ch, const UTF8 *msg)
+{
+    int64_t logmax = channel_logmax(ch, 0);
     if (logmax < 1)
     {
-        // Channel does not log; do_crecall reports the same condition.
-        //
         return;
+    }
+    if (MAX_RECALL_REQUEST < logmax)
+    {
+        logmax = MAX_RECALL_REQUEST;
+        UTF8 valbuf[32];
+        mux_sprintf(valbuf, sizeof(valbuf), T("%d"), MAX_RECALL_REQUEST);
+        m_pIStorage->SetChannelAttr(ch->name, T("MAX_LOG"), valbuf);
     }
 
     UTF8 histattr[64];
     mux_sprintf(histattr, sizeof(histattr),
-             T("HISTORY_%d"), ((ch->num_messages % logmax) + logmax) % logmax);
+             T("HISTORY_%d"),
+             static_cast<int>(((ch->num_messages % logmax) + logmax) % logmax));
 
     const UTF8 *payload = msg;
-    UTF8 stamped[MOD_LBUF_SIZE];
+    LBuf stamped = LBuf_Src("comsys_mod");
     UTF8 tsattr[64];
     size_t nTs = 0;
-    mr = m_pIAttributeAccess->GetAttribute(1, ch->chan_obj,
+    MUX_RESULT mr = m_pIAttributeAccess->GetAttribute(1, ch->chan_obj,
         T("LOG_TIMESTAMPS"), tsattr, sizeof(tsattr) - 1, &nTs);
     // Engine uses atr_get_info (presence); @cset clears by writing "".
     // Treat non-empty as on, empty/missing as off.
@@ -1675,30 +1386,14 @@ void CComsysMod::RecordChannelHistory(dbref executor, struct channel *ch,
         ltaNow.GetLocal();
         // Same shape as comsys.cpp:1857-1865.
         //
-        mux_sprintf(stamped, sizeof(stamped),
+        mux_sprintf(stamped, LBUF_SIZE,
                  T("[%s] %s"),
                  reinterpret_cast<const char *>(ltaNow.ReturnDateString(0)),
                  reinterpret_cast<const char *>(msg));
         payload = stamped;
     }
 
-    // Check the write (#1620).  SetAttribute is permission-checked, and the
-    // engine writes these same attributes as GOD with AF_CONST -- which
-    // bCanSetAttr denies in every branch, God included.  So on a game that
-    // ever ran the built-in comsys, a HISTORY_n slot the engine wrote is
-    // refused here forever once the ring wraps onto it.  num_messages is a
-    // relational column and keeps counting, so the counter and the history
-    // silently diverge: exactly #1564's symptom, from a different cause.
-    //
-    // This does not make the write land.  It makes a lost message say so
-    // instead of vanishing, which is the difference between #1564 taking an
-    // investigation and taking a log grep.
-    //
-    // Through the engine (#1620).  The permission-checked route is refused
-    // by the AF_CONST the engine puts on these, so a slot the engine wrote
-    // first was frozen against the module forever once the ring wrapped
-    // onto it -- and num_messages kept counting, which is #1564's symptom
-    // arriving by a second route.
+    // Through the engine, which owns these attributes (#1620).
     //
     MUX_RESULT mrHist = (nullptr != m_pIStorage)
         ? m_pIStorage->SetChannelAttr(ch->name, histattr, payload)
@@ -1727,21 +1422,16 @@ void CComsysMod::RecordChannelHistory(dbref executor, struct channel *ch,
 void CComsysMod::do_joinchannel(dbref player, struct channel *ch)
 {
     struct comuser *user = select_user(ch, player);
+    LBuf msg = LBuf_Src("comsys_mod");
+    int attr;
 
     if (nullptr == user)
     {
-        // #1195: enforce membership cap like the engine.
-        //
         if (static_cast<int>(ch->users.size()) >= MAX_USERS_PER_CHANNEL)
         {
-            if (nullptr != m_pINotify)
-            {
-                UTF8 msg[256];
-                mux_sprintf(msg, sizeof(msg),
-                         M_("Too many people on channel %s already."),
-                         reinterpret_cast<const char *>(ch->name));
-                m_pINotify->RawNotify(player, msg);
-            }
+            mux_sprintf(msg, LBUF_SIZE,
+                M_("Too many people on channel %s already."), ch->name);
+            m_pINotify->RawNotify(player, msg);
             return;
         }
 
@@ -1749,56 +1439,35 @@ void CComsysMod::do_joinchannel(dbref player, struct channel *ch)
         cu.who = player;
         cu.bUserIsOn = true;
         cu.ComTitleStatus = true;
-        cu.bGagJoinLeave = false;
-        // #1195: UNDEAD connection, not "always true".
-        //
-        cu.bConnected = undead_connected(player);
+        if (undead_connected(player))
+        {
+            cu.arrive();
+        }
 
         auto result = ch->users.emplace(player, std::move(cu));
         user = &result.first->second;
-
         sqlite_wt_channel_user(ch->name, *user);
+        attr = kA_COMJOIN;
     }
     else if (!user->bUserIsOn)
     {
         user->bUserIsOn = true;
         sqlite_wt_channel_user(ch->name, *user);
+        attr = kA_COMON;
     }
     else
     {
-        if (nullptr != m_pINotify)
-        {
-            UTF8 msg[256];
-            mux_sprintf(msg, sizeof(msg),
-                     M_("You are already on channel %s."),
-                     reinterpret_cast<const char *>(ch->name));
-            m_pINotify->RawNotify(player, msg);
-        }
+        mux_sprintf(msg, LBUF_SIZE, M_("You are already on channel %s."),
+            ch->name);
+        m_pINotify->RawNotify(player, msg);
         return;
     }
 
-    // Engine suppresses join announce for Hidden players.
-    //
-    if (is_hidden(player))
+    if (!is_hidden(player))
     {
-        return;
+        announce(ch, user, M_("%s has joined this channel."));
     }
-
-    UTF8 pfxNormal[MOD_LBUF_SIZE];
-    UTF8 pfxNoComtitle[MOD_LBUF_SIZE];
-    BuildSpeakerPrefix(ch, user, pfxNormal, sizeof(pfxNormal),
-                       pfxNoComtitle, sizeof(pfxNoComtitle));
-
-    UTF8 msg[MOD_LBUF_SIZE];
-    UTF8 msgNoComtitle[MOD_LBUF_SIZE];
-    mux_sprintf(msg, sizeof(msg),
-             M_("%s has joined this channel."),
-             reinterpret_cast<const char *>(pfxNormal));
-    mux_sprintf(msgNoComtitle, sizeof(msgNoComtitle),
-             M_("%s has joined this channel."),
-             reinterpret_cast<const char *>(pfxNoComtitle));
-    SendChannelMessage(player, ch, msg,
-        ('\0' != pfxNoComtitle[0]) ? msgNoComtitle : nullptr, true);
+    m_pIStorage->ShowChannelMOTD(ch->chan_obj, player, attr);
 }
 
 void CComsysMod::do_leavechannel(dbref player, struct channel *ch)
@@ -1809,37 +1478,17 @@ void CComsysMod::do_leavechannel(dbref player, struct channel *ch)
         return;
     }
 
-    if (nullptr != m_pINotify)
-    {
-        UTF8 msg[256];
-        mux_sprintf(msg, sizeof(msg),
-                 M_("You have left channel %s."),
-                 reinterpret_cast<const char *>(ch->name));
-        m_pINotify->RawNotify(player, msg);
-    }
+    LBuf msg = LBuf_Src("comsys_mod");
+    mux_sprintf(msg, LBUF_SIZE, M_("You have left channel %s."), ch->name);
+    m_pINotify->RawNotify(player, msg);
 
     if (user->bUserIsOn)
     {
-        // Engine suppresses leave announce for Hidden players.
-        //
         if (!is_hidden(player))
         {
-            UTF8 pfxNormal[MOD_LBUF_SIZE];
-            UTF8 pfxNoComtitle[MOD_LBUF_SIZE];
-            BuildSpeakerPrefix(ch, user, pfxNormal, sizeof(pfxNormal),
-                               pfxNoComtitle, sizeof(pfxNoComtitle));
-
-            UTF8 msg[MOD_LBUF_SIZE];
-            UTF8 msgNoComtitle[MOD_LBUF_SIZE];
-            mux_sprintf(msg, sizeof(msg),
-                     M_("%s has left this channel."),
-                     reinterpret_cast<const char *>(pfxNormal));
-            mux_sprintf(msgNoComtitle, sizeof(msgNoComtitle), M_("%s has left this channel."),
-                     reinterpret_cast<const char *>(pfxNoComtitle));
-            SendChannelMessage(player, ch, msg,
-                ('\0' != pfxNoComtitle[0]) ? msgNoComtitle : nullptr, true);
+            announce(ch, user, M_("%s has left this channel."));
         }
-
+        m_pIStorage->ShowChannelMOTD(ch->chan_obj, player, kA_COMOFF);
         user->bUserIsOn = false;
         sqlite_wt_channel_user(ch->name, *user);
     }
@@ -1849,91 +1498,119 @@ void CComsysMod::do_leavechannel(dbref player, struct channel *ch)
 // Channel who list.
 // ---------------------------------------------------------------------------
 
-void CComsysMod::do_comwho(dbref player, struct channel *ch)
+void CComsysMod::do_comwho_line(dbref player, struct channel *ch,
+    const struct comuser &user)
 {
-    if (nullptr == m_pINotify || nullptr == m_pIObjectInfo)
+    LBuf name = LBuf_Src("comsys_mod");
+    name[0] = '\0';
+    m_pIObjectInfo->UnparseObject(player, user.who, false, name, LBUF_SIZE);
+    if (user.title.empty())
     {
+        m_pINotify->RawNotify(player, name);
         return;
     }
 
-    // #1195: mirror engine do_comwho — players vs objects; filter Hidden
-    // unless Wizard_Who / See_Hidden.
+    LBuf msg = LBuf_Src("comsys_mod");
+    const UTF8 *pTitle = reinterpret_cast<const UTF8 *>(user.title.c_str());
+    const bool bSpoof = ((ch->type & CHANNEL_SPOOF) != 0);
+    bool bStaff = false;
+    m_pIObjectInfo->IsWizRoy(player, &bStaff);
+    if (  bStaff
+       || flag_set(player, MOD_FLAG_WORD2, MOD_FLAG_STAFF))
+    {
+        mux_sprintf(msg, LBUF_SIZE, T("%s as %s%s%s"), name.get(), pTitle,
+            bSpoof ? T("") : T(" "), bSpoof ? T("") : name.get());
+    }
+    else if (bSpoof)
+    {
+        mux_sprintf(msg, LBUF_SIZE, T("%s"), pTitle);
+    }
+    else
+    {
+        mux_sprintf(msg, LBUF_SIZE, T("%s %s"), pTitle, name.get());
+    }
+    m_pINotify->RawNotify(player, msg);
+}
+
+void CComsysMod::do_comwho(dbref player, struct channel *ch)
+{
+    const bool bMaySeeHidden = may_see_hidden(player);
+
+    // The newest first.
     //
-    bool bSeeHidden = false;
-    bool bWizardWho = false;
-    m_pIObjectInfo->SeeHidden(player, &bSeeHidden);
-    m_pIObjectInfo->WizardWho(player, &bWizardWho);
-    const bool bMaySeeHidden = bSeeHidden || bWizardWho;
-
-    m_pINotify->RawNotify(player, M_("-- Players --"));
-
+    std::vector<comuser *> users;
     for (auto &kv : ch->users)
     {
-        comuser &user = kv.second;
+        users.push_back(&kv.second);
+    }
+    std::stable_sort(users.begin(), users.end(),
+        [](const comuser *a, const comuser *b) { return a->nArrival > b->nArrival; });
+
+    m_pINotify->RawNotify(player, M_("-- Players --"));
+    for (comuser *user : users)
+    {
         bool bPlayer = false;
-        m_pIObjectInfo->IsPlayer(user.who, &bPlayer);
+        m_pIObjectInfo->IsPlayer(user->who, &bPlayer);
         if (!bPlayer)
         {
             continue;
         }
 
         bool bConnected = false;
-        m_pIObjectInfo->IsConnected(user.who, &bConnected);
-        const bool bHidden = is_hidden(user.who);
-
-        if (bConnected && (!bHidden || bMaySeeHidden))
+        m_pIObjectInfo->IsConnected(user->who, &bConnected);
+        const bool bHidden = is_hidden(user->who);
+        if (  bConnected
+           && (  !bHidden
+              || bMaySeeHidden))
         {
-            if (user.bUserIsOn)
+            if (user->bUserIsOn)
             {
-                const UTF8 *pName = nullptr;
-                m_pIObjectInfo->GetMoniker(user.who, &pName);
-                if (nullptr != pName)
-                {
-                    m_pINotify->RawNotify(player, pName);
-                }
+                do_comwho_line(player, ch, *user);
             }
         }
         else if (!bHidden)
         {
-            // Stale presence — disconnect from this channel's view.
-            //
-            do_comdisconnectchannel(user.who, ch->name);
+            user->bConnected = false;
         }
     }
 
     m_pINotify->RawNotify(player, M_("-- Objects --"));
-
-    for (auto &kv : ch->users)
+    for (comuser *user : users)
     {
-        const comuser &user = kv.second;
         bool bPlayer = false;
-        m_pIObjectInfo->IsPlayer(user.who, &bPlayer);
+        m_pIObjectInfo->IsPlayer(user->who, &bPlayer);
         if (bPlayer)
         {
             continue;
         }
 
         bool bGoing = false;
-        m_pIObjectInfo->IsGoing(user.who, &bGoing);
-        if (bGoing)
+        m_pIObjectInfo->IsGoing(user->who, &bGoing);
+        dbref owner = NOTHING;
+        m_pIObjectInfo->GetOwner(user->who, &owner);
+        if (  bGoing
+           && 1 == owner)
         {
-            continue;
+            user->bConnected = false;
         }
-        if (user.bUserIsOn)
+        else if (user->bUserIsOn)
         {
-            const UTF8 *pName = nullptr;
-            m_pIObjectInfo->GetMoniker(user.who, &pName);
-            if (nullptr != pName)
-            {
-                m_pINotify->RawNotify(player, pName);
-            }
+            do_comwho_line(player, ch, *user);
         }
     }
 
-    UTF8 msg[256];
-    mux_sprintf(msg, sizeof(msg),
-             T("-- %s --"), reinterpret_cast<const char *>(ch->name));
+    LBuf msg = LBuf_Src("comsys_mod");
+    mux_sprintf(msg, LBUF_SIZE, M_("-- %s --"), ch->name);
     m_pINotify->RawNotify(player, msg);
+}
+
+bool CComsysMod::may_see_hidden(dbref player)
+{
+    bool bSeeHidden = false;
+    bool bWizardWho = false;
+    m_pIObjectInfo->SeeHidden(player, &bSeeHidden);
+    m_pIObjectInfo->WizardWho(player, &bWizardWho);
+    return bSeeHidden || bWizardWho;
 }
 
 // ---------------------------------------------------------------------------
@@ -1963,19 +1640,7 @@ void CComsysMod::do_comlast(dbref player, struct channel *ch, int arg)
 
     const dbref obj = ch->chan_obj;
 
-    // Read MAX_LOG attribute to determine logging depth.
-    //
-    UTF8 valbuf[64];
-    size_t nLen = 0;
-    int64_t logmax = 0;
-    MUX_RESULT mr = m_pIAttributeAccess->GetAttribute(player, obj,
-        T("MAX_LOG"), valbuf, sizeof(valbuf) - 1, &nLen);
-    if (MUX_SUCCEEDED(mr) && 0 < nLen)
-    {
-        valbuf[nLen] = '\0';
-        logmax = mux_atoi64(valbuf);
-    }
-
+    int64_t logmax = channel_logmax(ch, MAX_RECALL_REQUEST);
     if (logmax < 1)
     {
         m_pINotify->RawNotify(player, M_("Channel does not log."));
@@ -1988,13 +1653,13 @@ void CComsysMod::do_comlast(dbref player, struct channel *ch, int arg)
     }
     if (arg > logmax)
     {
-        arg = logmax;
+        arg = static_cast<int>(logmax);
     }
 
     int histnum = ch->num_messages - arg;
 
-    UTF8 msg[MOD_LBUF_SIZE];
-    mux_sprintf(msg, sizeof(msg),
+    LBuf msg = LBuf_Src("comsys_mod");
+    mux_sprintf(msg, LBUF_SIZE,
              M_("%s -- Begin Comsys Recall --"),
              reinterpret_cast<const char *>(ch->header));
     m_pINotify->RawNotify(player, msg);
@@ -2004,12 +1669,16 @@ void CComsysMod::do_comlast(dbref player, struct channel *ch, int arg)
         histnum++;
         UTF8 attrname[64];
         mux_sprintf(attrname, sizeof(attrname),
-                 T("HISTORY_%d"), ((histnum % logmax) + logmax) % logmax);
+                 T("HISTORY_%d"),
+                 static_cast<int>(((histnum % logmax) + logmax) % logmax));
 
-        UTF8 message[MOD_LBUF_SIZE];
+        LBuf message = LBuf_Src("comsys_mod");
         size_t msgLen = 0;
-        mr = m_pIAttributeAccess->GetAttribute(player, obj,
-            attrname, message, sizeof(message) - 1, &msgLen);
+        // Everybody on the channel may see what was said, but not the
+        // attribute itself.
+        //
+        MUX_RESULT mr = m_pIAttributeAccess->GetAttribute(1, obj,
+            attrname, message, LBUF_SIZE - 1, &msgLen);
         if (MUX_SUCCEEDED(mr) && 0 < msgLen)
         {
             message[msgLen] = '\0';
@@ -2017,7 +1686,7 @@ void CComsysMod::do_comlast(dbref player, struct channel *ch, int arg)
         }
     }
 
-    mux_sprintf(msg, sizeof(msg),
+    mux_sprintf(msg, LBUF_SIZE,
              M_("%s -- End Comsys Recall --"),
              reinterpret_cast<const char *>(ch->header));
     m_pINotify->RawNotify(player, msg);
@@ -2050,8 +1719,8 @@ void CComsysMod::do_processcom(dbref player, const UTF8 *arg1, UTF8 *arg2)
     {
         if (nullptr != m_pINotify)
         {
-            UTF8 msg[256];
-            mux_sprintf(msg, sizeof(msg),
+            LBuf msg = LBuf_Src("comsys_mod");
+            mux_sprintf(msg, LBUF_SIZE,
                      M_("Unknown channel %s."),
                      reinterpret_cast<const char *>(arg1));
             m_pINotify->RawNotify(player, msg);
@@ -2067,6 +1736,18 @@ void CComsysMod::do_processcom(dbref player, const UTF8 *arg1, UTF8 *arg2)
             m_pINotify->RawNotify(player,
                 M_("You are not listed as on that channel.  "
                   "Delete this alias and readd."));
+        }
+        return;
+    }
+
+    // Gagged (non-wizard) may not speak on channels.
+    //
+    if (is_gagged(player) && !is_wizard(player))
+    {
+        if (nullptr != m_pINotify)
+        {
+            m_pINotify->RawNotify(player,
+                M_("GAGGED players may not speak on channels."));
         }
         return;
     }
@@ -2088,8 +1769,8 @@ void CComsysMod::do_processcom(dbref player, const UTF8 *arg1, UTF8 *arg2)
     {
         if (nullptr != m_pINotify)
         {
-            UTF8 msg[256];
-            mux_sprintf(msg, sizeof(msg),
+            LBuf msg = LBuf_Src("comsys_mod");
+            mux_sprintf(msg, LBUF_SIZE,
                      M_("You must be on %s to do that."),
                      reinterpret_cast<const char *>(arg1));
             m_pINotify->RawNotify(player, msg);
@@ -2108,7 +1789,7 @@ void CComsysMod::do_processcom(dbref player, const UTF8 *arg1, UTF8 *arg2)
     if (0 == strncmp(reinterpret_cast<const char *>(arg2), "last", 4)
         && ('\0' == arg2[4]
             || (' ' == arg2[4]
-                && '\0' != arg2[5])))
+                && is_integer(arg2 + 5))))
     {
         int64_t nRecall = 10; // DFLT_RECALL_REQUEST
         if (' ' == arg2[4])
@@ -2118,18 +1799,6 @@ void CComsysMod::do_processcom(dbref player, const UTF8 *arg1, UTF8 *arg2)
         int nRecallI = (nRecall > INT_MAX) ? INT_MAX
                       : (nRecall < 0) ? 0 : static_cast<int>(nRecall);
         do_comlast(player, ch, nRecallI);
-        return;
-    }
-
-    // #1194: Gagged (non-wizard) may not speak on channels.
-    //
-    if (is_gagged(player) && !is_wizard(player))
-    {
-        if (nullptr != m_pINotify)
-        {
-            m_pINotify->RawNotify(player,
-                M_("GAGGED players may not speak on channels."));
-        }
         return;
     }
 
@@ -2151,77 +1820,51 @@ void CComsysMod::do_processcom(dbref player, const UTF8 *arg1, UTF8 *arg2)
     {
         if (nullptr != m_pINotify)
         {
-            m_pINotify->RawNotify(player,
-                M_("You don’t have enough coins."));
+            GAME_CONFIG gc;
+            memset(&gc, 0, sizeof(gc));
+            gc.cbSize = sizeof(gc);
+            if (nullptr != m_pIGameConfig)
+            {
+                m_pIGameConfig->GetGameConfig(&gc);
+            }
+            LBuf msg = LBuf_Src("comsys_mod");
+            mux_sprintf(msg, LBUF_SIZE, M_("You don’t have enough %s."),
+                gc.many_coins);
+            m_pINotify->RawNotify(player, msg);
         }
         return;
     }
 
-    // #1194: MOGRIFY`BLOCK on the channel object.
+    // If MOGRIFY`BLOCK of the channel object says something, the player sees
+    // this, and nobody sees the message.
     //
-    if (blocked_by_mogrify(player, ch, arg2))
     {
-        return;
-    }
-
-    // Build and send the message.  The speaker prefix carries the comtitle
-    // (#1640); everything after it is unchanged.
-    //
-    UTF8 pfxNormal[MOD_LBUF_SIZE];
-    UTF8 pfxNoComtitle[MOD_LBUF_SIZE];
-    BuildSpeakerPrefix(ch, user, pfxNormal, sizeof(pfxNormal),
-                       pfxNoComtitle, sizeof(pfxNoComtitle));
-    const bool bHaveNoComtitle = ('\0' != pfxNoComtitle[0]);
-
-    UTF8 msg[MOD_LBUF_SIZE];
-    UTF8 msgNoComtitle[MOD_LBUF_SIZE];
-    msgNoComtitle[0] = '\0';
-    const char *pPose = reinterpret_cast<const char *>(arg2);
-
-    // One format string per shape, applied to both prefixes, so the two
-    // variants cannot drift apart the way the engine's and the module's did.
-    //
-    const UTF8 *pFmt;
-    if (':' == pPose[0])
-    {
-        // Pose: "<prefix> <action>", with the leading space already supplied
-        // when the pose starts with one.
-        //
-        pPose++;
-        if (' ' == *pPose)
+        const UTF8 chattype[2] =
         {
-            pPose++;
-            pFmt = T("%s%s");
-        }
-        else
+            (':' == arg2[0] || ';' == arg2[0]) ? arg2[0] : static_cast<UTF8>('"'), '\0'
+        };
+        UTF8 sdrBuf[32];
+        mux_sprintf(sdrBuf, sizeof(sdrBuf), T("#%d"), static_cast<int>(player));
+        const UTF8 *pName = nullptr;
+        m_pIObjectInfo->GetName(player, &pName);
+        const UTF8 *block_args[5] =
         {
-            pFmt = T("%s %s");
+            chattype, ch->name, arg2, (nullptr != pName) ? pName : T("???"), sdrBuf
+        };
+        LBuf blocked = LBuf_Src("comsys_mod");
+        mogrify_eval(ch, player, T("BLOCK"), block_args, 5, blocked);
+        if ('\0' != blocked[0])
+        {
+            m_pINotify->RawNotify(player, blocked);
+            return;
         }
     }
-    else if (';' == pPose[0])
-    {
-        // Semipose: "<prefix><text>"
-        //
-        pPose++;
-        pFmt = T("%s%s");
-    }
-    else
-    {
-        // Say: "<prefix> says, “<text>”"
-        //
-        pFmt = M_("%s says, “%s”");
-    }
 
-    mux_sprintf(msg, sizeof(msg), pFmt,
-             reinterpret_cast<const char *>(pfxNormal), pPose);
-    if (bHaveNoComtitle)
-    {
-        mux_sprintf(msgNoComtitle, sizeof(msgNoComtitle), pFmt,
-                 reinterpret_cast<const char *>(pfxNoComtitle), pPose);
-    }
-
-    SendChannelMessage(player, ch, msg,
-        bHaveNoComtitle ? msgNoComtitle : nullptr, false);
+    LBuf mess0 = LBuf_Src("comsys_mod");
+    LBuf mess1 = LBuf_Src("comsys_mod");
+    build_message(ch, user, ch->header, arg2, mess0, mess1);
+    SendChannelMessage(player, ch, mess0,
+        ('\0' != mess1[0]) ? mess1.get() : nullptr, false);
 }
 
 // ---------------------------------------------------------------------------
@@ -2597,25 +2240,26 @@ MUX_RESULT CComsysMod::ComList(dbref executor, const UTF8 *pPattern)
 
         if (nullptr != user)
         {
-            if (bWild && std::string::npos == ca.channel.find(
-                    reinterpret_cast<const char *>(pPattern)))
+            if (  bWild
+               && !wild_match(pPattern,
+                      reinterpret_cast<const UTF8 *>(ca.channel.c_str())))
             {
                 continue;
             }
 
-            UTF8 msg[256];
+            LBuf msg = LBuf_Src("comsys_mod");
             size_t pos = 0;
-            pos = append_ljust_field(msg, sizeof(msg), pos,
+            pos = append_ljust_field(msg, LBUF_SIZE, pos,
                 reinterpret_cast<const UTF8 *>(ca.alias.c_str()),
                 kComlistAliasCols);
-            pos = append_bytes(msg, sizeof(msg), pos, " ");
-            pos = append_ljust_field(msg, sizeof(msg), pos,
+            pos = append_bytes(msg, LBUF_SIZE, pos, " ");
+            pos = append_ljust_field(msg, LBUF_SIZE, pos,
                 reinterpret_cast<const UTF8 *>(ca.channel.c_str()),
                 kComlistChannelCols);
-            pos = append_bytes(msg, sizeof(msg), pos, " ");
-            if (pos < sizeof(msg))
+            pos = append_bytes(msg, LBUF_SIZE, pos, " ");
+            if (pos < LBUF_SIZE)
             {
-                mux_sprintf(msg + pos, sizeof(msg) - pos,
+                mux_sprintf(msg + pos, LBUF_SIZE - pos,
                     T("%s %s%s %s"),
                     user->bUserIsOn ? T("on ") : T("off"),
                     user->ComTitleStatus ? T("con ") : T("coff"),
@@ -2626,8 +2270,8 @@ MUX_RESULT CComsysMod::ComList(dbref executor, const UTF8 *pPattern)
         }
         else
         {
-            UTF8 msg[256];
-            mux_sprintf(msg, sizeof(msg),
+            LBuf msg = LBuf_Src("comsys_mod");
+            mux_sprintf(msg, LBUF_SIZE,
                      M_("Bad Comsys Alias: %s for Channel: %s"),
                      ca.alias.c_str(),
                      ca.channel.c_str());
@@ -2683,7 +2327,7 @@ MUX_RESULT CComsysMod::ComTitle(dbref executor, const UTF8 *pAlias,
         return MUX_E_NOTFOUND;
     }
 
-    UTF8 msg[256];
+    LBuf msg = LBuf_Src("comsys_mod");
     switch (key)
     {
     case COMTITLE_OFF:
@@ -2691,13 +2335,13 @@ MUX_RESULT CComsysMod::ComTitle(dbref executor, const UTF8 *pAlias,
         {
             user->ComTitleStatus = false;
             sqlite_wt_channel_user(ch->name, *user);
-            mux_sprintf(msg, sizeof(msg),
+            mux_sprintf(msg, LBUF_SIZE,
                      M_("Comtitles are now off for channel %s"),
                      reinterpret_cast<const char *>(ch->name));
         }
         else
         {
-            mux_sprintf(msg, sizeof(msg),
+            mux_sprintf(msg, LBUF_SIZE,
                      M_("You can not turn off comtitles on that channel."));
         }
         break;
@@ -2705,7 +2349,7 @@ MUX_RESULT CComsysMod::ComTitle(dbref executor, const UTF8 *pAlias,
     case COMTITLE_ON:
         user->ComTitleStatus = true;
         sqlite_wt_channel_user(ch->name, *user);
-        mux_sprintf(msg, sizeof(msg),
+        mux_sprintf(msg, LBUF_SIZE,
                  M_("Comtitles are now on for channel %s"),
                  reinterpret_cast<const char *>(ch->name));
         break;
@@ -2713,7 +2357,7 @@ MUX_RESULT CComsysMod::ComTitle(dbref executor, const UTF8 *pAlias,
     case COMTITLE_GAG:
         user->bGagJoinLeave = true;
         sqlite_wt_channel_user(ch->name, *user);
-        mux_sprintf(msg, sizeof(msg),
+        mux_sprintf(msg, LBUF_SIZE,
                  M_("Join/leave messages are now gagged for channel %s"),
                  reinterpret_cast<const char *>(ch->name));
         break;
@@ -2721,7 +2365,7 @@ MUX_RESULT CComsysMod::ComTitle(dbref executor, const UTF8 *pAlias,
     case COMTITLE_UNGAG:
         user->bGagJoinLeave = false;
         sqlite_wt_channel_user(ch->name, *user);
-        mux_sprintf(msg, sizeof(msg),
+        mux_sprintf(msg, LBUF_SIZE,
                  M_("Join/leave messages are now ungagged for channel %s"),
                  reinterpret_cast<const char *>(ch->name));
         break;
@@ -2729,17 +2373,16 @@ MUX_RESULT CComsysMod::ComTitle(dbref executor, const UTF8 *pAlias,
     default:
         // Set title.
         //
-        if (nullptr != pTitle && '\0' != *pTitle)
         {
-            user->title.assign(reinterpret_cast<const char *>(pTitle),
-                0, MAX_TITLE_LEN);
-        }
-        else
-        {
-            user->title.clear();
+            // No tabs or line ends, and no color which goes on after the end.
+            //
+            UTF8 title[MAX_TITLE_LEN + 1];
+            StripTabsAndTruncate((nullptr != pTitle) ? pTitle : T(""), title,
+                MAX_TITLE_LEN, MAX_TITLE_LEN);
+            user->title = reinterpret_cast<const char *>(title);
         }
         sqlite_wt_channel_user(ch->name, *user);
-        mux_sprintf(msg, sizeof(msg),
+        mux_sprintf(msg, LBUF_SIZE,
                  M_("Title set to ‘%s’ on channel %s."),
                  user->title.c_str(),
                  reinterpret_cast<const char *>(ch->name));
@@ -2810,9 +2453,8 @@ MUX_RESULT CComsysMod::ChanListFull(dbref executor, const UTF8 *pPattern)
     {
         struct channel *ch = kv.second.get();
 
-        if (bWild && nullptr == strstr(
-                reinterpret_cast<const char *>(ch->name),
-                reinterpret_cast<const char *>(pPattern)))
+        if (  bWild
+           && !wild_match(pPattern, ch->name))
         {
             continue;
         }
@@ -2852,7 +2494,7 @@ MUX_RESULT CComsysMod::ChanListFull(dbref executor, const UTF8 *pPattern)
             pHeader = T("-");
         }
 
-        UTF8 line[MOD_LBUF_SIZE];
+        LBuf line = LBuf_Src("comsys_mod");
         size_t pos = 0;
         line[pos++] = (ch->type & CHANNEL_PUBLIC) ? 'P' : '-';
         line[pos++] = (ch->type & CHANNEL_LOUD)   ? 'L' : '-';
@@ -2860,15 +2502,15 @@ MUX_RESULT CComsysMod::ChanListFull(dbref executor, const UTF8 *pPattern)
         line[pos++] = ' ';
         line[pos] = '\0';
 
-        pos = append_ljust_field(line, sizeof(line), pos, ch->name,
+        pos = append_ljust_field(line, LBUF_SIZE, pos, ch->name,
             kFullNameCols);
-        pos = append_bytes(line, sizeof(line), pos, " ");
-        pos = append_ljust_field(line, sizeof(line), pos, pHeader,
+        pos = append_bytes(line, LBUF_SIZE, pos, " ");
+        pos = append_ljust_field(line, LBUF_SIZE, pos, pHeader,
             kFullHeaderCols);
-        pos = append_bytes(line, sizeof(line), pos, " ");
-        pos = append_ljust_field(line, sizeof(line), pos, pOwnerName,
+        pos = append_bytes(line, LBUF_SIZE, pos, " ");
+        pos = append_ljust_field(line, LBUF_SIZE, pos, pOwnerName,
             kFullOwnerCols);
-        pos = append_bytes(line, sizeof(line), pos, " ");
+        pos = append_bytes(line, LBUF_SIZE, pos, " ");
 
         UTF8 access[4];
         access[0] = test_join_access(executor, ch)     ? 'J' : '-';
@@ -2877,11 +2519,11 @@ MUX_RESULT CComsysMod::ChanListFull(dbref executor, const UTF8 *pPattern)
         access[3] = '\0';
         // Access is 6 cols (JXR + pad); counts follow with no extra separator.
         //
-        pos = append_ljust_field(line, sizeof(line), pos, access,
+        pos = append_ljust_field(line, LBUF_SIZE, pos, access,
             kFullAccessCols);
-        if (pos < sizeof(line))
+        if (pos < LBUF_SIZE)
         {
-            mux_sprintf(line + pos, sizeof(line) - pos,
+            mux_sprintf(line + pos, LBUF_SIZE - pos,
                 T("%5d %4d"), static_cast<int>(ch->users.size()),
                 ch->num_messages);
         }
@@ -2952,9 +2594,8 @@ MUX_RESULT CComsysMod::ChanList(dbref executor, const UTF8 *pPattern,
 
         // Simple wildcard filter.
         //
-        if (bWild && nullptr == strstr(
-                reinterpret_cast<const char *>(ch->name),
-                reinterpret_cast<const char *>(pPattern)))
+        if (  bWild
+           && !wild_match(pPattern, ch->name))
         {
             continue;
         }
@@ -2976,7 +2617,8 @@ MUX_RESULT CComsysMod::ChanList(dbref executor, const UTF8 *pPattern,
                 m_pIPermissions->HasControl(executor, ch->charge_who,
                     &bControls);
             }
-            bVisible = bControls;
+            bVisible = (  bControls
+                       || nullptr != select_user(ch, executor));
         }
 
         if (!bVisible)
@@ -2994,11 +2636,22 @@ MUX_RESULT CComsysMod::ChanList(dbref executor, const UTF8 *pPattern,
             pOwnerName = T("???");
         }
 
-        const UTF8 *pDesc = (key & CLIST_HEADERS)
-            ? ch->header
-            : M_("No description.");
+        LBuf desc = LBuf_Src("comsys_mod");
+        desc[0] = '\0';
+        const UTF8 *pDesc = ch->header;
+        if (0 == (key & CLIST_HEADERS))
+        {
+            if (NOTHING != ch->chan_obj)
+            {
+                dbref aowner;
+                int aflags;
+                m_pIObjectInfo->AtrPGet(ch->chan_obj, kA_DESC, desc, LBUF_SIZE,
+                    &aowner, &aflags);
+            }
+            pDesc = ('\0' != desc[0]) ? desc.get() : T("No description.");
+        }
 
-        UTF8 line[MOD_LBUF_SIZE];
+        LBuf line = LBuf_Src("comsys_mod");
         size_t pos = 0;
         line[pos++] = (ch->type & CHANNEL_PUBLIC) ? 'P' : '-';
         line[pos++] = (ch->type & CHANNEL_LOUD)   ? 'L' : '-';
@@ -3006,19 +2659,19 @@ MUX_RESULT CComsysMod::ChanList(dbref executor, const UTF8 *pPattern,
         line[pos++] = ' ';
         line[pos] = '\0';
 
-        pos = append_ljust_field(line, sizeof(line), pos, ch->name,
+        pos = append_ljust_field(line, LBUF_SIZE, pos, ch->name,
             kClistNameCols);
-        pos = append_bytes(line, sizeof(line), pos, " ");
-        pos = append_ljust_field(line, sizeof(line), pos, pOwnerName,
+        pos = append_bytes(line, LBUF_SIZE, pos, " ");
+        pos = append_ljust_field(line, LBUF_SIZE, pos, pOwnerName,
             kClistOwnerCols);
-        pos = append_bytes(line, sizeof(line), pos, " ");
-        pos = append_ljust_field(line, sizeof(line), pos, pDesc,
+        pos = append_bytes(line, LBUF_SIZE, pos, " ");
+        pos = append_ljust_field(line, LBUF_SIZE, pos, pDesc,
             kClistThirdCols);
-        while (pos < kClistLineCols && pos + 1 < sizeof(line))
+        while (pos < kClistLineCols && pos + 1 < LBUF_SIZE)
         {
             line[pos++] = ' ';
         }
-        if (pos < sizeof(line))
+        if (pos < LBUF_SIZE)
         {
             line[pos] = '\0';
         }
@@ -3042,9 +2695,8 @@ MUX_RESULT CComsysMod::ChanWho(dbref executor, const UTF8 *pArg)
         return MUX_E_FAIL;
     }
 
-    if (nullptr == pArg || '\0' == *pArg)
+    if (nullptr == pArg)
     {
-        m_pINotify->RawNotify(executor, M_("You must specify a channel."));
         return MUX_E_INVALIDARG;
     }
 
@@ -3064,8 +2716,8 @@ MUX_RESULT CComsysMod::ChanWho(dbref executor, const UTF8 *pArg)
     struct channel *ch = select_channel(chanName);
     if (nullptr == ch)
     {
-        UTF8 msg[256];
-        mux_sprintf(msg, sizeof(msg),
+        LBuf msg = LBuf_Src("comsys_mod");
+        mux_sprintf(msg, LBUF_SIZE,
                  M_("Unknown channel %s."),
                  reinterpret_cast<const char *>(chanName));
         m_pINotify->RawNotify(executor, msg);
@@ -3095,52 +2747,46 @@ MUX_RESULT CComsysMod::ChanWho(dbref executor, const UTF8 *pArg)
     static const size_t kCwhoStatusCols = 6;
     static const size_t kCwhoPlayerCols = 6;
 
-    UTF8 msg[256];
-    mux_sprintf(msg, sizeof(msg),
-             T("-- %s --"), reinterpret_cast<const char *>(ch->name));
+    LBuf msg = LBuf_Src("comsys_mod");
+    mux_sprintf(msg, LBUF_SIZE,
+             M_("-- %s --"), reinterpret_cast<const char *>(ch->name));
     m_pINotify->RawNotify(executor, msg);
 
     {
         size_t pos = 0;
-        pos = append_ljust_field(msg, sizeof(msg), pos, M_("Name"),
+        pos = append_ljust_field(msg, LBUF_SIZE, pos, M_("Name"),
             kCwhoNameCols);
-        pos = append_bytes(msg, sizeof(msg), pos, " ");
-        pos = append_ljust_field(msg, sizeof(msg), pos, M_("Status"),
+        pos = append_bytes(msg, LBUF_SIZE, pos, " ");
+        pos = append_ljust_field(msg, LBUF_SIZE, pos, M_("Status"),
             kCwhoStatusCols);
-        pos = append_bytes(msg, sizeof(msg), pos, " ");
-        pos = append_ljust_field(msg, sizeof(msg), pos, M_("Player"),
+        pos = append_bytes(msg, LBUF_SIZE, pos, " ");
+        pos = append_ljust_field(msg, LBUF_SIZE, pos, M_("Player"),
             kCwhoPlayerCols);
         m_pINotify->RawNotify(executor, msg);
     }
 
+    const bool bMaySeeHidden = may_see_hidden(executor);
     for (auto &kv : ch->users)
     {
         comuser &user = kv.second;
 
-        // If not showing all, only show connected users.
-        //
-        if (!bAll)
+        if (  (  !bAll
+              && !undead_connected(user.who))
+           || (  is_hidden(user.who)
+              && !bMaySeeHidden))
         {
-            bool bConnected = false;
-            if (nullptr != m_pIObjectInfo)
-            {
-                m_pIObjectInfo->IsConnected(user.who, &bConnected);
-            }
-            if (!bConnected)
-            {
-                continue;
-            }
+            continue;
         }
 
         // UnparseObject for name+dbref+flags (#1640).  strip_color so
         // width arithmetic stays honest on colored monikers.
         //
-        UTF8 unparsed[MOD_LBUF_SIZE];
+        LBuf unparsed = LBuf_Src("comsys_mod");
         unparsed[0] = '\0';
         if (nullptr != m_pIObjectInfo)
         {
             m_pIObjectInfo->UnparseObject(executor, user.who, false,
-                unparsed, sizeof(unparsed));
+                unparsed, LBUF_SIZE);
         }
         if ('\0' == unparsed[0])
         {
@@ -3149,7 +2795,7 @@ MUX_RESULT CComsysMod::ChanWho(dbref executor, const UTF8 *pArg)
             {
                 m_pIObjectInfo->GetName(user.who, &pName);
             }
-            mux_sprintf(unparsed, sizeof(unparsed),
+            mux_sprintf(unparsed, LBUF_SIZE,
                      T("%s"), reinterpret_cast<const char *>(
                          (nullptr != pName) ? pName : T("???")));
         }
@@ -3161,19 +2807,19 @@ MUX_RESULT CComsysMod::ChanWho(dbref executor, const UTF8 *pArg)
         }
 
         size_t pos = 0;
-        pos = append_ljust_field(msg, sizeof(msg), pos,
+        pos = append_ljust_field(msg, LBUF_SIZE, pos,
             strip_color(unparsed), kCwhoNameCols);
-        pos = append_bytes(msg, sizeof(msg), pos, " ");
-        pos = append_ljust_field(msg, sizeof(msg), pos,
+        pos = append_bytes(msg, LBUF_SIZE, pos, " ");
+        pos = append_ljust_field(msg, LBUF_SIZE, pos,
             user.bUserIsOn ? T("on ") : T("off"), kCwhoStatusCols);
-        pos = append_bytes(msg, sizeof(msg), pos, " ");
-        pos = append_ljust_field(msg, sizeof(msg), pos,
+        pos = append_bytes(msg, LBUF_SIZE, pos, " ");
+        pos = append_ljust_field(msg, LBUF_SIZE, pos,
             bPlayer ? T("yes") : T("no "), kCwhoPlayerCols);
         m_pINotify->RawNotify(executor, msg);
     }
 
-    mux_sprintf(msg, sizeof(msg),
-             T("-- %s --"), reinterpret_cast<const char *>(ch->name));
+    mux_sprintf(msg, LBUF_SIZE,
+             M_("-- %s --"), reinterpret_cast<const char *>(ch->name));
     m_pINotify->RawNotify(executor, msg);
     return MUX_S_OK;
 }
@@ -3195,8 +2841,8 @@ MUX_RESULT CComsysMod::CEmit(dbref executor, const UTF8 *pChannel,
     {
         if (nullptr != m_pINotify)
         {
-            UTF8 msg[256];
-            mux_sprintf(msg, sizeof(msg),
+            LBuf msg = LBuf_Src("comsys_mod");
+            mux_sprintf(msg, LBUF_SIZE,
                      M_("Channel %s does not exist."),
                      reinterpret_cast<const char *>(pChannel));
             m_pINotify->RawNotify(executor, msg);
@@ -3224,16 +2870,16 @@ MUX_RESULT CComsysMod::CEmit(dbref executor, const UTF8 *pChannel,
         return MUX_E_PERMISSION;
     }
 
-    UTF8 msg[MOD_LBUF_SIZE];
+    LBuf msg = LBuf_Src("comsys_mod");
     if (key == CEMIT_NOHEADER)
     {
-        strncpy(reinterpret_cast<char *>(msg),
-                reinterpret_cast<const char *>(pText), sizeof(msg) - 1);
-        msg[sizeof(msg) - 1] = '\0';
+        strncpy(reinterpret_cast<char *>(msg.get()),
+                reinterpret_cast<const char *>(pText), LBUF_SIZE - 1);
+        msg[LBUF_SIZE - 1] = '\0';
     }
     else
     {
-        mux_sprintf(msg, sizeof(msg),
+        mux_sprintf(msg, LBUF_SIZE,
                  T("%s %s"),
                  reinterpret_cast<const char *>(ch->header),
                  reinterpret_cast<const char *>(pText));
@@ -3259,11 +2905,11 @@ MUX_RESULT CComsysMod::CSet(dbref executor, const UTF8 *pChannel,
     struct channel *ch = select_channel(pChannel);
     if (nullptr == ch)
     {
-        UTF8 msg[MOD_LBUF_SIZE];
-        mux_sprintf(msg, sizeof(msg),
+        LBuf msg = LBuf_Src("comsys_mod");
+        mux_sprintf(msg, LBUF_SIZE,
                  M_("@cset: Channel %s does not exist."),
                  reinterpret_cast<const char *>(pChannel));
-        m_pINotify->Notify(executor, msg);
+        m_pINotify->RawNotify(executor, msg);
         return MUX_S_OK;
     }
 
@@ -3275,18 +2921,18 @@ MUX_RESULT CComsysMod::CSet(dbref executor, const UTF8 *pChannel,
     m_pIPermissions->HasCommAll(executor, &bCommAll);
     if (!bControls && !bCommAll)
     {
-        m_pINotify->Notify(executor, M_("Permission denied."));
+        m_pINotify->RawNotify(executor, M_("Permission denied."));
         return MUX_S_OK;
     }
 
     const UTF8 *msg = nullptr;
-    UTF8 msgbuf[MOD_LBUF_SIZE];
+    LBuf msgbuf = LBuf_Src("comsys_mod");
 
     switch (key)
     {
     case CSET_PUBLIC:
         ch->type |= CHANNEL_PUBLIC;
-        mux_sprintf(msgbuf, sizeof(msgbuf),
+        mux_sprintf(msgbuf, LBUF_SIZE,
                  M_("@cset: Channel %s placed on the public listings."),
                  reinterpret_cast<const char *>(pChannel));
         msg = msgbuf;
@@ -3294,7 +2940,7 @@ MUX_RESULT CComsysMod::CSet(dbref executor, const UTF8 *pChannel,
 
     case CSET_PRIVATE:
         ch->type &= ~CHANNEL_PUBLIC;
-        mux_sprintf(msgbuf, sizeof(msgbuf),
+        mux_sprintf(msgbuf, LBUF_SIZE,
                  M_("@cset: Channel %s taken off the public listings."),
                  reinterpret_cast<const char *>(pChannel));
         msg = msgbuf;
@@ -3302,7 +2948,7 @@ MUX_RESULT CComsysMod::CSet(dbref executor, const UTF8 *pChannel,
 
     case CSET_LOUD:
         ch->type |= CHANNEL_LOUD;
-        mux_sprintf(msgbuf, sizeof(msgbuf),
+        mux_sprintf(msgbuf, LBUF_SIZE,
                  M_("@cset: Channel %s now sends connect/disconnect msgs."),
                  reinterpret_cast<const char *>(pChannel));
         msg = msgbuf;
@@ -3310,7 +2956,7 @@ MUX_RESULT CComsysMod::CSet(dbref executor, const UTF8 *pChannel,
 
     case CSET_QUIET:
         ch->type &= ~CHANNEL_LOUD;
-        mux_sprintf(msgbuf, sizeof(msgbuf),
+        mux_sprintf(msgbuf, LBUF_SIZE,
                  M_("@cset: Channel %s connect/disconnect msgs muted."),
                  reinterpret_cast<const char *>(pChannel));
         msg = msgbuf;
@@ -3318,7 +2964,7 @@ MUX_RESULT CComsysMod::CSet(dbref executor, const UTF8 *pChannel,
 
     case CSET_SPOOF:
         ch->type |= CHANNEL_SPOOF;
-        mux_sprintf(msgbuf, sizeof(msgbuf),
+        mux_sprintf(msgbuf, LBUF_SIZE,
                  M_("@cset: Channel %s set spoofable."),
                  reinterpret_cast<const char *>(pChannel));
         msg = msgbuf;
@@ -3326,7 +2972,7 @@ MUX_RESULT CComsysMod::CSet(dbref executor, const UTF8 *pChannel,
 
     case CSET_NOSPOOF:
         ch->type &= ~CHANNEL_SPOOF;
-        mux_sprintf(msgbuf, sizeof(msgbuf),
+        mux_sprintf(msgbuf, LBUF_SIZE,
                  M_("@cset: Channel %s set unspoofable."),
                  reinterpret_cast<const char *>(pChannel));
         msg = msgbuf;
@@ -3335,10 +2981,7 @@ MUX_RESULT CComsysMod::CSet(dbref executor, const UTF8 *pChannel,
     case CSET_OBJECT:
         {
             dbref thing = NOTHING;
-            if (nullptr != pValue && '\0' != pValue[0])
-            {
-                m_pIObjectInfo->MatchThing(executor, pValue, &thing);
-            }
+            m_pIStorage->MatchEverything(executor, pValue, &thing);
             bool bValid = false;
             if (NOTHING != thing)
             {
@@ -3347,24 +2990,23 @@ MUX_RESULT CComsysMod::CSet(dbref executor, const UTF8 *pChannel,
             if (NOTHING == thing)
             {
                 ch->chan_obj = NOTHING;
-                mux_sprintf(msgbuf, sizeof(msgbuf),
+                mux_sprintf(msgbuf, LBUF_SIZE,
                          M_("Channel %s is now disassociated from any channel object."),
                          reinterpret_cast<const char *>(ch->name));
             }
             else if (bValid)
             {
                 ch->chan_obj = thing;
-                const UTF8 *pName = nullptr;
-                m_pIObjectInfo->GetName(thing, &pName);
-                mux_sprintf(msgbuf, sizeof(msgbuf),
-                         M_("Channel %s is now using %s(#%d) as channel object."),
-                         reinterpret_cast<const char *>(ch->name),
-                         pName ? reinterpret_cast<const char *>(pName) : "???",
-                         thing);
+                LBuf name = LBuf_Src("comsys_mod");
+                name[0] = '\0';
+                m_pIObjectInfo->UnparseObject(executor, thing, false, name, LBUF_SIZE);
+                mux_sprintf(msgbuf, LBUF_SIZE,
+                         M_("Channel %s is now using %s as channel object."),
+                         ch->name, name.get());
             }
             else
             {
-                mux_sprintf(msgbuf, sizeof(msgbuf),
+                mux_sprintf(msgbuf, LBUF_SIZE,
                          M_("%d is not a valid channel object."), thing);
             }
             msg = msgbuf;
@@ -3398,26 +3040,27 @@ MUX_RESULT CComsysMod::CSet(dbref executor, const UTF8 *pChannel,
                     MAX_HEADER_LEN, MAX_HEADER_LEN);
                 memcpy(ch->header, hdr, nLen.m_byte + 1);
             }
-            msg = reinterpret_cast<const UTF8 *>("Set.");
+            msg = M_("Set.");
         }
         break;
 
     case CSET_LOG:
         {
-            if (nullptr == pValue || '\0' == pValue[0])
+            int64_t value = 0;
+            if (  nullptr == pValue
+               || '\0' == pValue[0]
+               || !is_integer(pValue)
+               || MAX_RECALL_REQUEST < (value = mux_atoi64(pValue)))
             {
-                msg = reinterpret_cast<const UTF8 *>(
-                    "@cset: Maximum history must be a number less than "
-                    "or equal to 200.");
+                mux_sprintf(msgbuf, LBUF_SIZE,
+                    M_("@cset: Maximum history must be a number less than or equal to %d."),
+                    MAX_RECALL_REQUEST);
+                msg = msgbuf;
                 break;
             }
-            int64_t value = mux_atoi64(pValue);
-            if (value < 0 || value > 200)
+            if (value < 0)
             {
-                msg = reinterpret_cast<const UTF8 *>(
-                    "@cset: Maximum history must be a number less than "
-                    "or equal to 200.");
-                break;
+                value = 0;
             }
 
             // Set when shrinking the ring leaves entries we could not clear
@@ -3432,24 +3075,14 @@ MUX_RESULT CComsysMod::CSet(dbref executor, const UTF8 *pChannel,
             }
             if (!bObjValid)
             {
-                msg = reinterpret_cast<const UTF8 *>(
-                    "@cset: Channel has no object. Use @cset/object first.");
+                mux_sprintf(msgbuf, LBUF_SIZE,
+                    M_("@cset: Channel %s has no channel object.  Use @cset/object to set one before setting a history buffer."),
+                    pChannel);
+                msg = msgbuf;
                 break;
             }
 
-            // Read old MAX_LOG value.
-            //
-            UTF8 oldbuf[64];
-            size_t nOldLen = 0;
-            int64_t oldnum = 0;
-            MUX_RESULT mr2 = m_pIAttributeAccess->GetAttribute(
-                executor, ch->chan_obj, T("MAX_LOG"),
-                oldbuf, sizeof(oldbuf) - 1, &nOldLen);
-            if (MUX_SUCCEEDED(mr2) && 0 < nOldLen)
-            {
-                oldbuf[nOldLen] = '\0';
-                oldnum = mux_atoi64(oldbuf);
-            }
+            const int64_t oldnum = channel_logmax(ch, 0);
 
             // If reducing, clear old HISTORY_N attributes.
             //
@@ -3479,24 +3112,24 @@ MUX_RESULT CComsysMod::CSet(dbref executor, const UTF8 *pChannel,
             //
             UTF8 vbuf[32];
             mux_sprintf(vbuf, sizeof(vbuf),
-                     T("%d"), value);
+                     T("%d"), static_cast<int>(value));
             if (nullptr == m_pIStorage
                 || MUX_FAILED(m_pIStorage->SetChannelAttr(ch->name,
                        T("MAX_LOG"), vbuf)))
             {
-                mux_sprintf(msgbuf, sizeof(msgbuf),
+                mux_sprintf(msgbuf, LBUF_SIZE,
                          M_("@cset: Failed.  Could not set the maximum for %s (the attribute is not writable here)."),
                          reinterpret_cast<const char *>(pChannel));
             }
             else if (bStale)
             {
-                mux_sprintf(msgbuf, sizeof(msgbuf),
+                mux_sprintf(msgbuf, LBUF_SIZE,
                          M_("@cset: Channel %s maximum history set, but older entries could not be cleared."),
                          reinterpret_cast<const char *>(pChannel));
             }
             else
             {
-                mux_sprintf(msgbuf, sizeof(msgbuf),
+                mux_sprintf(msgbuf, LBUF_SIZE,
                          M_("@cset: Channel %s maximum history set."),
                          reinterpret_cast<const char *>(pChannel));
             }
@@ -3506,44 +3139,28 @@ MUX_RESULT CComsysMod::CSet(dbref executor, const UTF8 *pChannel,
 
     case CSET_LOG_TIME:
         {
-            if (nullptr == pValue || '\0' == pValue[0])
-            {
-                msg = reinterpret_cast<const UTF8 *>("@cset: Failed.");
-                break;
-            }
-            int64_t value = mux_atoi64(pValue);
-            if (value != 0 && value != 1)
-            {
-                msg = reinterpret_cast<const UTF8 *>("@cset: Failed.");
-                break;
-            }
-
+            const int64_t value = (nullptr != pValue) ? mux_atoi64(pValue) : 0;
             bool bObjValid = false;
-            if (NOTHING != ch->chan_obj && nullptr != m_pIObjectInfo)
+            m_pIObjectInfo->IsValid(ch->chan_obj, &bObjValid);
+            const UTF8 *pProblem = nullptr;
+            if (  nullptr == pValue
+               || !is_integer(pValue)
+               || (  0 != value
+                  && 1 != value))
             {
-                m_pIObjectInfo->IsValid(ch->chan_obj, &bObjValid);
+                pProblem = M_("@cset: Timestamp logging for channel %s must be 0 or 1.");
             }
-            if (!bObjValid)
+            else if (!bObjValid)
             {
-                mux_sprintf(msgbuf, sizeof(msgbuf),
-                         M_("@cset: Failed.  Is logging enabled for %s?"),
-                         reinterpret_cast<const char *>(pChannel));
-                msg = msgbuf;
-                break;
+                pProblem = M_("@cset: Channel %s has no channel object.  Use @cset/object to set one before enabling timestamp logging.");
             }
-
-            // Verify logging is enabled (MAX_LOG exists).
-            //
-            UTF8 logbuf[64];
-            size_t nLogLen = 0;
-            MUX_RESULT mr2 = m_pIAttributeAccess->GetAttribute(
-                executor, ch->chan_obj, T("MAX_LOG"),
-                logbuf, sizeof(logbuf) - 1, &nLogLen);
-            if (MUX_FAILED(mr2) || 0 == nLogLen)
+            else if (-1 == channel_logmax(ch, -1))
             {
-                mux_sprintf(msgbuf, sizeof(msgbuf),
-                         M_("@cset: Failed.  Is logging enabled for %s?"),
-                         reinterpret_cast<const char *>(pChannel));
+                pProblem = M_("@cset: Channel %s has no history buffer.  Use @cset/log to set one before enabling timestamp logging.");
+            }
+            if (nullptr != pProblem)
+            {
+                mux_sprintf(msgbuf, LBUF_SIZE, pProblem, pChannel);
                 msg = msgbuf;
                 break;
             }
@@ -3561,13 +3178,13 @@ MUX_RESULT CComsysMod::CSet(dbref executor, const UTF8 *pChannel,
                 : MUX_E_FAIL;
             if (MUX_FAILED(mrTs))
             {
-                mux_sprintf(msgbuf, sizeof(msgbuf),
+                mux_sprintf(msgbuf, LBUF_SIZE,
                          M_("@cset: Failed.  Timestamp logging for %s could not be changed (the attribute is not writable here)."),
                          reinterpret_cast<const char *>(pChannel));
             }
             else
             {
-                mux_sprintf(msgbuf, sizeof(msgbuf),
+                mux_sprintf(msgbuf, LBUF_SIZE,
                          M_("@cset: Channel %s timestamp logging set."),
                          reinterpret_cast<const char *>(pChannel));
             }
@@ -3579,7 +3196,7 @@ MUX_RESULT CComsysMod::CSet(dbref executor, const UTF8 *pChannel,
     sqlite_wt_channel(ch);
     if (nullptr != msg)
     {
-        m_pINotify->Notify(executor, msg);
+        m_pINotify->RawNotify(executor, msg);
     }
     return MUX_S_OK;
 }
@@ -3590,11 +3207,11 @@ MUX_RESULT CComsysMod::EditChannel(dbref executor, const UTF8 *pChannel,
     struct channel *ch = select_channel(pChannel);
     if (nullptr == ch)
     {
-        UTF8 msg[MOD_LBUF_SIZE];
-        mux_sprintf(msg, sizeof(msg),
+        LBuf msg = LBuf_Src("comsys_mod");
+        mux_sprintf(msg, LBUF_SIZE,
                  M_("Unknown channel %s."),
                  reinterpret_cast<const char *>(pChannel));
-        m_pINotify->Notify(executor, msg);
+        m_pINotify->RawNotify(executor, msg);
         return MUX_S_OK;
     }
 
@@ -3606,7 +3223,7 @@ MUX_RESULT CComsysMod::EditChannel(dbref executor, const UTF8 *pChannel,
     m_pIPermissions->HasCommAll(executor, &bCommAll);
     if (!bControls && !bCommAll)
     {
-        m_pINotify->Notify(executor, M_("Permission denied."));
+        m_pINotify->RawNotify(executor, M_("Permission denied."));
         return MUX_S_OK;
     }
 
@@ -3623,10 +3240,7 @@ MUX_RESULT CComsysMod::EditChannel(dbref executor, const UTF8 *pChannel,
     case EDIT_CHANNEL_CCHOWN:
         {
             dbref who = NOTHING;
-            if (nullptr != pValue)
-            {
-                m_pIObjectInfo->MatchThing(executor, pValue, &who);
-            }
+            m_pIStorage->MatchEverything(executor, pValue, &who);
             bool bValid = false;
             if (NOTHING != who)
             {
@@ -3635,13 +3249,13 @@ MUX_RESULT CComsysMod::EditChannel(dbref executor, const UTF8 *pChannel,
             if (bValid)
             {
                 ch->charge_who = who;
-                m_pINotify->Notify(executor,
-                    reinterpret_cast<const UTF8 *>("Set."));
+                m_pINotify->RawNotify(executor,
+                    M_("Set."));
             }
             else
             {
-                m_pINotify->Notify(executor,
-                    reinterpret_cast<const UTF8 *>("Invalid player."));
+                m_pINotify->RawNotify(executor,
+                    M_("Invalid player."));
             }
         }
         break;
@@ -3656,14 +3270,13 @@ MUX_RESULT CComsysMod::EditChannel(dbref executor, const UTF8 *pChannel,
             if (0 <= c_charge && c_charge <= MAX_COST)
             {
                 ch->charge = static_cast<int>(c_charge);
-                m_pINotify->Notify(executor,
-                    reinterpret_cast<const UTF8 *>("Set."));
+                m_pINotify->RawNotify(executor,
+                    M_("Set."));
             }
             else
             {
-                m_pINotify->Notify(executor,
-                    reinterpret_cast<const UTF8 *>(
-                        "That is not a reasonable cost."));
+                m_pINotify->RawNotify(executor,
+                    M_("That is not a reasonable cost."));
             }
         }
         break;
@@ -3694,20 +3307,20 @@ MUX_RESULT CComsysMod::EditChannel(dbref executor, const UTF8 *pChannel,
                 if (add_remove)
                 {
                     ch->type |= access;
-                    m_pINotify->Notify(executor,
-                        reinterpret_cast<const UTF8 *>("@cpflags: Set."));
+                    m_pINotify->RawNotify(executor,
+                        M_("@cpflags: Set."));
                 }
                 else
                 {
                     ch->type &= ~access;
-                    m_pINotify->Notify(executor,
-                        reinterpret_cast<const UTF8 *>("@cpflags: Cleared."));
+                    m_pINotify->RawNotify(executor,
+                        M_("@cpflags: Cleared."));
                 }
             }
             else
             {
-                m_pINotify->Notify(executor,
-                    reinterpret_cast<const UTF8 *>("@cpflags: Unknown Flag."));
+                m_pINotify->RawNotify(executor,
+                    M_("@cpflags: Unknown Flag."));
             }
         }
         break;
@@ -3738,20 +3351,20 @@ MUX_RESULT CComsysMod::EditChannel(dbref executor, const UTF8 *pChannel,
                 if (add_remove)
                 {
                     ch->type |= access;
-                    m_pINotify->Notify(executor,
-                        reinterpret_cast<const UTF8 *>("@coflags: Set."));
+                    m_pINotify->RawNotify(executor,
+                        M_("@coflags: Set."));
                 }
                 else
                 {
                     ch->type &= ~access;
-                    m_pINotify->Notify(executor,
-                        reinterpret_cast<const UTF8 *>("@coflags: Cleared."));
+                    m_pINotify->RawNotify(executor,
+                        M_("@coflags: Cleared."));
                 }
             }
             else
             {
-                m_pINotify->Notify(executor,
-                    reinterpret_cast<const UTF8 *>("@coflags: Unknown Flag."));
+                m_pINotify->RawNotify(executor,
+                    M_("@coflags: Unknown Flag."));
             }
         }
         break;
@@ -3767,17 +3380,16 @@ MUX_RESULT CComsysMod::CBoot(dbref executor, const UTF8 *pChannel,
     struct channel *ch = select_channel(pChannel);
     if (nullptr == ch)
     {
-        m_pINotify->Notify(executor,
-            reinterpret_cast<const UTF8 *>("@cboot: Unknown channel."));
+        m_pINotify->RawNotify(executor,
+            M_("@cboot: Unknown channel."));
         return MUX_S_OK;
     }
 
     struct comuser *user = select_user(ch, executor);
     if (nullptr == user)
     {
-        m_pINotify->Notify(executor,
-            reinterpret_cast<const UTF8 *>(
-                "@cboot: You are not on that channel."));
+        m_pINotify->RawNotify(executor,
+            M_("@cboot: You are not on that channel."));
         return MUX_S_OK;
     }
 
@@ -3789,9 +3401,8 @@ MUX_RESULT CComsysMod::CBoot(dbref executor, const UTF8 *pChannel,
     m_pIPermissions->HasCommAll(executor, &bCommAll);
     if (!bControls && !bCommAll)
     {
-        m_pINotify->Notify(executor,
-            reinterpret_cast<const UTF8 *>(
-                "@cboot: You can’t do that!"));
+        m_pINotify->RawNotify(executor,
+            M_("@cboot: You can’t do that!"));
         return MUX_S_OK;
     }
 
@@ -3817,12 +3428,12 @@ MUX_RESULT CComsysMod::CBoot(dbref executor, const UTF8 *pChannel,
     {
         const UTF8 *pMoniker = nullptr;
         m_pIObjectInfo->GetMoniker(thing, &pMoniker);
-        UTF8 msg[MOD_LBUF_SIZE];
-        mux_sprintf(msg, sizeof(msg),
+        LBuf msg = LBuf_Src("comsys_mod");
+        mux_sprintf(msg, LBUF_SIZE,
                  M_("@cboot: %s is not on the channel."),
                  pMoniker ? reinterpret_cast<const char *>(pMoniker)
                           : "???");
-        m_pINotify->Notify(executor, msg);
+        m_pINotify->RawNotify(executor, msg);
         return MUX_S_OK;
     }
 
@@ -3833,38 +3444,41 @@ MUX_RESULT CComsysMod::CBoot(dbref executor, const UTF8 *pChannel,
     const UTF8 *pVictMoniker = nullptr;
     m_pIObjectInfo->GetMoniker(thing, &pVictMoniker);
 
-    UTF8 msg[MOD_LBUF_SIZE];
-    mux_sprintf(msg, sizeof(msg),
+    LBuf msg = LBuf_Src("comsys_mod");
+    mux_sprintf(msg, LBUF_SIZE,
              M_("You boot %s off channel %s."),
              pVictMoniker ? reinterpret_cast<const char *>(pVictMoniker)
                           : "???",
              reinterpret_cast<const char *>(ch->name));
-    m_pINotify->Notify(executor, msg);
+    m_pINotify->RawNotify(executor, msg);
 
-    mux_sprintf(msg, sizeof(msg),
+    mux_sprintf(msg, LBUF_SIZE,
              M_("%s boots you off channel %s."),
              pExecMoniker ? reinterpret_cast<const char *>(pExecMoniker)
                           : "???",
              reinterpret_cast<const char *>(ch->name));
-    m_pINotify->Notify(thing, msg);
+    m_pINotify->RawNotify(thing, msg);
 
     if (!(key & CBOOT_QUIET))
     {
-        // Broadcast boot message to channel.
-        //
-        mux_sprintf(msg, sizeof(msg),
-                 M_("%s %s boots %s off the channel."),
-                 reinterpret_cast<const char *>(ch->header),
-                 pExecMoniker ? reinterpret_cast<const char *>(pExecMoniker)
-                              : "???",
-                 pVictMoniker ? reinterpret_cast<const char *>(pVictMoniker)
-                              : "???");
-        SendChannelMessage(executor, ch, msg, nullptr, false);
+        LBuf boots0 = LBuf_Src("comsys_mod");
+        LBuf boots1 = LBuf_Src("comsys_mod");
+        build_message(ch, user, ch->header, T(":boots"), boots0, boots1);
+        LBuf off0 = LBuf_Src("comsys_mod");
+        LBuf off1 = LBuf_Src("comsys_mod");
+        build_message(ch, vu, T(""), T(":off the channel."), off0, off1);
+
+        LBuf mess0 = LBuf_Src("comsys_mod");
+        LBuf mess1 = LBuf_Src("comsys_mod");
+        mux_sprintf(mess0, LBUF_SIZE, T("%s%s"), boots0.get(), off0.get());
+        mux_sprintf(mess1, LBUF_SIZE, T("%s%s"), boots1.get(), off1.get());
+        SendChannelMessage(executor, ch, mess0,
+            ('\0' != mess1[0]) ? mess1.get() : nullptr, false);
     }
 
     // Remove victim from channel.
     //
-    do_delcomchannel(thing, ch->name, (key & CBOOT_QUIET) != 0);
+    do_delcomchannel(thing, pChannel, (key & CBOOT_QUIET) != 0);
 
     // #2295: a boot that kept the victim's aliases left them pointing at a
     // channel the victim was no longer on.
@@ -3924,6 +3538,56 @@ MUX_RESULT CComsysMod::ProcessCommand(dbref executor, const UTF8 *pCmd,
     return MUX_S_OK;
 }
 
+MUX_RESULT CComsysMod::SaveAll(void)
+{
+    if (  nullptr == m_pIStorage
+       || MUX_FAILED(m_pIStorage->Begin()))
+    {
+        return MUX_E_FAIL;
+    }
+
+    bool bOk = MUX_SUCCEEDED(m_pIStorage->ClearComsysTables());
+    for (auto it = m_channels.begin(); bOk && it != m_channels.end(); ++it)
+    {
+        const channel *ch = it->second.get();
+        bOk = MUX_SUCCEEDED(m_pIStorage->SyncChannel(ch->name, ch->header,
+            ch->type, ch->temp1, ch->temp2, ch->charge, ch->charge_who,
+            ch->amount_col, ch->num_messages, ch->chan_obj));
+        for (auto ut = ch->users.begin(); bOk && ut != ch->users.end(); ++ut)
+        {
+            const comuser &user = ut->second;
+            bOk = MUX_SUCCEEDED(m_pIStorage->SyncChannelUser(ch->name,
+                user.who, user.bUserIsOn, user.ComTitleStatus,
+                user.bGagJoinLeave,
+                reinterpret_cast<const UTF8 *>(user.title.c_str())));
+        }
+    }
+    for (auto it = m_comsys.begin(); bOk && it != m_comsys.end(); ++it)
+    {
+        for (const auto &ca : it->second.aliases)
+        {
+            // The database refuses an alias for a channel which is gone.
+            //
+            const channel *ch = select_channel(reinterpret_cast<const UTF8 *>(ca.channel.c_str()));
+            if (  bOk
+               && nullptr != ch)
+            {
+                bOk = MUX_SUCCEEDED(m_pIStorage->SyncPlayerChannel(it->first,
+                    reinterpret_cast<const UTF8 *>(ca.alias.c_str()), ch->name));
+            }
+        }
+    }
+
+    if (  !bOk
+       || MUX_FAILED(m_pIStorage->Commit()))
+    {
+        m_pIStorage->Rollback();
+        return MUX_E_FAIL;
+    }
+    bump_revision();
+    return MUX_S_OK;
+}
+
 MUX_RESULT CComsysMod::GetRevision(int *pRev)
 {
     if (nullptr == pRev)
@@ -3978,8 +3642,8 @@ MUX_RESULT CComsysMod::AddAlias(dbref executor, const UTF8 *pAlias,
     {
         if (nullptr != m_pINotify)
         {
-            UTF8 msg[256];
-            mux_sprintf(msg, sizeof(msg),
+            LBuf msg = LBuf_Src("comsys_mod");
+            mux_sprintf(msg, LBUF_SIZE,
                      M_("Channel %s does not exist yet."),
                      reinterpret_cast<const char *>(pChannel));
             m_pINotify->RawNotify(executor, msg);
@@ -4017,10 +3681,10 @@ MUX_RESULT CComsysMod::AddAlias(dbref executor, const UTF8 *pAlias,
                 do_joinchannel(executor, ch);
                 if (nullptr != m_pINotify)
                 {
-                    UTF8 msg[256];
-                    mux_sprintf(msg, sizeof(msg),
+                    LBuf msg = LBuf_Src("comsys_mod");
+                    mux_sprintf(msg, LBUF_SIZE,
                              M_("Channel %s added with alias %s."),
-                             reinterpret_cast<const char *>(ch->name),
+                             reinterpret_cast<const char *>(pChannel),
                              reinterpret_cast<const char *>(pAlias));
                     m_pINotify->RawNotify(executor, msg);
                 }
@@ -4029,8 +3693,8 @@ MUX_RESULT CComsysMod::AddAlias(dbref executor, const UTF8 *pAlias,
 
             if (nullptr != m_pINotify)
             {
-                UTF8 msg[256];
-                mux_sprintf(msg, sizeof(msg),
+                LBuf msg = LBuf_Src("comsys_mod");
+                mux_sprintf(msg, LBUF_SIZE,
                          M_("That alias is already in use for channel %s."),
                          ca.channel.c_str());
                 m_pINotify->RawNotify(executor, msg);
@@ -4069,10 +3733,10 @@ MUX_RESULT CComsysMod::AddAlias(dbref executor, const UTF8 *pAlias,
 
     if (nullptr != m_pINotify)
     {
-        UTF8 msg[256];
-        mux_sprintf(msg, sizeof(msg),
+        LBuf msg = LBuf_Src("comsys_mod");
+        mux_sprintf(msg, LBUF_SIZE,
                  M_("Channel %s added with alias %s."),
-                 reinterpret_cast<const char *>(ch->name),
+                 reinterpret_cast<const char *>(pChannel),
                  reinterpret_cast<const char *>(pAlias));
         m_pINotify->RawNotify(executor, msg);
     }
@@ -4082,7 +3746,7 @@ MUX_RESULT CComsysMod::AddAlias(dbref executor, const UTF8 *pAlias,
 
 MUX_RESULT CComsysMod::DelAlias(dbref executor, const UTF8 *pAlias)
 {
-    if (nullptr == pAlias || '\0' == pAlias[0])
+    if (nullptr == pAlias)
     {
         if (nullptr != m_pINotify)
         {
@@ -4123,8 +3787,8 @@ MUX_RESULT CComsysMod::DelAlias(dbref executor, const UTF8 *pAlias)
 
         if (nullptr != m_pINotify)
         {
-            UTF8 msg[256];
-            mux_sprintf(msg, sizeof(msg),
+            LBuf msg = LBuf_Src("comsys_mod");
+            mux_sprintf(msg, LBUF_SIZE,
                      M_("Alias %s for channel %s deleted."),
                      reinterpret_cast<const char *>(pAlias),
                      it->channel.c_str());
@@ -4191,53 +3855,52 @@ MUX_RESULT CComsysMod::CreateChannel(dbref executor, const UTF8 *pName)
             if (nullptr != m_pINotify)
             {
                 m_pINotify->RawNotify(executor,
-                    M_("You do not have permission to create channels."));
+                    M_("Permission denied."));
             }
             return MUX_E_PERMISSION;
         }
     }
 
-    // #1874: reject overlong names before any truncate/duplicate check.
-    // Truncating to MAX_CHANNEL_LEN after select_channel(full name) let
-    // "existing50byte" + "x" collide on the map key and replace the old
-    // channel without SQLite cleanup.
-    //
-    const size_t nName = strlen(reinterpret_cast<const char *>(pName));
-    if (nName > MAX_CHANNEL_LEN)
-    {
-        if (nullptr != m_pINotify)
-        {
-            UTF8 msg[128];
-            mux_sprintf(msg, sizeof(msg),
-                M_("Channel names must be at most %d characters."),
-                MAX_CHANNEL_LEN);
-            m_pINotify->RawNotify(executor, msg);
-        }
-        return MUX_E_INVALIDARG;
-    }
-
-    // Check for existing channel (full name — same length as stored key).
-    //
-    if (nullptr != select_channel(pName))
-    {
-        if (nullptr != m_pINotify)
-        {
-            m_pINotify->RawNotify(executor,
-                M_("That channel already exists."));
-        }
-        return MUX_E_FAIL;
-    }
-
-    // Create the channel.
+    // The name may have color, which is kept in the header.
     //
     auto ch = std::make_unique<channel>();
+    UTF8 Buffer[MAX_HEADER_LEN + 1];
+    const mux_field fld = StripTabsAndTruncate(pName, Buffer, MAX_HEADER_LEN,
+        MAX_HEADER_LEN);
+    size_t nPlain = fld.m_byte;
+    const UTF8 *pPlain = Buffer;
+    if (fld.m_byte == fld.m_column)
+    {
+        const size_t nMax = MAX_HEADER_LEN - (sizeof(COLOR_INTENSE) - 1)
+            - (sizeof(COLOR_RESET) - 1) - 2;
+        if (nMax < nPlain)
+        {
+            nPlain = nMax;
+        }
+        Buffer[nPlain] = '\0';
+        mux_sprintf(ch->header, sizeof(ch->header), T("%s[%s]%s"),
+            COLOR_INTENSE, Buffer, COLOR_RESET);
+    }
+    else
+    {
+        memcpy(ch->header, Buffer, fld.m_byte + 1);
+        pPlain = strip_color(Buffer, &nPlain);
+    }
+    if (MAX_CHANNEL_LEN < nPlain)
+    {
+        m_pINotify->RawNotify(executor, M_("Channel name is too long."));
+        return MUX_E_INVALIDARG;
+    }
+    memcpy(ch->name, pPlain, nPlain);
+    ch->name[nPlain] = '\0';
 
-    strncpy(reinterpret_cast<char *>(ch->name),
-            reinterpret_cast<const char *>(pName), MAX_CHANNEL_LEN);
-    ch->name[MAX_CHANNEL_LEN] = '\0';
-
-    mux_sprintf(ch->header, MAX_HEADER_LEN + 1,
-             T("[%s]"), reinterpret_cast<const char *>(ch->name));
+    if (nullptr != select_channel(ch->name))
+    {
+        LBuf msg = LBuf_Src("comsys_mod");
+        mux_sprintf(msg, LBUF_SIZE, M_("Channel %s already exists."), ch->name);
+        m_pINotify->RawNotify(executor, msg);
+        return MUX_E_FAIL;
+    }
 
     ch->type = CHANNEL_DEFAULT;
     ch->charge_who = executor;
@@ -4253,8 +3916,8 @@ MUX_RESULT CComsysMod::CreateChannel(dbref executor, const UTF8 *pName)
 
     if (nullptr != m_pINotify)
     {
-        UTF8 msg[256];
-        mux_sprintf(msg, sizeof(msg),
+        LBuf msg = LBuf_Src("comsys_mod");
+        mux_sprintf(msg, LBUF_SIZE,
                  M_("Channel %s created."),
                  reinterpret_cast<const char *>(pCh->name));
         m_pINotify->RawNotify(executor, msg);
@@ -4265,23 +3928,23 @@ MUX_RESULT CComsysMod::CreateChannel(dbref executor, const UTF8 *pName)
 
 MUX_RESULT CComsysMod::DestroyChannel(dbref executor, const UTF8 *pName)
 {
-    if (nullptr == pName || '\0' == pName[0])
+    if (nullptr == pName)
     {
-        if (nullptr != m_pINotify)
-        {
-            m_pINotify->RawNotify(executor,
-                M_("You must specify a channel to destroy."));
-        }
         return MUX_E_INVALIDARG;
     }
 
+    // The exact name, because this cannot be undone.
+    //
     struct channel *ch = select_channel(pName);
-    if (nullptr == ch)
+    if (  nullptr == ch
+       || 0 != strcmp(reinterpret_cast<const char *>(ch->name),
+                      reinterpret_cast<const char *>(pName)))
     {
         if (nullptr != m_pINotify)
         {
-            m_pINotify->RawNotify(executor,
-                M_("That channel does not exist."));
+            LBuf msg = LBuf_Src("comsys_mod");
+            mux_sprintf(msg, LBUF_SIZE, M_("Could not find channel %s."), pName);
+            m_pINotify->RawNotify(executor, msg);
         }
         return MUX_E_NOTFOUND;
     }
@@ -4294,6 +3957,10 @@ MUX_RESULT CComsysMod::DestroyChannel(dbref executor, const UTF8 *pName)
         bool bCommAll = false;
         m_pIPermissions->HasCommAll(executor, &bCommAll);
         bAllowed = bCommAll;
+        if (!bAllowed)
+        {
+            m_pIPermissions->HasControl(executor, ch->charge_who, &bAllowed);
+        }
     }
 
     if (!bAllowed)
@@ -4301,7 +3968,7 @@ MUX_RESULT CComsysMod::DestroyChannel(dbref executor, const UTF8 *pName)
         if (nullptr != m_pINotify)
         {
             m_pINotify->RawNotify(executor,
-                M_("You do not have permission to destroy that channel."));
+                M_("Permission denied."));
         }
         return MUX_E_PERMISSION;
     }
@@ -4347,8 +4014,8 @@ MUX_RESULT CComsysMod::DestroyChannel(dbref executor, const UTF8 *pName)
     //
     if (nullptr != m_pINotify)
     {
-        UTF8 msg[256];
-        mux_sprintf(msg, sizeof(msg),
+        LBuf msg = LBuf_Src("comsys_mod");
+        mux_sprintf(msg, LBUF_SIZE,
                  M_("Channel %s destroyed."),
                  reinterpret_cast<const char *>(pName));
         m_pINotify->RawNotify(executor, msg);

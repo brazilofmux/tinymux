@@ -20,6 +20,7 @@
 #include "autoconf.h"
 #include "config.h"
 #include "libmux.h"
+#include "alloc.h"
 #include "modules.h"
 #include "mail_mod.h"
 #include "mux_nls.h"
@@ -34,11 +35,14 @@
 #include <cstring>
 #include <cstdlib>
 #include <cctype>
+#include <memory>
+#include <vector>
 
 // Windows compatibility for POSIX functions.
 //
 #ifdef _MSC_VER
 #define strcasecmp  _stricmp
+#define strncasecmp _strnicmp
 #define strtok_r    strtok_s
 #endif
 
@@ -127,7 +131,7 @@ static void format_mail_detail_header(
     const UTF8 *status_lead,
     const char *extra1, const char *extra2, const char *extra3,
     const char *extra4, const char *extra5, const char *extra6,
-    const UTF8 *subject, size_t subject_cols)
+    const UTF8 *subject, size_t subject_cols, const UTF8 *names = nullptr)
 {
     size_t pos = 0;
     if (pos < nHdr)
@@ -148,7 +152,7 @@ static void format_mail_detail_header(
     if (pos < nHdr)
     {
         mux_sprintf(hdr + pos, nHdr - pos,
-            T("Fldr   : %-2d Status: %s%s%s%s%s%s%s\r\nSubject: "),
+            T("Fldr   : %-2d Status: %s%s%s%s%s%s%s\r\n"),
             folder,
             status_lead,
             (nullptr != extra1) ? extra1 : "",
@@ -159,6 +163,15 @@ static void format_mail_detail_header(
             (nullptr != extra6) ? extra6 : "");
         pos = pos_after(hdr, nHdr, pos);
     }
+    if (nullptr != names)
+    {
+        if (pos < nHdr)
+        {
+            mux_sprintf(hdr + pos, nHdr - pos, T("To     : %-65s\r\n"), names);
+            pos = pos_after(hdr, nHdr, pos);
+        }
+    }
+    pos = append_bytes(hdr, nHdr, pos, "Subject: ");
     if (0 == subject_cols)
     {
         // Full subject into the remainder; codepoint-safe via mux_sprintf.
@@ -181,20 +194,17 @@ static void format_mail_to_banner(UTF8 *hdr, size_t nHdr, const UTF8 *name)
 {
     size_t pos = 0;
     pos = append_bytes(hdr, nHdr, pos,
-        "–––––"
-        "–––––"
-        "–––––"
-        "–––––"
-        "–––"
-        "   To: ");
+        "––––––"
+        "––––––"
+        "––––––"
+        "––"
+        "   MAIL: ");
     pos = append_ljust_field(hdr, nHdr, pos, name, 25);
     append_bytes(hdr, nHdr, pos,
         "   "
-        "–––––"
-        "–––––"
-        "–––––"
-        "–––––"
-        "–––");
+        "––––––"
+        "––––––"
+        "––––––");
 }
 
 // En-dash line for mail display borders.
@@ -565,10 +575,10 @@ int CMailMod::new_mail_message(const UTF8 *message, int number)
 {
     bool bTruncated = false;
     size_t nLen = strlen(reinterpret_cast<const char *>(message));
-    if (nLen > MOD_LBUF_SIZE - 1)
+    if (nLen > LBUF_SIZE - 1)
     {
         bTruncated = true;
-        nLen = MOD_LBUF_SIZE - 1;
+        nLen = LBUF_SIZE - 1;
     }
 
     // Allocating a new body, or loading an existing one back from storage?
@@ -876,15 +886,9 @@ void CMailMod::sqlite_wt_delete_mail_body(int number)
     bump_revision();
 }
 
-void CMailMod::sqlite_wt_sync_all_aliases(void)
+bool CMailMod::save_aliases(void)
 {
-    if (m_bLoading || nullptr == m_pIStorage) return;
-
-    // Clear existing aliases.
-    //
-    log_storage_failure(m_pIStorage->ClearMailAliases(),
-        "ClearMailAliases()");
-
+    bool bOk = true;
     for (size_t i = 0; i < m_malias.size(); i++)
     {
         malias_t *m = m_malias[i].get();
@@ -894,9 +898,9 @@ void CMailMod::sqlite_wt_sync_all_aliases(void)
         // (it can exceed remain) and refuse to write a separator when the
         // buffer is nearly full — same class as #1066 make_numlist.
         //
-        char members_buf[MOD_LBUF_SIZE];
-        char *bp = members_buf;
-        size_t remain = sizeof(members_buf);
+        LBuf members_buf = LBuf_Src("mail_mod");
+        char *bp = reinterpret_cast<char *>(members_buf.get());
+        size_t remain = LBUF_SIZE;
         for (size_t j = 0; j < m->list.size() && remain > 1; j++)
         {
             if (j > 0)
@@ -923,16 +927,89 @@ void CMailMod::sqlite_wt_sync_all_aliases(void)
         }
         *bp = '\0';
 
-        log_storage_failure(m_pIStorage->SyncMailAlias(
+        const MUX_RESULT mr = m_pIStorage->SyncMailAlias(
                 m->owner,
                 reinterpret_cast<const UTF8 *>(m->name.c_str()),
                 reinterpret_cast<const UTF8 *>(m->desc.c_str()),
                 static_cast<int>(m->desc_width),
-                reinterpret_cast<const UTF8 *>(members_buf)),
-            "SyncMailAlias(owner=#%d, name=%s)",
+                reinterpret_cast<const UTF8 *>(members_buf.get()));
+        log_storage_failure(mr, "SyncMailAlias(owner=#%d, name=%s)",
             static_cast<int>(m->owner), m->name.c_str());
+        if (MUX_FAILED(mr))
+        {
+            bOk = false;
+        }
+    }
+    return bOk;
+}
+
+void CMailMod::sqlite_wt_sync_all_aliases(void)
+{
+    if (m_bLoading || nullptr == m_pIStorage) return;
+
+    log_storage_failure(m_pIStorage->ClearMailAliases(),
+        "ClearMailAliases()");
+    save_aliases();
+    bump_revision();
+}
+
+MUX_RESULT CMailMod::SaveAll(void)
+{
+    if (  nullptr == m_pIStorage
+       || MUX_FAILED(m_pIStorage->Begin()))
+    {
+        return MUX_E_FAIL;
+    }
+
+    // The bodies first, because the headers refer to them.
+    //
+    bool bOk = MUX_SUCCEEDED(m_pIStorage->ClearMailTables());
+    for (size_t i = 0; bOk && i < m_mail_list.size(); i++)
+    {
+        if (0 < m_mail_list[i].m_nRefs)
+        {
+            bOk = MUX_SUCCEEDED(m_pIStorage->SyncMailBody(static_cast<int>(i),
+                reinterpret_cast<const UTF8 *>(m_mail_list[i].m_pMessage.c_str())));
+        }
+    }
+
+    // The messages get their new row numbers only when everything is written.
+    // Otherwise the old ones are still right.
+    //
+    std::vector<std::pair<struct mail *, int64_t>> rowids;
+    for (auto &kv : m_mail_htab)
+    {
+        for (auto &m : kv.second)
+        {
+            int64_t rowid = -1;
+            if (bOk)
+            {
+                bOk = MUX_SUCCEEDED(m_pIStorage->InsertMailHeader(m.to, m.from,
+                    m.number,
+                    reinterpret_cast<const UTF8 *>(m.tolist.c_str()),
+                    reinterpret_cast<const UTF8 *>(m.time.c_str()),
+                    reinterpret_cast<const UTF8 *>(m.subject.c_str()),
+                    m.read, &rowid));
+                rowids.emplace_back(&m, rowid);
+            }
+        }
+    }
+
+    if (  !bOk
+       || !save_aliases()
+       || MUX_FAILED(m_pIStorage->PutMeta(T("mail_db_top"),
+              static_cast<int>(m_mail_list.size())))
+       || MUX_FAILED(m_pIStorage->Commit()))
+    {
+        m_pIStorage->Rollback();
+        return MUX_E_FAIL;
+    }
+    for (const auto &row : rowids)
+    {
+        row.first->sqlite_id = row.second;
     }
     bump_revision();
+    return MUX_S_OK;
 }
 
 // ---------------------------------------------------------------------------
@@ -1014,10 +1091,10 @@ bool CMailMod::LoadMailAliases(void)
             const char *pMembers = reinterpret_cast<const char *>(members);
             if (nullptr != pMembers && pMembers[0] != '\0')
             {
-                char buf[MOD_LBUF_SIZE];
-                strncpy(buf, pMembers, MOD_LBUF_SIZE - 1);
-                buf[MOD_LBUF_SIZE - 1] = '\0';
-                char *p = buf;
+                LBuf buf = LBuf_Src("mail_mod");
+                char *p = reinterpret_cast<char *>(buf.get());
+                strncpy(p, pMembers, LBUF_SIZE - 1);
+                p[LBUF_SIZE - 1] = '\0';
                 while (*p)
                 {
                     while (*p == ' ') p++;
@@ -1342,10 +1419,20 @@ bool CMailMod::parse_msglist(const UTF8 *msglist, struct mail_selector *ms,
                 return false;
             }
             ms->player = static_cast<dbref>(mux_atoi64(p));
+            {
+                bool bValid = false;
+                m_pIObjectInfo->IsValid(ms->player, &bValid);
+                if (  !bValid
+                   || 0 == ms->player)
+                {
+                    m_pINotify->RawNotify(player, mailmsg[MAIL_INVALID_DBREF]);
+                    return false;
+                }
+            }
             break;
 
         case '*':
-            // From player name — use IObjectInfo::MatchThing.
+            // From player name.
             //
             p++;
             if ('\0' == *p)
@@ -1354,17 +1441,7 @@ bool CMailMod::parse_msglist(const UTF8 *msglist, struct mail_selector *ms,
                 return false;
             }
             {
-                UTF8 namebuf[MOD_LBUF_SIZE];
-                namebuf[0] = '*';
-                strncpy(reinterpret_cast<char *>(namebuf + 1),
-                        reinterpret_cast<const char *>(p),
-                        MOD_LBUF_SIZE - 2);
-                namebuf[MOD_LBUF_SIZE - 1] = '\0';
-                dbref result = NOTHING;
-                if (nullptr != m_pIObjectInfo)
-                {
-                    m_pIObjectInfo->MatchThing(player, namebuf, &result);
-                }
+                const dbref result = find_player(player, p);
                 if (NOTHING == result)
                 {
                     m_pINotify->RawNotify(player,
@@ -1378,13 +1455,23 @@ bool CMailMod::parse_msglist(const UTF8 *msglist, struct mail_selector *ms,
         case 'a':
         case 'A':
             p++;
-            if ('\0' == *p || ((*p != 'l' && *p != 'L')))
+            if ('\0' == *p)
+            {
+                m_pINotify->RawNotify(player, M_("MAIL: A isn’t enough (all?)"));
+                return false;
+            }
+            if (*p != 'l' && *p != 'L')
             {
                 m_pINotify->RawNotify(player, mailmsg[MAIL_INVALID_SPEC]);
                 return false;
             }
             p++;
-            if ('\0' == *p || ((*p != 'l' && *p != 'L')))
+            if ('\0' == *p)
+            {
+                m_pINotify->RawNotify(player, M_("MAIL: AL isn’t enough (all?)"));
+                return false;
+            }
+            if (*p != 'l' && *p != 'L')
             {
                 m_pINotify->RawNotify(player, mailmsg[MAIL_INVALID_SPEC]);
                 return false;
@@ -1442,12 +1529,25 @@ bool CMailMod::parse_msglist(const UTF8 *msglist, struct mail_selector *ms,
 
         case 'm':
         case 'M':
-            ms->flags = M_MASS;
-            break;
-
-        case 'f':
-        case 'F':
-            ms->flags = M_FORWARD;
+            p++;
+            if ('\0' == *p)
+            {
+                m_pINotify->RawNotify(player, M_("MAIL: M is ambiguous (mass or me?)"));
+                return false;
+            }
+            if ('a' == *p || 'A' == *p)
+            {
+                ms->flags = M_MASS;
+            }
+            else if ('e' == *p || 'E' == *p)
+            {
+                ms->player = player;
+            }
+            else
+            {
+                m_pINotify->RawNotify(player, mailmsg[MAIL_INVALID_SPEC]);
+                return false;
+            }
             break;
 
         default:
@@ -1511,166 +1611,83 @@ bool CMailMod::mail_match(struct mail *mp, struct mail_selector &ms, int num)
 
 int CMailMod::player_folder(dbref player)
 {
-    if (nullptr == m_pIAttributeAccess)
-    {
-        return 0;
-    }
-
+    // The player may not read this attribute, so do not ask as the player.
+    //
     UTF8 buf[64];
-    size_t nLen = 0;
-    MUX_RESULT mr = m_pIAttributeAccess->GetAttribute(player, player,
-        T("Mailcurf"), buf, sizeof(buf) - 1, &nLen);
-    if (MUX_FAILED(mr) || 0 == nLen)
+    if (!get_comp_attr(player, MOD_A_MAILCURF, buf, sizeof(buf)))
     {
         return 0;
     }
-    buf[nLen] = '\0';
     return mux_atoi64(buf);
 }
 
 void CMailMod::set_player_folder(dbref player, int fnum)
 {
-    if (nullptr == m_pIAttributeAccess)
-    {
-        return;
-    }
     UTF8 buf[16];
     mux_sprintf(buf, sizeof(buf), T("%d"), fnum);
-    set_attr_checked(player, T("Mailcurf"), buf, T("current folder"));
+    set_comp_attr(player, MOD_A_MAILCURF, buf);
 }
 
-// Write an attribute and say so when the write is refused (#1620).
+// The names of the folders are kept in an attribute like
+// "1:WORK:1 11:OLD:11".
 //
-// SetAttribute is permission-checked.  The engine writes some of the same
-// attributes as GOD with AF_CONST, which bCanSetAttr denies in every branch
-// -- so on a game that has run both implementations these writes can fail,
-// and every call site here used to discard the result.  A refused folder
-// write means the player's folder list silently reverts, which looks like
-// the command never ran.
-//
-// This does not make the write land; it makes the loss visible.
-//
-void CMailMod::set_attr_checked(dbref player, const UTF8 *pAttr,
-    const UTF8 *pValue, const UTF8 *pWhere)
+std::vector<std::pair<int, std::string>> CMailMod::get_folders(dbref player)
 {
-    MUX_RESULT mr = m_pIAttributeAccess->SetAttribute(1, player, pAttr,
-        pValue);
-    if (MUX_FAILED(mr) && nullptr != m_pILog)
+    LBuf aFolders = LBuf_Src("mail_mod");
+    get_comp_attr(player, MOD_A_MAILFOLDERS, aFolders, LBUF_SIZE);
+
+    std::vector<std::pair<int, std::string>> folders;
+    char *saveptr = nullptr;
+    for (char *p = strtok_r(reinterpret_cast<char *>(aFolders.get()), " ", &saveptr);
+         nullptr != p;
+         p = strtok_r(nullptr, " ", &saveptr))
     {
-        bool fStarted;
-        m_pILog->start_log(&fStarted, LOG_ALWAYS, T("MAI"), T("ATTR"));
-        if (fStarted)
+        // A bug in TinyMUX 2.7 put a '#' before some numbers.
+        //
+        char *pName = strchr(p, ':');
+        if (nullptr == pName)
         {
-            UTF8 logbuf[256];
-            mux_sprintf(logbuf, sizeof(logbuf), T("Mail module: %s write refused (%s on #%d, result %d); "
-                "change not saved."),
-                reinterpret_cast<const char *>(pWhere),
-                reinterpret_cast<const char *>(pAttr),
-                static_cast<int>(player), mr);
-            m_pILog->log_text(logbuf);
-            m_pILog->end_log();
+            continue;
         }
+        *pName++ = '\0';
+        char *pEnd = strchr(pName, ':');
+        if (nullptr != pEnd)
+        {
+            *pEnd = '\0';
+        }
+        if ('#' == *p)
+        {
+            p++;
+        }
+        folders.emplace_back(static_cast<int>(mux_atoi64(reinterpret_cast<const UTF8 *>(p))), pName);
     }
+    return folders;
 }
 
 const UTF8 *CMailMod::get_folder_name(dbref player, int fld)
 {
-    if (nullptr == m_pIAttributeAccess)
+    for (const auto &folder : get_folders(player))
     {
-        return T("unnamed");
+        if (folder.first == fld)
+        {
+            thread_local std::string result;
+            result = folder.second;
+            return reinterpret_cast<const UTF8 *>(result.c_str());
+        }
     }
-
-    UTF8 aFolders[MOD_LBUF_SIZE];
-    size_t nFolders = 0;
-    MUX_RESULT mr = m_pIAttributeAccess->GetAttribute(player, player,
-        T("Mailfolders"), aFolders, sizeof(aFolders) - 1, &nFolders);
-    if (MUX_FAILED(mr) || 0 == nFolders)
-    {
-        return T("unnamed");
-    }
-    aFolders[nFolders] = '\0';
-
-    // Build pattern "N:" where N is the folder number.
-    //
-    char pattern[16];
-    mux_sprintf(reinterpret_cast<UTF8 *>(pattern), sizeof(pattern),
-        T("%d:"), fld);
-    size_t nPattern = strlen(pattern);
-
-    const char *found = strstr(reinterpret_cast<const char *>(aFolders), pattern);
-    if (nullptr == found)
-    {
-        return T("unnamed");
-    }
-
-    thread_local UTF8 result[FOLDER_NAME_LEN + 1];
-    const char *p = found + nPattern;
-    char *q = reinterpret_cast<char *>(result);
-    while (*p && *p != ':' && q < reinterpret_cast<char *>(result) + FOLDER_NAME_LEN)
-    {
-        *q++ = *p++;
-    }
-    *q = '\0';
-    return result;
+    return T("unnamed");
 }
 
 int CMailMod::get_folder_number(dbref player, const UTF8 *name)
 {
-    if (nullptr == m_pIAttributeAccess || nullptr == name || '\0' == *name)
+    for (const auto &folder : get_folders(player))
     {
-        return -1;
+        if (0 == strcasecmp(folder.second.c_str(), reinterpret_cast<const char *>(name)))
+        {
+            return folder.first;
+        }
     }
-
-    UTF8 aFolders[MOD_LBUF_SIZE];
-    size_t nFolders = 0;
-    MUX_RESULT mr = m_pIAttributeAccess->GetAttribute(player, player,
-        T("Mailfolders"), aFolders, sizeof(aFolders) - 1, &nFolders);
-    if (MUX_FAILED(mr) || 0 == nFolders)
-    {
-        return -1;
-    }
-    aFolders[nFolders] = '\0';
-
-    // Build upper-case pattern ":NAME:".
-    //
-    char pattern[FOLDER_NAME_LEN + 4];
-    pattern[0] = ':';
-    size_t i = 1;
-    const char *s = reinterpret_cast<const char *>(name);
-    while (*s && i < sizeof(pattern) - 2)
-    {
-        pattern[i++] = toupper(*s);
-        s++;
-    }
-    pattern[i++] = ':';
-    pattern[i] = '\0';
-
-    // Need upper-case version of aFolders for case-insensitive match.
-    //
-    char upper[MOD_LBUF_SIZE];
-    for (size_t k = 0; k <= nFolders; k++)
-    {
-        upper[k] = toupper(aFolders[k]);
-    }
-
-    const char *found = strstr(upper, pattern);
-    if (nullptr == found)
-    {
-        return -1;
-    }
-
-    // The folder number follows the closing ':'.
-    //
-    const char *p = found + strlen(pattern);
-    while (*p && isspace(*p))
-    {
-        p++;
-    }
-    if ('#' == *p)
-    {
-        p++;
-    }
-    return mux_atoi64(reinterpret_cast<const UTF8 *>(p));
+    return -1;
 }
 
 int CMailMod::parse_folder(dbref player, const UTF8 *folder_string)
@@ -1693,107 +1710,29 @@ int CMailMod::parse_folder(dbref player, const UTF8 *folder_string)
 
 void CMailMod::add_folder_name(dbref player, int fld, const UTF8 *name)
 {
-    if (nullptr == m_pIAttributeAccess)
+    std::string upper(reinterpret_cast<const char *>(name));
+    std::transform(upper.begin(), upper.end(), upper.begin(),
+        [](unsigned char ch) { return static_cast<char>(toupper(ch)); });
+
+    auto folders = get_folders(player);
+    folders.erase(std::remove_if(folders.begin(), folders.end(),
+        [fld](const std::pair<int, std::string> &folder) { return folder.first == fld; }),
+        folders.end());
+    folders.emplace_back(fld, upper);
+
+    std::string list;
+    for (const auto &folder : folders)
     {
-        return;
-    }
-
-    UTF8 aFolders[MOD_LBUF_SIZE];
-    size_t nFolders = 0;
-    MUX_RESULT mr = m_pIAttributeAccess->GetAttribute(player, player,
-        T("Mailfolders"), aFolders, sizeof(aFolders) - 1, &nFolders);
-    if (MUX_FAILED(mr))
-    {
-        nFolders = 0;
-    }
-    aFolders[nFolders] = '\0';
-
-    // Build the new record "N:NAME:N" upper-cased.
-    //
-    char record[FOLDER_NAME_LEN + 16];
-    mux_sprintf(reinterpret_cast<UTF8 *>(record), sizeof(record),
-        T("%d:"), fld);
-    size_t rlen = strlen(record);
-    const char *s = reinterpret_cast<const char *>(name);
-    while (*s && rlen < sizeof(record) - 8)
-    {
-        record[rlen++] = toupper(*s);
-        s++;
-    }
-    mux_sprintf(reinterpret_cast<UTF8 *>(record + rlen),
-        sizeof(record) - rlen, T(":%d"), fld);
-
-    if (0 == nFolders)
-    {
-        // No existing folders — just set the new record.
-        //
-        set_attr_checked(player, T("Mailfolders"),
-            reinterpret_cast<const UTF8 *>(record), T("folder list"));
-        return;
-    }
-
-    // Build pattern "N:" to find existing entry.
-    //
-    char pattern[16];
-    mux_sprintf(reinterpret_cast<UTF8 *>(pattern), sizeof(pattern),
-        T("%d:"), fld);
-
-    char *found = strstr(reinterpret_cast<char *>(aFolders), pattern);
-    if (nullptr != found)
-    {
-        // Replace existing entry: skip to end of old record.
-        //
-        UTF8 aNew[MOD_LBUF_SIZE];
-        size_t before = found - reinterpret_cast<char *>(aFolders);
-        memcpy(aNew, aFolders, before);
-        size_t nNew = before;
-
-        // Skip old record (format "N:name:N").
-        //
-        char *end = found + strlen(pattern);
-        while (*end && *end != ' ')
+        if (!list.empty())
         {
-            end++;
+            list += ' ';
         }
-        if (*end == ' ')
-        {
-            end++;
-        }
-
-        // Append new record.
-        //
-        size_t rsize = strlen(record);
-        memcpy(aNew + nNew, record, rsize);
-        nNew += rsize;
-
-        // Append remainder.
-        //
-        size_t remain = nFolders - (end - reinterpret_cast<char *>(aFolders));
-        if (remain > 0)
-        {
-            aNew[nNew++] = ' ';
-            memcpy(aNew + nNew, end, remain);
-            nNew += remain;
-        }
-        aNew[nNew] = '\0';
-
-        set_attr_checked(player, T("Mailfolders"), aNew, T("folder list"));
+        const std::string number = std::to_string(folder.first);
+        list += number + ':' + folder.second + ':' + number;
     }
-    else
+    if (list.size() < LBUF_SIZE)
     {
-        // Append new record.
-        //
-        size_t nOld = strlen(reinterpret_cast<const char *>(aFolders));
-        size_t nRec = strlen(record);
-        if (nOld + 1 + nRec < MOD_LBUF_SIZE)
-        {
-            UTF8 aNew[MOD_LBUF_SIZE];
-            memcpy(aNew, aFolders, nOld);
-            aNew[nOld] = ' ';
-            memcpy(aNew + nOld + 1, record, nRec + 1);
-            set_attr_checked(player, T("Mailfolders"), aNew,
-                T("folder list"));
-        }
+        set_comp_attr(player, MOD_A_MAILFOLDERS, reinterpret_cast<const UTF8 *>(list.c_str()));
     }
 }
 
@@ -2054,8 +1993,8 @@ void CMailMod::ListMailInFolderNumber(dbref player, int folder_num,
         return;
     }
 
-    UTF8 hdr[MOD_LBUF_SIZE];
-    mux_sprintf(hdr, sizeof(hdr), T("––––––"
+    LBuf hdr = LBuf_Src("mail_mod");
+    mux_sprintf(hdr, LBUF_SIZE, T("––––––"
              "––––––"
              "––––––"
              "––––––"
@@ -2083,11 +2022,11 @@ void CMailMod::ListMailInFolderNumber(dbref player, int folder_num,
                 {
                     size_t nSize = MessageFetchSize(mp->number);
 
-                    UTF8 szFromName[64];
+                    UTF8 szFromName[MOD_NAME_SIZE];
                     get_player_name(mp->from, szFromName, sizeof(szFromName));
 
-                    UTF8 line[MOD_LBUF_SIZE];
-                    format_mail_list_line(line, sizeof(line),
+                    LBuf line = LBuf_Src("mail_mod");
+                    format_mail_list_line(line, LBUF_SIZE,
                         status_chars(mp), i, nSize, szFromName,
                         reinterpret_cast<const UTF8 *>(mp->subject.c_str()));
                     m_pINotify->RawNotify(player, line);
@@ -2148,21 +2087,21 @@ void CMailMod::do_mail_review_all(dbref player, const UTF8 *msglist)
 
                     if (!bHeader)
                     {
-                        UTF8 szName[64];
+                        UTF8 szName[MOD_NAME_SIZE];
                         get_player_name(target, szName, sizeof(szName));
 
-                        UTF8 hdr[MOD_LBUF_SIZE];
-                        format_mail_to_banner(hdr, sizeof(hdr), szName);
+                        LBuf hdr = LBuf_Src("mail_mod");
+                        format_mail_to_banner(hdr, LBUF_SIZE, szName);
                         m_pINotify->RawNotify(player, hdr);
                         bHeader = true;
                     }
 
-                    UTF8 szFromName[64];
+                    UTF8 szFromName[MOD_NAME_SIZE];
                     get_player_name(mp->from, szFromName, sizeof(szFromName));
 
                     size_t nSize = MessageFetchSize(mp->number);
-                    UTF8 line[MOD_LBUF_SIZE];
-                    format_mail_list_line(line, sizeof(line),
+                    LBuf line = LBuf_Src("mail_mod");
+                    format_mail_list_line(line, LBUF_SIZE,
                         status_chars(mp), i, nSize, szFromName,
                         reinterpret_cast<const UTF8 *>(mp->subject.c_str()));
                     m_pINotify->RawNotify(player, line);
@@ -2203,13 +2142,13 @@ void CMailMod::do_mail_review_all(dbref player, const UTF8 *msglist)
                         j++;
                         const UTF8 *body = MessageFetch(mp->number);
 
-                        UTF8 szFromName[64];
+                        UTF8 szFromName[MOD_NAME_SIZE];
                         get_player_name(mp->from, szFromName, sizeof(szFromName));
 
                         m_pINotify->RawNotify(player, MOD_DASH_LINE);
 
-                        UTF8 hdr[MOD_LBUF_SIZE];
-                        format_mail_detail_header(hdr, sizeof(hdr),
+                        LBuf hdr = LBuf_Src("mail_mod");
+                        format_mail_detail_header(hdr, LBUF_SIZE,
                             i, szFromName,
                             reinterpret_cast<const UTF8 *>(mp->time.c_str()),
                             is_connected_visible(mp->from, player),
@@ -2262,11 +2201,7 @@ void CMailMod::do_mail_review(dbref player, const UTF8 *name,
     dbref target = NOTHING;
     if (nullptr != m_pIObjectInfo)
     {
-        // Prefix with '*' for player lookup.
-        //
-        UTF8 namebuf[256];
-        mux_sprintf(namebuf, sizeof(namebuf), T("*%s"), reinterpret_cast<const char *>(name));
-        m_pIObjectInfo->MatchThing(player, namebuf, &target);
+        target = find_player(player, name);
     }
 
     if (NOTHING == target)
@@ -2281,11 +2216,11 @@ void CMailMod::do_mail_review(dbref player, const UTF8 *name,
     {
         // Summary: list mail sent to target.
         //
-        UTF8 szName[64];
+        UTF8 szName[MOD_NAME_SIZE];
         get_player_name(target, szName, sizeof(szName));
 
-        UTF8 hdr[MOD_LBUF_SIZE];
-        format_mail_to_banner(hdr, sizeof(hdr), szName);
+        LBuf hdr = LBuf_Src("mail_mod");
+        format_mail_to_banner(hdr, LBUF_SIZE, szName);
         m_pINotify->RawNotify(player, hdr);
 
         std::list<mail> *pList = MailList(target);
@@ -2298,12 +2233,12 @@ void CMailMod::do_mail_review(dbref player, const UTF8 *name,
                 {
                     i++;
 
-                    UTF8 szFromName[64];
+                    UTF8 szFromName[MOD_NAME_SIZE];
                     get_player_name(mp->from, szFromName, sizeof(szFromName));
 
                     size_t nSize = MessageFetchSize(mp->number);
-                    UTF8 line[MOD_LBUF_SIZE];
-                    format_mail_list_line(line, sizeof(line),
+                    LBuf line = LBuf_Src("mail_mod");
+                    format_mail_list_line(line, LBUF_SIZE,
                         status_chars(mp), i, nSize, szFromName,
                         reinterpret_cast<const UTF8 *>(mp->subject.c_str()));
                     m_pINotify->RawNotify(player, line);
@@ -2336,13 +2271,13 @@ void CMailMod::do_mail_review(dbref player, const UTF8 *name,
                         j++;
                         const UTF8 *body = MessageFetch(mp->number);
 
-                        UTF8 szFromName[64];
+                        UTF8 szFromName[MOD_NAME_SIZE];
                         get_player_name(mp->from, szFromName, sizeof(szFromName));
 
                         m_pINotify->RawNotify(player, MOD_DASH_LINE);
 
-                        UTF8 hdr2[MOD_LBUF_SIZE];
-                        format_mail_detail_header(hdr2, sizeof(hdr2),
+                        LBuf hdr2 = LBuf_Src("mail_mod");
+                        format_mail_detail_header(hdr2, LBUF_SIZE,
                             i, szFromName,
                             reinterpret_cast<const UTF8 *>(mp->time.c_str()),
                             is_connected_visible(mp->from, player),
@@ -2417,9 +2352,7 @@ void CMailMod::do_mail_retract(dbref player, const UTF8 *name,
     dbref target = NOTHING;
     if (nullptr != m_pIObjectInfo)
     {
-        UTF8 namebuf[256];
-        mux_sprintf(namebuf, sizeof(namebuf), T("*%s"), reinterpret_cast<const char *>(name));
-        m_pIObjectInfo->MatchThing(player, namebuf, &target);
+        target = find_player(player, name);
     }
 
     if (NOTHING == target)
@@ -2650,30 +2583,29 @@ void CMailMod::send_mail
     m_mail_htab[target].push_back(std::move(newm));
     struct mail *mp = &m_mail_htab[target].back();
 
-    // Reject if the target's mailbox is full.  Engine uses No_Mail_Expire
-    // (wizard or POW_NO_MAIL_EXPIRE); COM only exposes IsWizard today.
+    // Reject if the target's mailbox is full.
     //
     if (0 < m_mail_per_player)
     {
         bool bExempt = false;
-        if (nullptr != m_pIPermissions)
+        if (nullptr != m_pIMailDelivery)
         {
-            m_pIPermissions->IsWizard(target, &bExempt);
+            m_pIMailDelivery->KeepsAllMail(target, &bExempt);
         }
         if (!bExempt)
         {
             int total = static_cast<int>(m_mail_htab[target].size());
             if (total > m_mail_per_player)
             {
-                UTF8 targetname[MOD_LBUF_SIZE];
-                get_player_name(target, targetname, sizeof(targetname));
+                LBuf targetname = LBuf_Src("mail_mod");
+                get_player_name(target, targetname, LBUF_SIZE);
 
-                UTF8 msg[2 * MOD_LBUF_SIZE];
-                mux_sprintf(msg, sizeof(msg), MN_(
+                LBuf msg = LBuf_Src("mail_mod");
+                mux_sprintf(msg, LBUF_SIZE, MN_(
                         "MAIL: %s’s mailbox is full (%d message).",
                         "MAIL: %s’s mailbox is full (%d messages).",
                         total - 1),
-                    targetname, total - 1);
+                    targetname.get(), total - 1);
                 if (nullptr != m_pINotify)
                 {
                     m_pINotify->RawNotify(player, msg);
@@ -2710,15 +2642,15 @@ std::string CMailMod::make_numlist(dbref player, const UTF8 *arg, bool bBlind)
         return std::string();
     }
 
-    dbref aRecip[4000];
+    std::vector<dbref> aRecip((LBUF_SIZE + 1) / 2);
     int nRecip = 0;
 
     // Work on a mutable copy.
     //
-    UTF8 buf[MOD_LBUF_SIZE];
-    strncpy(reinterpret_cast<char *>(buf),
-            reinterpret_cast<const char *>(arg), MOD_LBUF_SIZE - 1);
-    buf[MOD_LBUF_SIZE - 1] = '\0';
+    LBuf buf = LBuf_Src("mail_mod");
+    strncpy(reinterpret_cast<char *>(buf.get()),
+            reinterpret_cast<const char *>(arg), LBUF_SIZE - 1);
+    buf[LBUF_SIZE - 1] = '\0';
 
     UTF8 *head = buf;
     while (head && *head)
@@ -2771,8 +2703,8 @@ std::string CMailMod::make_numlist(dbref player, const UTF8 *arg, bool bBlind)
             malias_t *m = get_malias(player, head, &nResult);
             if (nResult == GMA_NOTFOUND)
             {
-                UTF8 msg[2 * MOD_LBUF_SIZE];
-                mux_sprintf(msg, sizeof(msg), M_("MAIL: Alias ‘%s’ does not exist."),
+                LBuf msg = LBuf_Src("mail_mod");
+                mux_sprintf(msg, LBUF_SIZE, M_("MAIL: Alias ‘%s’ does not exist."),
                     reinterpret_cast<const char *>(head));
                 if (nullptr != m_pINotify)
                 {
@@ -2782,8 +2714,8 @@ std::string CMailMod::make_numlist(dbref player, const UTF8 *arg, bool bBlind)
             }
             else if (nResult == GMA_INVALIDFORM)
             {
-                UTF8 msg[2 * MOD_LBUF_SIZE];
-                mux_sprintf(msg, sizeof(msg), M_("MAIL: ‘%s’ is a badly-formed alias."),
+                LBuf msg = LBuf_Src("mail_mod");
+                mux_sprintf(msg, LBUF_SIZE, M_("MAIL: ‘%s’ is a badly-formed alias."),
                     reinterpret_cast<const char *>(head));
                 if (nullptr != m_pINotify)
                 {
@@ -2798,25 +2730,7 @@ std::string CMailMod::make_numlist(dbref player, const UTF8 *arg, bool bBlind)
         }
         else
         {
-            // Player lookup via IObjectInfo::MatchThing.
-            //
-            UTF8 lookup[MOD_LBUF_SIZE + 1];
-            if (*head != '*')
-            {
-                mux_sprintf(lookup, sizeof(lookup), T("*%s"), reinterpret_cast<const char *>(head));
-            }
-            else
-            {
-                strncpy(reinterpret_cast<char *>(lookup),
-                        reinterpret_cast<const char *>(head), sizeof(lookup) - 1);
-                lookup[sizeof(lookup) - 1] = '\0';
-            }
-
-            dbref target = NOTHING;
-            if (nullptr != m_pIObjectInfo)
-            {
-                m_pIObjectInfo->MatchThing(player, lookup, &target);
-            }
+            dbref target = find_player(player, head);
             if (target >= 0)
             {
                 if (nRecip < 4000)
@@ -2826,8 +2740,8 @@ std::string CMailMod::make_numlist(dbref player, const UTF8 *arg, bool bBlind)
             }
             else
             {
-                UTF8 msg[2 * MOD_LBUF_SIZE];
-                mux_sprintf(msg, sizeof(msg), M_("MAIL: ‘%s’ does not exist."),
+                LBuf msg = LBuf_Src("mail_mod");
+                mux_sprintf(msg, LBUF_SIZE, M_("MAIL: ‘%s’ does not exist."),
                     reinterpret_cast<const char *>(head));
                 if (nullptr != m_pINotify)
                 {
@@ -2858,7 +2772,7 @@ std::string CMailMod::make_numlist(dbref player, const UTF8 *arg, bool bBlind)
     // #1066: never advance by snprintf's untruncated return value — that
     // walks past the stack buffer when the list is truncated.
     //
-    UTF8 result[MOD_LBUF_SIZE];
+    LBuf result = LBuf_Src("mail_mod");
     UTF8 *rp = result;
     for (int i = 0; i < nRecip; i++)
     {
@@ -2874,7 +2788,7 @@ std::string CMailMod::make_numlist(dbref player, const UTF8 *arg, bool bBlind)
                 }
             }
 
-            size_t remain = sizeof(result) - static_cast<size_t>(rp - result);
+            size_t remain = LBUF_SIZE - static_cast<size_t>(rp - result);
             if (remain <= 1)
             {
                 break;
@@ -2905,7 +2819,7 @@ std::string CMailMod::make_numlist(dbref player, const UTF8 *arg, bool bBlind)
     }
     *rp = '\0';
 
-    return std::string(reinterpret_cast<const char *>(result));
+    return std::string(reinterpret_cast<const char *>(result.get()));
 }
 
 // make_namelist — convert space-separated dbref numbers to player names.
@@ -2919,22 +2833,22 @@ std::string CMailMod::make_namelist(dbref player, const UTF8 *arg)
         return std::string();
     }
 
-    UTF8 buf[MOD_LBUF_SIZE];
-    strncpy(reinterpret_cast<char *>(buf),
-            reinterpret_cast<const char *>(arg), MOD_LBUF_SIZE - 1);
-    buf[MOD_LBUF_SIZE - 1] = '\0';
+    LBuf buf = LBuf_Src("mail_mod");
+    strncpy(reinterpret_cast<char *>(buf.get()),
+            reinterpret_cast<const char *>(arg), LBUF_SIZE - 1);
+    buf[LBUF_SIZE - 1] = '\0';
 
-    UTF8 result[MOD_LBUF_SIZE];
+    LBuf result = LBuf_Src("mail_mod");
     UTF8 *rp = result;
     bool bFirst = true;
 
     char *saveptr = nullptr;
-    char *token = strtok_r(reinterpret_cast<char *>(buf), " ", &saveptr);
+    char *token = strtok_r(reinterpret_cast<char *>(buf.get()), " ", &saveptr);
     while (token)
     {
         if (!bFirst)
         {
-            size_t remain = sizeof(result) - (rp - result);
+            size_t remain = LBUF_SIZE - (rp - result);
             if (remain > 2)
             {
                 *rp++ = ',';
@@ -2954,19 +2868,19 @@ std::string CMailMod::make_namelist(dbref player, const UTF8 *arg)
         if (isdigit(static_cast<unsigned char>(*p)))
         {
             dbref target = static_cast<dbref>(mux_atoi64(reinterpret_cast<const UTF8 *>(p)));
-            UTF8 name[MOD_LBUF_SIZE];
-            get_player_name(target, name, sizeof(name));
+            LBuf name = LBuf_Src("mail_mod");
+            get_player_name(target, name, LBUF_SIZE);
 
             if (bBCC)
             {
-                size_t remain = sizeof(result) - (rp - result);
+                size_t remain = LBUF_SIZE - (rp - result);
                 if (remain > 1)
                 {
                     *rp++ = '!';
                 }
             }
-            size_t nlen = strlen(reinterpret_cast<const char *>(name));
-            size_t remain = sizeof(result) - (rp - result);
+            size_t nlen = strlen(reinterpret_cast<const char *>(name.get()));
+            size_t remain = LBUF_SIZE - (rp - result);
             if (nlen < remain)
             {
                 memcpy(rp, name, nlen);
@@ -2976,7 +2890,7 @@ std::string CMailMod::make_namelist(dbref player, const UTF8 *arg)
         else
         {
             size_t tlen = strlen(token);
-            size_t remain = sizeof(result) - (rp - result);
+            size_t remain = LBUF_SIZE - (rp - result);
             if (tlen < remain)
             {
                 memcpy(rp, token, tlen);
@@ -2988,7 +2902,7 @@ std::string CMailMod::make_namelist(dbref player, const UTF8 *arg)
     }
     *rp = '\0';
 
-    return std::string(reinterpret_cast<const char *>(result));
+    return std::string(reinterpret_cast<const char *>(result.get()));
 }
 
 // mail_to_list — send mail to all recipients in a numlist.
@@ -3008,9 +2922,9 @@ void CMailMod::mail_to_list(dbref player, UTF8 *list, const UTF8 *subject,
 
     // Build tolist (excluding BCC) and senderlist (including BCC).
     //
-    UTF8 tolist[MOD_LBUF_SIZE];
+    LBuf tolist = LBuf_Src("mail_mod");
     UTF8 *p = tolist;
-    UTF8 senderlist[MOD_LBUF_SIZE];
+    LBuf senderlist = LBuf_Src("mail_mod");
     UTF8 *sp = senderlist;
     UTF8 *head = list;
 
@@ -3059,14 +2973,14 @@ void CMailMod::mail_to_list(dbref player, UTF8 *list, const UTF8 *subject,
         size_t seglen = tail - head;
         if (sp != senderlist)
         {
-            size_t remain = sizeof(senderlist) - (sp - senderlist);
+            size_t remain = LBUF_SIZE - (sp - senderlist);
             if (remain > 1)
             {
                 *sp++ = ' ';
             }
         }
         {
-            size_t remain = sizeof(senderlist) - (sp - senderlist);
+            size_t remain = LBUF_SIZE - (sp - senderlist);
             if (seglen < remain)
             {
                 memcpy(sp, head, seglen);
@@ -3080,13 +2994,13 @@ void CMailMod::mail_to_list(dbref player, UTF8 *list, const UTF8 *subject,
         {
             if (p != tolist)
             {
-                size_t remain = sizeof(tolist) - (p - tolist);
+                size_t remain = LBUF_SIZE - (p - tolist);
                 if (remain > 1)
                 {
                     *p++ = ' ';
                 }
             }
-            size_t remain = sizeof(tolist) - (p - tolist);
+            size_t remain = LBUF_SIZE - (p - tolist);
             if (seglen < remain)
             {
                 memcpy(p, head, seglen);
@@ -3234,13 +3148,13 @@ int CMailMod::add_mail_message(dbref player, const UTF8 *message)
 
     // Read and evaluate signature.
     //
-    UTF8 sigraw[MOD_LBUF_SIZE];
+    LBuf sigraw = LBuf_Src("mail_mod");
     sigraw[0] = '\0';
     if (nullptr != m_pIAttributeAccess)
     {
         size_t nLen = 0;
         MUX_RESULT mr = m_pIAttributeAccess->GetAttribute(player, player,
-            T("Signature"), sigraw, sizeof(sigraw) - 1, &nLen);
+            T("Signature"), sigraw, LBUF_SIZE - 1, &nLen);
         if (MUX_SUCCEEDED(mr))
         {
             sigraw[nLen] = '\0';
@@ -3253,7 +3167,7 @@ int CMailMod::add_mail_message(dbref player, const UTF8 *message)
 
     // Evaluate the signature if non-empty.
     //
-    UTF8 sigeval[MOD_LBUF_SIZE];
+    LBuf sigeval = LBuf_Src("mail_mod");
     sigeval[0] = '\0';
     if (sigraw[0] != '\0' && nullptr != m_pIMailDelivery)
     {
@@ -3267,34 +3181,34 @@ int CMailMod::add_mail_message(dbref player, const UTF8 *message)
         {
             size_t nResultLen = 0;
             pIEval->Eval(player, player, player, sigraw,
-                sigeval, sizeof(sigeval) - 1, &nResultLen);
+                sigeval, LBUF_SIZE - 1, &nResultLen);
             sigeval[nResultLen] = '\0';
             pIEval->Release();
         }
         else
         {
-            strncpy(reinterpret_cast<char *>(sigeval),
-                    reinterpret_cast<const char *>(sigraw),
-                    sizeof(sigeval) - 1);
-            sigeval[sizeof(sigeval) - 1] = '\0';
+            strncpy(reinterpret_cast<char *>(sigeval.get()),
+                    reinterpret_cast<const char *>(sigraw.get()),
+                    LBUF_SIZE - 1);
+            sigeval[LBUF_SIZE - 1] = '\0';
         }
     }
 
     // Combine message + signature.
     //
-    UTF8 combined[MOD_LBUF_SIZE];
+    LBuf combined = LBuf_Src("mail_mod");
     if (sigeval[0] != '\0')
     {
-        mux_sprintf(combined, sizeof(combined), T("%s %s"),
+        mux_sprintf(combined, LBUF_SIZE, T("%s %s"),
             reinterpret_cast<const char *>(message),
-            reinterpret_cast<const char *>(sigeval));
+            reinterpret_cast<const char *>(sigeval.get()));
     }
     else
     {
-        strncpy(reinterpret_cast<char *>(combined),
+        strncpy(reinterpret_cast<char *>(combined.get()),
                 reinterpret_cast<const char *>(message),
-                sizeof(combined) - 1);
-        combined[sizeof(combined) - 1] = '\0';
+                LBUF_SIZE - 1);
+        combined[LBUF_SIZE - 1] = '\0';
     }
 
     return new_mail_message(combined, NOTHING);
@@ -3398,8 +3312,8 @@ void CMailMod::do_expmail_start(dbref player, const UTF8 *arg,
         reinterpret_cast<const UTF8 *>(tolist.c_str()));
     if (nullptr != m_pINotify)
     {
-        UTF8 msg[MOD_LBUF_SIZE];
-        mux_sprintf(msg, sizeof(msg), M_("MAIL: You are sending mail to ‘%s’."),
+        LBuf msg = LBuf_Src("mail_mod");
+        mux_sprintf(msg, LBUF_SIZE, M_("MAIL: You are sending mail to ‘%s’."),
             names.c_str());
         m_pINotify->RawNotify(player, msg);
     }
@@ -3425,19 +3339,19 @@ void CMailMod::do_expmail_stop(dbref player, int flags)
 
     // Read composition attributes.
     //
-    UTF8 aTolist[MOD_LBUF_SIZE];
+    LBuf aTolist = LBuf_Src("mail_mod");
     aTolist[0] = '\0';
-    UTF8 aMailMsg[MOD_LBUF_SIZE];
+    LBuf aMailMsg = LBuf_Src("mail_mod");
     aMailMsg[0] = '\0';
-    UTF8 aMailSub[MOD_LBUF_SIZE];
+    LBuf aMailSub = LBuf_Src("mail_mod");
     aMailSub[0] = '\0';
-    UTF8 aMailFlags[MOD_LBUF_SIZE];
+    LBuf aMailFlags = LBuf_Src("mail_mod");
     aMailFlags[0] = '\0';
 
-    get_comp_attr(player, MOD_A_MAILTO, aTolist, sizeof(aTolist));
-    get_comp_attr(player, MOD_A_MAILMSG, aMailMsg, sizeof(aMailMsg));
-    get_comp_attr(player, MOD_A_MAILSUB, aMailSub, sizeof(aMailSub));
-    get_comp_attr(player, MOD_A_MAILFLAGS, aMailFlags, sizeof(aMailFlags));
+    get_comp_attr(player, MOD_A_MAILTO, aTolist, LBUF_SIZE);
+    get_comp_attr(player, MOD_A_MAILMSG, aMailMsg, LBUF_SIZE);
+    get_comp_attr(player, MOD_A_MAILSUB, aMailSub, LBUF_SIZE);
+    get_comp_attr(player, MOD_A_MAILFLAGS, aMailFlags, LBUF_SIZE);
 
     if (aTolist[0] == '\0')
     {
@@ -3461,7 +3375,7 @@ void CMailMod::do_expmail_stop(dbref player, int flags)
     // Build numlist copy for mail_to_list (which takes ownership).
     //
     UTF8 *tolist_copy = reinterpret_cast<UTF8 *>(
-        strdup(reinterpret_cast<const char *>(aTolist)));
+        strdup(reinterpret_cast<const char *>(aTolist.get())));
 
     int combinedFlags = flags | static_cast<int>(mux_atoi64(aMailFlags));
     mail_to_list(player, tolist_copy, aMailSub, aMailMsg, combinedFlags, false);
@@ -3521,15 +3435,15 @@ void CMailMod::do_mail_cc(dbref player, const UTF8 *arg, bool bBlind)
         return;
     }
 
-    UTF8 existing[MOD_LBUF_SIZE];
+    LBuf existing = LBuf_Src("mail_mod");
     existing[0] = '\0';
-    get_comp_attr(player, MOD_A_MAILTO, existing, sizeof(existing));
+    get_comp_attr(player, MOD_A_MAILTO, existing, LBUF_SIZE);
 
     std::string fulllist = tolist;
     if ('\0' != existing[0])
     {
         fulllist.push_back(' ');
-        fulllist.append(reinterpret_cast<const char *>(existing));
+        fulllist.append(reinterpret_cast<const char *>(existing.get()));
     }
 
     set_comp_attr(player, MOD_A_MAILTO,
@@ -3539,8 +3453,8 @@ void CMailMod::do_mail_cc(dbref player, const UTF8 *arg, bool bBlind)
         reinterpret_cast<const UTF8 *>(fulllist.c_str()));
     if (nullptr != m_pINotify)
     {
-        UTF8 msg[MOD_LBUF_SIZE];
-        mux_sprintf(msg, sizeof(msg), M_("MAIL: You are sending mail to ‘%s’."),
+        LBuf msg = LBuf_Src("mail_mod");
+        mux_sprintf(msg, LBUF_SIZE, M_("MAIL: You are sending mail to ‘%s’."),
             names.c_str());
         m_pINotify->RawNotify(player, msg);
     }
@@ -3608,14 +3522,14 @@ void CMailMod::do_mail_quick(dbref player, const UTF8 *arg1,
 
     // Parse "recipients/subject" from arg1.
     //
-    UTF8 bufDest[MOD_LBUF_SIZE];
-    strncpy(reinterpret_cast<char *>(bufDest),
+    LBuf bufDest = LBuf_Src("mail_mod");
+    strncpy(reinterpret_cast<char *>(bufDest.get()),
             reinterpret_cast<const char *>(arg1),
-            sizeof(bufDest) - 1);
-    bufDest[sizeof(bufDest) - 1] = '\0';
+            LBUF_SIZE - 1);
+    bufDest[LBUF_SIZE - 1] = '\0';
 
     UTF8 *pSubject = reinterpret_cast<UTF8 *>(
-        strchr(reinterpret_cast<char *>(bufDest), '/'));
+        strchr(reinterpret_cast<char *>(bufDest.get()), '/'));
     if (!pSubject)
     {
         if (nullptr != m_pINotify)
@@ -3729,12 +3643,12 @@ void CMailMod::do_mail_fwd(dbref player, const UTF8 *msg,
 
     // Build subject: "Original Subject (fwd from SenderName)"
     //
-    UTF8 fromname[MOD_LBUF_SIZE];
-    get_player_name(mp->from, fromname, sizeof(fromname));
-    UTF8 subj[2 * MOD_LBUF_SIZE];
-    mux_sprintf(subj, sizeof(subj), M_("%s (fwd from %s)"),
+    LBuf fromname = LBuf_Src("mail_mod");
+    get_player_name(mp->from, fromname, LBUF_SIZE);
+    LBuf subj = LBuf_Src("mail_mod");
+    mux_sprintf(subj, LBUF_SIZE, M_("%s (fwd from %s)"),
         mp->subject.c_str(),
-        reinterpret_cast<const char *>(fromname));
+        reinterpret_cast<const char *>(fromname.get()));
 
     do_expmail_start(player, tolist, subj);
 
@@ -3845,21 +3759,21 @@ void CMailMod::do_mail_reply(dbref player, const UTF8 *msg, bool all,
 
     // Build recipient list.
     //
-    UTF8 tolist[MOD_LBUF_SIZE];
+    LBuf tolist = LBuf_Src("mail_mod");
     UTF8 *bp = tolist;
 
     if (all)
     {
         // Include all original recipients except the original sender.
         //
-        UTF8 oldlist[MOD_LBUF_SIZE];
-        strncpy(reinterpret_cast<char *>(oldlist),
+        LBuf oldlist = LBuf_Src("mail_mod");
+        strncpy(reinterpret_cast<char *>(oldlist.get()),
                 mp->tolist.c_str(),
-                sizeof(oldlist) - 1);
-        oldlist[sizeof(oldlist) - 1] = '\0';
+                LBUF_SIZE - 1);
+        oldlist[LBUF_SIZE - 1] = '\0';
 
         char *saveptr = nullptr;
-        char *token = strtok_r(reinterpret_cast<char *>(oldlist),
+        char *token = strtok_r(reinterpret_cast<char *>(oldlist.get()),
             " ", &saveptr);
         while (token)
         {
@@ -3871,7 +3785,7 @@ void CMailMod::do_mail_reply(dbref player, const UTF8 *msg, bool all,
                 }
                 *bp++ = '#';
                 size_t tlen = strlen(token);
-                size_t remain = sizeof(tolist) - (bp - tolist);
+                size_t remain = LBUF_SIZE - (bp - tolist);
                 if (tlen < remain)
                 {
                     memcpy(bp, token, tlen);
@@ -3887,12 +3801,12 @@ void CMailMod::do_mail_reply(dbref player, const UTF8 *msg, bool all,
         {
             *bp++ = ' ';
         }
-        bp += mail_sprintf(bp, sizeof(tolist) - (bp - tolist),
+        bp += mail_sprintf(bp, LBUF_SIZE - (bp - tolist),
             T("#%d"), mp->from);
     }
     else
     {
-        bp += mail_sprintf(bp, sizeof(tolist) - (bp - tolist),
+        bp += mail_sprintf(bp, LBUF_SIZE - (bp - tolist),
             T("#%d"), mp->from);
     }
     *bp = '\0';
@@ -3900,17 +3814,17 @@ void CMailMod::do_mail_reply(dbref player, const UTF8 *msg, bool all,
     // Build subject.
     //
     const char *pSubject = mp->subject.c_str();
-    UTF8 subj[MOD_LBUF_SIZE];
+    LBuf subj = LBuf_Src("mail_mod");
     if (strncmp(pSubject, "Re:", 3))
     {
-        mux_sprintf(subj, sizeof(subj), M_("Re: %s"), pSubject);
+        mux_sprintf(subj, LBUF_SIZE, M_("Re: %s"), pSubject);
     }
     else
     {
-        strncpy(reinterpret_cast<char *>(subj),
+        strncpy(reinterpret_cast<char *>(subj.get()),
                 pSubject,
-                sizeof(subj) - 1);
-        subj[sizeof(subj) - 1] = '\0';
+                LBUF_SIZE - 1);
+        subj[LBUF_SIZE - 1] = '\0';
     }
 
     do_expmail_start(player, tolist, subj);
@@ -3919,17 +3833,17 @@ void CMailMod::do_mail_reply(dbref player, const UTF8 *msg, bool all,
     //
     if (key & MAIL_QUOTE)
     {
-        UTF8 fromname[MOD_LBUF_SIZE];
-        get_player_name(mp->from, fromname, sizeof(fromname));
+        LBuf fromname = LBuf_Src("mail_mod");
+        get_player_name(mp->from, fromname, LBUF_SIZE);
         const UTF8 *pMessage = MessageFetch(mp->number);
         const char *pTime = mp->time.c_str();
 
-        UTF8 body[4 * MOD_LBUF_SIZE];
-        mux_sprintf(body, sizeof(body), M_("On %s, %s wrote:\r\n\r\n%s\r\n\r\n********** End of included message from %s\r\n"),
+        LBuf body = LBuf_Src("mail_mod");
+        mux_sprintf(body, LBUF_SIZE, M_("On %s, %s wrote:\r\n\r\n%s\r\n\r\n********** End of included message from %s\r\n"),
             pTime,
-            reinterpret_cast<const char *>(fromname),
+            reinterpret_cast<const char *>(fromname.get()),
             pMessage ? reinterpret_cast<const char *>(pMessage) : "",
-            reinterpret_cast<const char *>(fromname));
+            reinterpret_cast<const char *>(fromname.get()));
 
         set_comp_attr(player, MOD_A_MAILMSG, body);
     }
@@ -3962,37 +3876,42 @@ void CMailMod::do_mail_proof(dbref player)
     {
         if (nullptr != m_pINotify)
         {
-            m_pINotify->RawNotify(player, M_("MAIL: No message started."));
+            m_pINotify->RawNotify(player, M_("MAIL: No message in progress."));
         }
         return;
     }
 
     // Read and display the draft (#1229: raw attr APIs for AF_INTERNAL).
     //
-    UTF8 aTolist[MOD_LBUF_SIZE];
+    LBuf aTolist = LBuf_Src("mail_mod");
     aTolist[0] = '\0';
-    UTF8 aMailMsg[MOD_LBUF_SIZE];
+    LBuf aMailMsg = LBuf_Src("mail_mod");
     aMailMsg[0] = '\0';
-    UTF8 aMailSub[MOD_LBUF_SIZE];
+    LBuf aMailSub = LBuf_Src("mail_mod");
     aMailSub[0] = '\0';
 
-    get_comp_attr(player, MOD_A_MAILTO, aTolist, sizeof(aTolist));
-    get_comp_attr(player, MOD_A_MAILMSG, aMailMsg, sizeof(aMailMsg));
-    get_comp_attr(player, MOD_A_MAILSUB, aMailSub, sizeof(aMailSub));
+    get_comp_attr(player, MOD_A_MAILTO, aTolist, LBUF_SIZE);
+    get_comp_attr(player, MOD_A_MAILMSG, aMailMsg, LBUF_SIZE);
+    get_comp_attr(player, MOD_A_MAILSUB, aMailSub, LBUF_SIZE);
 
     std::string names = make_namelist(player, aTolist);
     if (nullptr != m_pINotify)
     {
-        UTF8 msg[MOD_LBUF_SIZE];
-        mux_sprintf(msg, sizeof(msg), M_("MAIL: To: %s"),
-            names.c_str());
-        m_pINotify->RawNotify(player, msg);
+        UTF8 szName[MOD_NAME_SIZE];
+        get_player_name(player, szName, sizeof(szName));
+        UTF8 szFrom[MOD_NAME_SIZE];
+        append_ljust_field(szFrom, sizeof(szFrom), 0, szName, 16);
+        UTF8 szSubject[MOD_NAME_SIZE];
+        append_trunc_field(szSubject, sizeof(szSubject), 0, aMailSub, 35);
 
-        mux_sprintf(msg, sizeof(msg), M_("MAIL: Subject: %s"),
-            reinterpret_cast<const char *>(aMailSub));
+        LBuf msg = LBuf_Src("mail_mod");
+        mux_sprintf(msg, LBUF_SIZE, M_("From:  %s  Subject: %s\nTo: %s"),
+            szFrom, szSubject, names.c_str());
+        m_pINotify->RawNotify(player, MOD_DASH_LINE);
         m_pINotify->RawNotify(player, msg);
-
+        m_pINotify->RawNotify(player, MOD_DASH_LINE);
         m_pINotify->RawNotify(player, aMailMsg);
+        m_pINotify->RawNotify(player, MOD_DASH_LINE);
     }
 }
 
@@ -4016,9 +3935,9 @@ void CMailMod::do_edit_msg(dbref player, const UTF8 *from, const UTF8 *to)
 
     // Read current message.
     //
-    UTF8 aMailMsg[MOD_LBUF_SIZE];
+    LBuf aMailMsg = LBuf_Src("mail_mod");
     aMailMsg[0] = '\0';
-    get_comp_attr(player, MOD_A_MAILMSG, aMailMsg, sizeof(aMailMsg));
+    get_comp_attr(player, MOD_A_MAILMSG, aMailMsg, LBUF_SIZE);
 
     // Simple find-and-replace (first occurrence only, matching server behavior).
     //
@@ -4038,10 +3957,10 @@ void CMailMod::do_edit_msg(dbref player, const UTF8 *from, const UTF8 *to)
 
     // Build result with all occurrences replaced.
     //
-    UTF8 result[MOD_LBUF_SIZE];
-    char *rp = reinterpret_cast<char *>(result);
-    const char *src = reinterpret_cast<const char *>(aMailMsg);
-    size_t remain = sizeof(result) - 1;
+    LBuf result = LBuf_Src("mail_mod");
+    char *rp = reinterpret_cast<char *>(result.get());
+    const char *src = reinterpret_cast<const char *>(aMailMsg.get());
+    size_t remain = LBUF_SIZE - 1;
 
     while (*src)
     {
@@ -4173,7 +4092,7 @@ malias_t *CMailMod::get_malias(dbref player, const UTF8 *alias, int *pnResult)
                    || m->owner == 1  // GOD
                    || is_exp_mail(player))
                 {
-                    if (0 == strcasecmp(
+                    if (0 == strcmp(
                             reinterpret_cast<const char *>(canonical),
                             m->name.c_str()))
                     {
@@ -4247,13 +4166,13 @@ void CMailMod::do_malias_create(dbref player, const UTF8 *alias,
 
     // Parse the player list.
     //
-    UTF8 head_buf[MOD_LBUF_SIZE];
-    strncpy(reinterpret_cast<char *>(head_buf),
+    LBuf head_buf = LBuf_Src("mail_mod");
+    strncpy(reinterpret_cast<char *>(head_buf.get()),
             reinterpret_cast<const char *>(tolist),
-            sizeof(head_buf) - 1);
-    head_buf[sizeof(head_buf) - 1] = '\0';
+            LBUF_SIZE - 1);
+    head_buf[LBUF_SIZE - 1] = '\0';
 
-    char *head = reinterpret_cast<char *>(head_buf);
+    char *head = reinterpret_cast<char *>(head_buf.get());
     int count = 0;
 
     while (*head)
@@ -4301,9 +4220,7 @@ void CMailMod::do_malias_create(dbref player, const UTF8 *alias,
         }
         else if (nullptr != m_pIObjectInfo)
         {
-            UTF8 namebuf[MOD_LBUF_SIZE + 1];
-            mux_sprintf(namebuf, sizeof(namebuf), T("*%s"), head);
-            m_pIObjectInfo->MatchThing(player, namebuf, &target);
+            target = find_player(player, reinterpret_cast<const UTF8 *>(head));
         }
 
         bool bPlayer = false;
@@ -4330,11 +4247,11 @@ void CMailMod::do_malias_create(dbref player, const UTF8 *alias,
         }
         else
         {
-            UTF8 addmsg[256];
-            UTF8 szName[64];
-            get_player_name(target, szName, sizeof(szName));
-            mux_sprintf(addmsg, sizeof(addmsg), M_("MAIL: %s added to alias %s"),
-                     reinterpret_cast<const char *>(szName),
+            LBuf addmsg = LBuf_Src("mail_mod");
+            LBuf szName = LBuf_Src("mail_mod");
+            m_pIObjectInfo->UnparseObject(player, target, false, szName, LBUF_SIZE);
+            mux_sprintf(addmsg, LBUF_SIZE, M_("MAIL: %s added to alias %s"),
+                     reinterpret_cast<const char *>(szName.get()),
                      reinterpret_cast<const char *>(alias));
             m_pINotify->RawNotify(player, addmsg);
             pt->list.push_back(target);
@@ -4398,16 +4315,16 @@ void CMailMod::do_malias_list(dbref player, const UTF8 *alias)
         return;
     }
 
-    UTF8 buf[MOD_LBUF_SIZE];
+    LBuf buf = LBuf_Src("mail_mod");
     UTF8 *bp = buf;
-    bp += mail_sprintf(bp, sizeof(buf), M_("MAIL: Alias *%s: "),
+    bp += mail_sprintf(bp, LBUF_SIZE, M_("MAIL: Alias *%s: "),
         reinterpret_cast<const UTF8 *>(m->name.c_str()));
 
     for (int i = static_cast<int>(m->list.size()) - 1; i >= 0; i--)
     {
-        UTF8 szName[64];
+        UTF8 szName[MOD_NAME_SIZE];
         get_player_name(m->list[i], szName, sizeof(szName));
-        size_t remain = sizeof(buf) - static_cast<size_t>(bp - buf);
+        size_t remain = LBUF_SIZE - static_cast<size_t>(bp - buf);
         if (remain < 64)
         {
             break;
@@ -4432,10 +4349,19 @@ void CMailMod::do_malias_list_all(dbref player)
         m_pIPermissions->IsGod(player, &bGod);
     }
 
-    bool notified = false;
-    for (size_t i = 0; i < m_malias.size(); i++)
+    std::vector<malias_t *> sorted;
+    for (const auto &pm : m_malias)
     {
-        malias_t *m = m_malias[i].get();
+        sorted.push_back(pm.get());
+    }
+    std::sort(sorted.begin(), sorted.end(), [](const malias_t *a, const malias_t *b)
+    {
+        return strcasecmp(a->name.c_str(), b->name.c_str()) < 0;
+    });
+
+    bool notified = false;
+    for (malias_t *m : sorted)
+    {
         bool bOwnerGod = false;
         if (nullptr != m_pIPermissions)
         {
@@ -4465,7 +4391,7 @@ void CMailMod::do_malias_list_all(dbref player)
                 notified = true;
             }
 
-            UTF8 szOwner[64];
+            UTF8 szOwner[MOD_NAME_SIZE];
             get_player_name(m->owner, szOwner, sizeof(szOwner));
 
             UTF8 line[256];
@@ -4521,7 +4447,7 @@ void CMailMod::do_malias_adminlist(dbref player)
     for (size_t i = 0; i < m_malias.size(); i++)
     {
         malias_t *m = m_malias[i].get();
-        UTF8 szOwner[64];
+        UTF8 szOwner[MOD_NAME_SIZE];
         get_player_name(m->owner, szOwner, sizeof(szOwner));
 
         UTF8 line[256];
@@ -4618,9 +4544,7 @@ void CMailMod::do_malias_chown(dbref player, const UTF8 *alias,
     dbref target = NOTHING;
     if (nullptr != m_pIObjectInfo)
     {
-        UTF8 namebuf[256];
-        mux_sprintf(namebuf, sizeof(namebuf), T("*%s"), reinterpret_cast<const char *>(owner));
-        m_pIObjectInfo->MatchThing(player, namebuf, &target);
+        target = find_player(player, owner);
     }
     if (NOTHING == target)
     {
@@ -4664,7 +4588,7 @@ void CMailMod::do_malias_add(dbref player, const UTF8 *alias,
     dbref thing = NOTHING;
     if (nullptr != person && *person == '#')
     {
-        thing = static_cast<dbref>(mux_atoi64(reinterpret_cast<const UTF8 *>(reinterpret_cast<const char *>(person)) + 1));
+        thing = static_cast<dbref>(mux_atoi64(person + 1));
         bool bPlayer = false;
         if (thing >= 0 && nullptr != m_pIObjectInfo)
         {
@@ -4678,9 +4602,7 @@ void CMailMod::do_malias_add(dbref player, const UTF8 *alias,
     }
     if (NOTHING == thing && nullptr != m_pIObjectInfo)
     {
-        UTF8 namebuf[256];
-        mux_sprintf(namebuf, sizeof(namebuf), T("*%s"), reinterpret_cast<const char *>(person));
-        m_pIObjectInfo->MatchThing(player, namebuf, &thing);
+        thing = find_player(player, person);
     }
     if (NOTHING == thing)
     {
@@ -4713,7 +4635,7 @@ void CMailMod::do_malias_add(dbref player, const UTF8 *alias,
     m->list.push_back(thing);
     sqlite_wt_sync_all_aliases();
 
-    UTF8 szName[64];
+    UTF8 szName[MOD_NAME_SIZE];
     get_player_name(thing, szName, sizeof(szName));
     UTF8 msg[256];
     mux_sprintf(msg, sizeof(msg), M_("MAIL: %s added to %s"),
@@ -4754,13 +4676,11 @@ void CMailMod::do_malias_remove(dbref player, const UTF8 *alias,
     dbref thing = NOTHING;
     if (nullptr != person && *person == '#')
     {
-        thing = static_cast<dbref>(mux_atoi64(reinterpret_cast<const UTF8 *>(reinterpret_cast<const char *>(person)) + 1));
+        thing = static_cast<dbref>(mux_atoi64(person + 1));
     }
     if (NOTHING == thing && nullptr != m_pIObjectInfo)
     {
-        UTF8 namebuf[256];
-        mux_sprintf(namebuf, sizeof(namebuf), T("*%s"), reinterpret_cast<const char *>(person));
-        m_pIObjectInfo->MatchThing(player, namebuf, &thing);
+        thing = find_player(player, person);
     }
     if (NOTHING == thing)
     {
@@ -4776,7 +4696,7 @@ void CMailMod::do_malias_remove(dbref player, const UTF8 *alias,
         m->list.erase(it);
         sqlite_wt_sync_all_aliases();
 
-        UTF8 szName[64];
+        UTF8 szName[MOD_NAME_SIZE];
         get_player_name(thing, szName, sizeof(szName));
         UTF8 msg[256];
         mux_sprintf(msg, sizeof(msg), M_("MAIL: %s removed from alias %s."),
@@ -4786,7 +4706,7 @@ void CMailMod::do_malias_remove(dbref player, const UTF8 *alias,
     }
     else
     {
-        UTF8 szName[64];
+        UTF8 szName[MOD_NAME_SIZE];
         get_player_name(thing, szName, sizeof(szName));
         UTF8 msg[256];
         mux_sprintf(msg, sizeof(msg), M_("MAIL: %s is not a member of alias %s."),
@@ -4960,29 +4880,29 @@ void CMailMod::do_mail_flags(dbref player, const UTF8 *msglist,
                     }
                     sqlite_wt_update_mail_flags(mp);
 
-                    UTF8 msg[MOD_LBUF_SIZE];
+                    LBuf msg = LBuf_Src("mail_mod");
                     switch (flag)
                     {
                     case M_TAG:
-                        mux_sprintf(msg, sizeof(msg), M_("MAIL: Msg #%d %s."), i,
+                        mux_sprintf(msg, LBUF_SIZE, M_("MAIL: Msg #%d %s."), i,
                                  negate ? "untagged" : "tagged");
                         break;
 
                     case M_CLEARED:
                         if (Unread(mp) && !negate)
                         {
-                            mux_sprintf(msg, sizeof(msg), M_("MAIL: Unread Msg #%d cleared! Use @mail/unclear %d to recover."),
+                            mux_sprintf(msg, LBUF_SIZE, M_("MAIL: Unread Msg #%d cleared! Use @mail/unclear %d to recover."),
                                      i, i);
                         }
                         else
                         {
-                            mux_sprintf(msg, sizeof(msg), M_("MAIL: Msg #%d %s."), i,
+                            mux_sprintf(msg, LBUF_SIZE, M_("MAIL: Msg #%d %s."), i,
                                      negate ? "uncleared" : "cleared");
                         }
                         break;
 
                     case M_SAFE:
-                        mux_sprintf(msg, sizeof(msg), M_("MAIL: Msg #%d %s."), i,
+                        mux_sprintf(msg, LBUF_SIZE, M_("MAIL: Msg #%d %s."), i,
                                  negate ? "marked unsafe" : "marked safe");
                         break;
 
@@ -5071,18 +4991,32 @@ void CMailMod::get_player_name(dbref who, UTF8 *buf, size_t bufsize)
     const UTF8 *pName = nullptr;
     if (nullptr != m_pIObjectInfo)
     {
-        m_pIObjectInfo->GetName(who, &pName);
+        m_pIObjectInfo->GetMoniker(who, &pName);
     }
     if (nullptr != pName)
     {
-        strncpy(reinterpret_cast<char *>(buf),
-                reinterpret_cast<const char *>(pName), bufsize - 1);
-        buf[bufsize - 1] = '\0';
+        // Does not end inside a character.
+        //
+        mux_sprintf(buf, bufsize, T("%s"), pName);
     }
     else
     {
         mux_sprintf(buf, bufsize, T("#%d"), who);
     }
+}
+
+// A player by name, by dbref, or "me".  NOTHING without a message.
+//
+dbref CMailMod::find_player(dbref player, const UTF8 *pName)
+{
+    dbref target = NOTHING;
+    if (  nullptr != m_pIObjectInfo
+       && nullptr != pName
+       && MUX_FAILED(m_pIObjectInfo->LookupPlayer(player, pName, true, &target)))
+    {
+        target = NOTHING;
+    }
+    return target;
 }
 
 bool CMailMod::is_connected_visible(dbref who, dbref viewer)
@@ -5116,7 +5050,7 @@ bool CMailMod::is_connected_visible(dbref who, dbref viewer)
 // ---------------------------------------------------------------------------
 
 void CMailMod::do_mail_list(dbref player, const UTF8 *arg1,
-    const UTF8 *arg2)
+    const UTF8 *arg2, bool sub)
 {
     const UTF8 *msglist;
     int folder = player_folder(player);
@@ -5129,15 +5063,18 @@ void CMailMod::do_mail_list(dbref player, const UTF8 *arg1,
     {
         // arg1 is a folder, arg2 is the msglist.
         //
-        if (nullptr != arg1 && isdigit(*arg1))
+        folder = parse_folder(player, arg1);
+        if (-1 == folder)
         {
-            int64_t f = mux_atoi64(arg1);
-            if (f >= 0 && f <= MAX_FOLDERS)
-            {
-                folder = f;
-            }
+            m_pINotify->RawNotify(player, M_("MAIL: No such folder."));
+            return;
         }
         msglist = arg2;
+        if ('*' == *msglist)
+        {
+            msglist = T("");
+        }
+        sub = true;
     }
 
     struct mail_selector ms;
@@ -5146,8 +5083,8 @@ void CMailMod::do_mail_list(dbref player, const UTF8 *arg1,
         return;
     }
 
-    UTF8 hdr[MOD_LBUF_SIZE];
-    mux_sprintf(hdr, sizeof(hdr), T("––––––"
+    LBuf hdr = LBuf_Src("mail_mod");
+    mux_sprintf(hdr, LBUF_SIZE, T("––––––"
              "––––––"
              "––––––"
              "––––––"
@@ -5169,7 +5106,8 @@ void CMailMod::do_mail_list(dbref player, const UTF8 *arg1,
         for (auto &m : *pList)
         {
             struct mail *mp = &m;
-            if (Folder(mp) == folder)
+            if (  Folder(mp) == folder
+               && mail_to_player(player, mp))
             {
                 i++;
                 if (mail_match(mp, ms, i))
@@ -5178,14 +5116,23 @@ void CMailMod::do_mail_list(dbref player, const UTF8 *arg1,
                         reinterpret_cast<const UTF8 *>(mp->time.c_str()));
                     size_t nSize = MessageFetchSize(mp->number);
 
-                    UTF8 szFromName[64];
+                    UTF8 szFromName[MOD_NAME_SIZE];
                     get_player_name(mp->from, szFromName, sizeof(szFromName));
 
-                    UTF8 line[MOD_LBUF_SIZE];
-                    format_mail_list_line_at(line, sizeof(line),
-                        status_chars(mp), i, nSize, szFromName, time,
-                        is_connected_visible(mp->from, player)
-                            ? T("Conn") : T(" "));
+                    LBuf line = LBuf_Src("mail_mod");
+                    if (sub)
+                    {
+                        format_mail_list_line(line, LBUF_SIZE,
+                            status_chars(mp), i, nSize, szFromName,
+                            reinterpret_cast<const UTF8 *>(mp->subject.c_str()));
+                    }
+                    else
+                    {
+                        format_mail_list_line_at(line, LBUF_SIZE,
+                            status_chars(mp), i, nSize, szFromName, time,
+                            is_connected_visible(mp->from, player)
+                                ? T("Conn") : T(" "));
+                    }
                     m_pINotify->RawNotify(player, line);
                 }
             }
@@ -5210,13 +5157,11 @@ void CMailMod::do_mail_read(dbref player, const UTF8 *arg1,
     }
     else
     {
-        if (nullptr != arg1 && isdigit(*arg1))
+        folder = parse_folder(player, arg1);
+        if (-1 == folder)
         {
-            int64_t f = mux_atoi64(arg1);
-            if (f >= 0 && f <= MAX_FOLDERS)
-            {
-                folder = f;
-            }
+            m_pINotify->RawNotify(player, M_("MAIL: No such folder."));
+            return;
         }
         msglist = arg2;
     }
@@ -5235,7 +5180,8 @@ void CMailMod::do_mail_read(dbref player, const UTF8 *arg1,
         for (auto &m : *pList)
         {
             struct mail *mp = &m;
-            if (Folder(mp) == folder)
+            if (  Folder(mp) == folder
+               && mail_to_player(player, mp))
             {
                 i++;
                 if (mail_match(mp, ms, i))
@@ -5245,11 +5191,13 @@ void CMailMod::do_mail_read(dbref player, const UTF8 *arg1,
 
                     m_pINotify->RawNotify(player, MOD_DASH_LINE);
 
-                    UTF8 szFromName[64];
+                    UTF8 szFromName[MOD_NAME_SIZE];
                     get_player_name(mp->from, szFromName, sizeof(szFromName));
 
-                    UTF8 hdr[MOD_LBUF_SIZE];
-                    format_mail_detail_header(hdr, sizeof(hdr),
+                    const std::string names = make_namelist(player,
+                        reinterpret_cast<const UTF8 *>(mp->tolist.c_str()));
+                    LBuf hdr = LBuf_Src("mail_mod");
+                    format_mail_detail_header(hdr, LBUF_SIZE,
                         i, szFromName,
                         reinterpret_cast<const UTF8 *>(mp->time.c_str()),
                         is_connected_visible(mp->from, player),
@@ -5262,7 +5210,7 @@ void CMailMod::do_mail_read(dbref player, const UTF8 *arg1,
                         M_Safe(mp)   ? " Safe"    : "",
                         Tagged(mp)   ? " Tagged"  : "",
                         reinterpret_cast<const UTF8 *>(mp->subject.c_str()),
-                        0);
+                        65, reinterpret_cast<const UTF8 *>(names.c_str()));
                     m_pINotify->RawNotify(player, hdr);
                     m_pINotify->RawNotify(player, MOD_DASH_LINE);
                     m_pINotify->RawNotify(player, body);
@@ -5309,11 +5257,11 @@ void CMailMod::do_mail_next(dbref player)
 
                     m_pINotify->RawNotify(player, MOD_DASH_LINE);
 
-                    UTF8 szFromName[64];
+                    UTF8 szFromName[MOD_NAME_SIZE];
                     get_player_name(mp->from, szFromName, sizeof(szFromName));
 
-                    UTF8 hdr[MOD_LBUF_SIZE];
-                    format_mail_detail_header(hdr, sizeof(hdr),
+                    LBuf hdr = LBuf_Src("mail_mod");
+                    format_mail_detail_header(hdr, LBUF_SIZE,
                         i, szFromName,
                         reinterpret_cast<const UTF8 *>(mp->time.c_str()),
                         is_connected_visible(mp->from, player),
@@ -5381,17 +5329,7 @@ void CMailMod::do_mail_file(dbref player, const UTF8 *msglist,
         return;
     }
 
-    // Parse folder number.
-    //
-    int64_t foldernum = -1;
-    if (nullptr != folder && isdigit(*folder))
-    {
-        foldernum = mux_atoi64(folder);
-        if (foldernum < 0 || foldernum > MAX_FOLDERS)
-        {
-            foldernum = -1;
-        }
-    }
+    const int foldernum = parse_folder(player, folder);
     if (-1 == foldernum)
     {
         m_pINotify->RawNotify(player,
@@ -5453,7 +5391,7 @@ void CMailMod::do_mail_stats(dbref player, const UTF8 *name, int full)
 {
     int fc = 0, fr = 0, fu = 0, tc = 0, tr = 0, tu = 0, count = 0;
     size_t cchars = 0, fchars = 0, tchars = 0;
-    UTF8 msg[MOD_LBUF_SIZE];
+    LBuf msg = LBuf_Src("mail_mod");
 
     if (nullptr == m_pIObjectInfo)
     {
@@ -5504,12 +5442,7 @@ void CMailMod::do_mail_stats(dbref player, const UTF8 *name, int full)
     if (  !bAll
        && NOTHING == target)
     {
-        m_pIObjectInfo->MatchThing(player, name, &target);
-    }
-    if (  !bAll
-       && NOTHING == target)
-    {
-        mux_sprintf(msg, sizeof(msg), M_("%s: No such player."),
+        mux_sprintf(msg, LBUF_SIZE, M_("%s: No such player."),
                     (nullptr != name) ? name : T(""));
         m_pINotify->RawNotify(player, msg);
         return;
@@ -5537,8 +5470,8 @@ void CMailMod::do_mail_stats(dbref player, const UTF8 *name, int full)
             m_pIObjectInfo->PayFor(player, gc.searchcost, &bPaid);
             if (!bPaid)
             {
-                UTF8 msg[MOD_LBUF_SIZE];
-                mux_sprintf(msg, sizeof(msg),
+                LBuf msg = LBuf_Src("mail_mod");
+                mux_sprintf(msg, LBUF_SIZE,
                     M_("Finding mail stats costs %d %s."),
                     gc.searchcost,
                     (1 == gc.searchcost) ? gc.one_coin : gc.many_coins);
@@ -5558,7 +5491,7 @@ void CMailMod::do_mail_stats(dbref player, const UTF8 *name, int full)
             {
                 count += static_cast<int>(it.second.size());
             }
-            mux_sprintf(msg, sizeof(msg),
+            mux_sprintf(msg, LBUF_SIZE,
                 MN_("There is %d message in the mail spool.",
                     "There are %d messages in the mail spool.", count),
                 count);
@@ -5597,7 +5530,7 @@ void CMailMod::do_mail_stats(dbref player, const UTF8 *name, int full)
 
         if (1 == full)
         {
-            mux_sprintf(msg, sizeof(msg),
+            mux_sprintf(msg, LBUF_SIZE,
                 MN_("MAIL: There is %d msg in the mail spool, %d unread, %d cleared.",
                     "MAIL: There are %d msgs in the mail spool, %d unread, %d cleared.",
                     fc + fr + fu),
@@ -5606,19 +5539,19 @@ void CMailMod::do_mail_stats(dbref player, const UTF8 *name, int full)
             return;
         }
 
-        mux_sprintf(msg, sizeof(msg),
+        mux_sprintf(msg, LBUF_SIZE,
             MN_("MAIL: There is %d old msg in the mail spool, totalling %d characters.",
                 "MAIL: There are %d old msgs in the mail spool, totalling %d characters.",
                 fr),
             fr, static_cast<int>(fchars));
         m_pINotify->RawNotify(player, msg);
-        mux_sprintf(msg, sizeof(msg),
+        mux_sprintf(msg, LBUF_SIZE,
             MN_("MAIL: There is %d new msg in the mail spool, totalling %d characters.",
                 "MAIL: There are %d new msgs in the mail spool, totalling %d characters.",
                 fu),
             fu, static_cast<int>(tchars));
         m_pINotify->RawNotify(player, msg);
-        mux_sprintf(msg, sizeof(msg),
+        mux_sprintf(msg, LBUF_SIZE,
             MN_("MAIL: There is %d cleared msg in the mail spool, totalling %d characters.",
                 "MAIL: There are %d cleared msgs in the mail spool, totalling %d characters.",
                 fc),
@@ -5653,11 +5586,11 @@ void CMailMod::do_mail_stats(dbref player, const UTF8 *name, int full)
                 }
             }
         }
-        mux_sprintf(msg, sizeof(msg),
+        mux_sprintf(msg, LBUF_SIZE,
             MN_("%s sent %d message.", "%s sent %d messages.", fr),
             pMoniker, fr);
         m_pINotify->RawNotify(player, msg);
-        mux_sprintf(msg, sizeof(msg),
+        mux_sprintf(msg, LBUF_SIZE,
             MN_("%s has %d message.", "%s has %d messages.", tr),
             pMoniker, tr);
         m_pINotify->RawNotify(player, msg);
@@ -5720,18 +5653,18 @@ void CMailMod::do_mail_stats(dbref player, const UTF8 *name, int full)
         }
     }
 
-    mux_sprintf(msg, sizeof(msg), M_("Mail statistics for %s:"), pMoniker);
+    mux_sprintf(msg, LBUF_SIZE, M_("Mail statistics for %s:"), pMoniker);
     m_pINotify->RawNotify(player, msg);
 
     if (1 == full)
     {
-        mux_sprintf(msg, sizeof(msg),
+        mux_sprintf(msg, LBUF_SIZE,
             MN_("%d message sent, %d unread, %d cleared.",
                 "%d messages sent, %d unread, %d cleared.",
                 fr + fu + fc),
             fc + fr + fu, fu, fc);
         m_pINotify->RawNotify(player, msg);
-        mux_sprintf(msg, sizeof(msg),
+        mux_sprintf(msg, LBUF_SIZE,
             MN_("%d message received, %d unread, %d cleared.",
                 "%d messages received, %d unread, %d cleared.",
                 tr + tu + tc),
@@ -5740,13 +5673,13 @@ void CMailMod::do_mail_stats(dbref player, const UTF8 *name, int full)
     }
     else
     {
-        mux_sprintf(msg, sizeof(msg),
+        mux_sprintf(msg, LBUF_SIZE,
             MN_("%d message sent, %d unread, %d cleared, totalling %d characters.",
                 "%d messages sent, %d unread, %d cleared, totalling %d characters.",
                 fr + fu + fc),
             fc + fr + fu, fu, fc, static_cast<int>(fchars));
         m_pINotify->RawNotify(player, msg);
-        mux_sprintf(msg, sizeof(msg),
+        mux_sprintf(msg, LBUF_SIZE,
             MN_("%d message received, %d unread, %d cleared, totalling %d characters.",
                 "%d messages received, %d unread, %d cleared, totalling %d characters.",
                 tr + tu + tc),
@@ -5756,7 +5689,7 @@ void CMailMod::do_mail_stats(dbref player, const UTF8 *name, int full)
 
     if (0 < tc + tr + tu)
     {
-        mux_sprintf(msg, sizeof(msg), M_("Last is dated %s"), last);
+        mux_sprintf(msg, LBUF_SIZE, M_("Last is dated %s"), last);
         m_pINotify->RawNotify(player, msg);
     }
 }
@@ -5777,7 +5710,7 @@ bool CMailMod::do_mail_stub(dbref player, const UTF8 *arg1,
                 M_("MAIL: Invalid mail command."));
             return true;
         }
-        do_mail_list(player, arg1, nullptr);
+        do_mail_list(player, arg1, nullptr, true);
         return true;
     }
 
@@ -5817,9 +5750,178 @@ bool CMailMod::do_mail_stub(dbref player, const UTF8 *arg1,
     }
     else
     {
-        do_mail_list(player, arg1, nullptr);
+        do_mail_list(player, arg1, nullptr, true);
     }
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// @mail/debug
+// ---------------------------------------------------------------------------
+
+void CMailMod::do_mail_debug(dbref player, const UTF8 *action, const UTF8 *victim)
+{
+    if (!is_exp_mail(player))
+    {
+        m_pINotify->RawNotify(player, M_("Go get some bugspray."));
+        return;
+    }
+
+    const size_t nAction = (nullptr != action) ? strlen(reinterpret_cast<const char *>(action)) : 0;
+    const auto is = [action, nAction](const char *word)
+    {
+        return 0 < nAction
+            && 0 == strncasecmp(word, reinterpret_cast<const char *>(action), nAction);
+    };
+
+    LBuf msg = LBuf_Src("mail_mod");
+    if (is("clear"))
+    {
+        const dbref target = find_player(player, victim);
+        if (NOTHING == target)
+        {
+            mux_sprintf(msg, LBUF_SIZE, M_("%s: no such player."),
+                (nullptr != victim) ? victim : T(""));
+            m_pINotify->RawNotify(player, msg);
+            return;
+        }
+        UTF8 szName[MOD_NAME_SIZE];
+        get_player_name(target, szName, sizeof(szName));
+        bool bWizard = false;
+        m_pIObjectInfo->IsWizard(target, &bWizard);
+        if (bWizard)
+        {
+            mux_sprintf(msg, LBUF_SIZE, M_("Let %s clear their own @mail."), szName);
+            m_pINotify->RawNotify(player, msg);
+            return;
+        }
+        do_mail_flags(target, nullptr, M_CLEARED, false);
+        do_mail_purge(target);
+        mux_sprintf(msg, LBUF_SIZE, M_("Mail cleared for %s(#%d)."), szName, target);
+        m_pINotify->RawNotify(player, msg);
+        return;
+    }
+
+    const bool bFix = is("fix");
+    if (  !bFix
+       && !is("sanity"))
+    {
+        m_pINotify->RawNotify(player, M_("That is not a debugging option."));
+        return;
+    }
+
+    // How often is each message text used?
+    //
+    std::vector<int> refs(m_mail_list.size(), 0);
+    for (auto &kv : m_mail_htab)
+    {
+        for (auto &m : kv.second)
+        {
+            const bool bGoodReference = (  0 <= m.number
+                                        && static_cast<size_t>(m.number) < refs.size());
+            if (bGoodReference)
+            {
+                refs[m.number]++;
+            }
+            if (bFix)
+            {
+                continue;
+            }
+
+            bool bValid = false;
+            bool bPlayer = false;
+            m_pIObjectInfo->IsValid(m.to, &bValid);
+            m_pIObjectInfo->IsPlayer(m.to, &bPlayer);
+            UTF8 szName[MOD_NAME_SIZE];
+            get_player_name(m.to, szName, sizeof(szName));
+            if (!bValid)
+            {
+                mux_sprintf(msg, LBUF_SIZE, bGoodReference
+                    ? M_("Bad object #%d has mail.")
+                    : M_("Bad object #%d has mail which refers to a non-existent mailbag item."), m.to);
+            }
+            else if (!bPlayer)
+            {
+                mux_sprintf(msg, LBUF_SIZE, bGoodReference
+                    ? M_("%s(#%d) has mail, but is not a player.")
+                    : M_("%s(#%d) is not a player, but has mail which refers to a non-existent mailbag item."), szName, m.to);
+            }
+            else if (!bGoodReference)
+            {
+                mux_sprintf(msg, LBUF_SIZE,
+                    M_("%s(#%d) has mail which refers to a non-existent mailbag item."), szName, m.to);
+            }
+            else
+            {
+                continue;
+            }
+            m_pINotify->RawNotify(player, msg);
+        }
+    }
+
+    if (!bFix)
+    {
+        bool bLower = false;
+        bool bHigher = false;
+        for (size_t i = 0; i < refs.size(); i++)
+        {
+            bLower  |= (m_mail_list[i].m_nRefs < refs[i]);
+            bHigher |= (m_mail_list[i].m_nRefs > refs[i]);
+        }
+        if (bLower)
+        {
+            m_pINotify->RawNotify(player, M_("Some mailbag items are referred to more often than the mailbag item indicates."));
+        }
+        if (bHigher)
+        {
+            m_pINotify->RawNotify(player, M_("Some mailbag items are referred to less often than the mailbag item indicates."));
+        }
+        m_pINotify->RawNotify(player, M_("Mail sanity check completed."));
+        return;
+    }
+
+    m_pINotify->RawNotify(player, M_("Re-counting mailbag reference counts."));
+    bool bWrong = false;
+    for (size_t i = 0; i < refs.size(); i++)
+    {
+        if (m_mail_list[i].m_nRefs != refs[i])
+        {
+            m_mail_list[i].m_nRefs = refs[i];
+            bWrong = true;
+        }
+    }
+    if (bWrong)
+    {
+        m_pINotify->RawNotify(player, M_("Some reference counts were wrong [FIXED]."));
+    }
+
+    m_pINotify->RawNotify(player, M_("Removing @mail that is associated with non-players."));
+    for (auto it = m_mail_htab.begin(); it != m_mail_htab.end(); )
+    {
+        for (auto m = it->second.begin(); m != it->second.end(); )
+        {
+            const bool bGoodReference = (  0 <= m->number
+                                        && static_cast<size_t>(m->number) < refs.size());
+            bool bPlayer = false;
+            m_pIObjectInfo->IsPlayer(m->to, &bPlayer);
+            if (  bPlayer
+               && bGoodReference)
+            {
+                ++m;
+                continue;
+            }
+            mux_sprintf(msg, LBUF_SIZE, M_("Fixing mail for #%d."), m->to);
+            m_pINotify->RawNotify(player, msg);
+            sqlite_wt_delete_mail(&*m);
+            if (bGoodReference)
+            {
+                MessageReferenceDec(m->number);
+            }
+            m = it->second.erase(m);
+        }
+        it = it->second.empty() ? m_mail_htab.erase(it) : std::next(it);
+    }
+    m_pINotify->RawNotify(player, M_("Mail sanity fix completed."));
 }
 
 // ---------------------------------------------------------------------------
@@ -5871,7 +5973,7 @@ MUX_RESULT CMailMod::MailCommand(dbref executor, int key,
         return MUX_S_OK;
 
     case MAIL_LIST:
-        do_mail_list(executor, pArg1, pArg2);
+        do_mail_list(executor, pArg1, pArg2, false);
         return MUX_S_OK;
 
     case MAIL_READ:
@@ -5960,6 +6062,18 @@ MUX_RESULT CMailMod::MailCommand(dbref executor, int key,
 
     case MAIL_EDIT:
         do_edit_msg(executor, pArg1, pArg2);
+        return MUX_S_OK;
+
+    case MAIL_ALIAS:
+        do_malias_create(executor, pArg1, pArg2);
+        return MUX_S_OK;
+
+    case MAIL_ALIST:
+        do_malias_list_all(executor);
+        return MUX_S_OK;
+
+    case MAIL_DEBUG:
+        do_mail_debug(executor, pArg1, pArg2);
         return MUX_S_OK;
 
     case 0:
@@ -6110,9 +6224,8 @@ MUX_RESULT CMailMod::CheckMail(dbref player, int folder, bool silent)
 MUX_RESULT CMailMod::ExpireMail(void)
 {
     // #1196: align with engine check_mail_expiration — negative/zero never
-    // expire; age in seconds; skip M_Safe; expire unread; wizard exempt.
-    // (Engine also exempts No_Mail_Expire power holders; COM exposes only
-    // IsWizard today.)
+    // expire; age in seconds; skip M_Safe; expire unread; wizards and holders
+    // of the no_mail_expire power are exempt.
     //
     if (m_mail_expiration <= 0)
     {
@@ -6127,12 +6240,12 @@ MUX_RESULT CMailMod::ExpireMail(void)
     {
         dbref player = kv.first;
 
-        bool bWizard = false;
-        if (nullptr != m_pIObjectInfo)
+        bool bExempt = false;
+        if (nullptr != m_pIMailDelivery)
         {
-            m_pIObjectInfo->IsWizard(player, &bWizard);
+            m_pIMailDelivery->KeepsAllMail(player, &bExempt);
         }
-        if (bWizard)
+        if (bExempt)
         {
             continue;
         }

@@ -48,16 +48,6 @@ msgstr "[xx] Allocs"
 msgid "Lost"
 msgstr "[xx] Lost"
 
-#: modules/comsys/comsys_mod.cpp:585
-#, c-format
-msgid "%s %s has connected."
-msgstr "[xx] %s %s has connected."
-
-#: modules/comsys/comsys_mod.cpp:631
-#, c-format
-msgid "%s %s has disconnected."
-msgstr "[xx] %s %s has disconnected."
-
 #: modules/comsys/comsys_mod.cpp:664 modules/comsys/comsys_mod.cpp:674
 #: modules/comsys/comsys_mod.cpp:2622 modules/engine/comsys.cpp:3209
 #: modules/engine/comsys.cpp:3472 modules/engine/comsys.cpp:3478
@@ -149,10 +139,6 @@ msgstr "[xx] GAGGED players may not speak on channels."
 #: modules/comsys/comsys_mod.cpp:2143 modules/engine/comsys.cpp:1723
 msgid "That channel type cannot be transmitted on."
 msgstr "[xx] That channel type cannot be transmitted on."
-
-#: modules/comsys/comsys_mod.cpp:2155
-msgid "You don’t have enough coins."
-msgstr "[xx] You don’t have enough coins."
 
 #: modules/comsys/comsys_mod.cpp:2212 modules/engine/speech.cpp:228
 #: modules/engine/speech.cpp:230 modules/engine/speech.cpp:1226
@@ -270,14 +256,6 @@ msgstr "[xx] -- End of list of Channels --"
 msgid "Description"
 msgstr "[xx] Description"
 
-#: modules/comsys/comsys_mod.cpp:2990
-msgid "No description."
-msgstr "[xx] No description."
-
-#: modules/comsys/comsys_mod.cpp:3038
-msgid "You must specify a channel."
-msgstr "[xx] You must specify a channel."
-
 #: modules/comsys/comsys_mod.cpp:3079 modules/comsys/comsys_mod.cpp:3213
 #: modules/comsys/comsys_mod.cpp:3269 modules/comsys/comsys_mod.cpp:3600
 #: modules/engine/command.cpp:685 modules/engine/match.cpp:19
@@ -341,11 +319,6 @@ msgstr "[xx] @cset: Channel %s set unspoofable."
 msgid "Channel %s is now disassociated from any channel object."
 msgstr "[xx] Channel %s is now disassociated from any channel object."
 
-#: modules/comsys/comsys_mod.cpp:3351
-#, c-format
-msgid "Channel %s is now using %s(#%d) as channel object."
-msgstr "[xx] Channel %s is now using %s(#%d) as channel object."
-
 #: modules/comsys/comsys_mod.cpp:3359
 #, c-format
 msgid "%d is not a valid channel object."
@@ -373,11 +346,6 @@ msgstr ""
 #, c-format
 msgid "@cset: Channel %s maximum history set."
 msgstr "[xx] @cset: Channel %s maximum history set."
-
-#: modules/comsys/comsys_mod.cpp:3520 modules/comsys/comsys_mod.cpp:3536
-#, c-format
-msgid "@cset: Failed.  Is logging enabled for %s?"
-msgstr "[xx] @cset: Failed.  Is logging enabled for %s?"
 
 #: modules/comsys/comsys_mod.cpp:3556
 #, c-format
@@ -407,11 +375,6 @@ msgstr "[xx] You boot %s off channel %s."
 #, c-format
 msgid "%s boots you off channel %s."
 msgstr "[xx] %s boots you off channel %s."
-
-#: modules/comsys/comsys_mod.cpp:3847
-#, c-format
-msgid "%s %s boots %s off the channel."
-msgstr "[xx] %s %s boots %s off the channel."
 
 #: modules/comsys/comsys_mod.cpp:3922 modules/comsys/comsys_mod.cpp:3944
 #: modules/engine/comsys.cpp:2577 modules/engine/comsys.cpp:2587
@@ -464,35 +427,14 @@ msgstr "[xx] Unable to find that alias."
 msgid "You must specify a channel to create."
 msgstr "[xx] You must specify a channel to create."
 
-#: modules/comsys/comsys_mod.cpp:4145
-msgid "You do not have permission to create channels."
-msgstr "[xx] You do not have permission to create channels."
-
-#: modules/comsys/comsys_mod.cpp:4163
-#, c-format
-msgid "Channel names must be at most %d characters."
-msgstr "[xx] Channel names must be at most %d characters."
-
-#: modules/comsys/comsys_mod.cpp:4177
-msgid "That channel already exists."
-msgstr "[xx] That channel already exists."
-
 #: modules/comsys/comsys_mod.cpp:4209 modules/engine/comsys.cpp:2847
 #, c-format
 msgid "Channel %s created."
 msgstr "[xx] Channel %s created."
 
-#: modules/comsys/comsys_mod.cpp:4224
-msgid "You must specify a channel to destroy."
-msgstr "[xx] You must specify a channel to destroy."
-
 #: modules/comsys/comsys_mod.cpp:4235 modules/engine/comsys.cpp:4161
 msgid "That channel does not exist."
 msgstr "[xx] That channel does not exist."
-
-#: modules/comsys/comsys_mod.cpp:4255
-msgid "You do not have permission to destroy that channel."
-msgstr "[xx] You do not have permission to destroy that channel."
 
 #: modules/comsys/comsys_mod.cpp:4303 modules/engine/comsys.cpp:2904
 #, c-format
@@ -3014,11 +2956,6 @@ msgstr "[xx] ***** End of Mail Aliases *****"
 msgid "MAIL: Number of mail aliases defined: %d"
 msgstr "[xx] MAIL: Number of mail aliases defined: %d"
 
-#: modules/engine/mail.cpp:5231
-#, c-format
-msgid "MAIL: Vector capacity: %d"
-msgstr "[xx] MAIL: Vector capacity: %d"
-
 #: modules/engine/mail.cpp:5339 modules/mail/mail_mod.cpp:2447
 msgid "MAIL: Mail retracted."
 msgstr "[xx] MAIL: Mail retracted."
@@ -4633,16 +4570,6 @@ msgstr "[xx] MAIL: ** MAIL PURGE ** done by #%d."
 msgid "MAIL: Out of memory, message not sent."
 msgstr "[xx] MAIL: Out of memory, message not sent."
 
-#: modules/mail/mail_mod.cpp:3979
-#, c-format
-msgid "MAIL: To: %s"
-msgstr "[xx] MAIL: To: %s"
-
-#: modules/mail/mail_mod.cpp:3983
-#, c-format
-msgid "MAIL: Subject: %s"
-msgstr "[xx] MAIL: Subject: %s"
-
 #: modules/mail/mail_mod.cpp:4026
 msgid "MAIL: Nothing to edit."
 msgstr "[xx] MAIL: Nothing to edit."
@@ -4760,10 +4687,6 @@ msgstr "[xx] GAME: Restart finished."
 #: modules/engine/predicates.cpp:1589
 msgid "The program bin/netmux cannot be run."
 msgstr "[xx] The program bin/netmux cannot be run."
-
-#: modules/engine/db.cpp:3694 modules/engine/db.cpp:3711
-msgid "GAME: Some changes to channels or mail were not saved."
-msgstr "[xx] GAME: Some changes to channels or mail were not saved."
 
 #: modules/engine/db.cpp:3740
 msgid "GAME: Changes can be saved again."

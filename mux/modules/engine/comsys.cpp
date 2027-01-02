@@ -1405,24 +1405,19 @@ void save_comsystem(FILE* fp)
 //
 // Args passed as %0..%N-1.
 //
-static UTF8 *call_mogrifier
+UTF8 *eval_channel_attr
 (
-    const dbref chan_obj,
-    const dbref executor,
-    const UTF8 *suffix,
+    const dbref obj,
+    const dbref enactor,
+    const UTF8 *aname,
     const UTF8 *args[],
     int nargs
 )
 {
-    if (!Good_obj(chan_obj))
+    if (!Good_obj(obj))
     {
         return nullptr;
     }
-
-    // Build attribute name: MOGRIFY`<suffix>
-    //
-    UTF8 aname[SBUF_SIZE];
-    mux_sprintf(aname, sizeof(aname), T("MOGRIFY`%s"), suffix);
 
     ATTR *pattr = atr_str(aname);
     if (!pattr)
@@ -1432,19 +1427,36 @@ static UTF8 *call_mogrifier
 
     dbref aowner;
     int aflags;
-    LBuf atext = LBuf_Adopt(atr_pget(chan_obj, pattr->number, &aowner, &aflags));
+    LBuf atext = LBuf_Adopt(atr_pget(obj, pattr->number, &aowner, &aflags));
     if (!*atext.get())
     {
         return nullptr;
     }
 
-    LBufPtr result = LBufPtr_Src("call_mogrifier");
+    LBufPtr result = LBufPtr_Src("eval_channel_attr");
     UTF8 *bp = result;
-    mux_exec(atext, LBUF_SIZE-1, result, &bp, chan_obj, chan_obj, executor,
+    mux_exec(atext, LBUF_SIZE-1, result, &bp, obj, obj, enactor,
         AttrTrace(aflags, EV_FCHECK|EV_EVAL|EV_TOP),
         args, nargs);
     *bp = '\0';
     return result.release();
+}
+
+static UTF8 *call_mogrifier
+(
+    const dbref chan_obj,
+    const dbref executor,
+    const UTF8 *suffix,
+    const UTF8 *args[],
+    int nargs
+)
+{
+    // Build attribute name: MOGRIFY`<suffix>
+    //
+    UTF8 aname[SBUF_SIZE];
+    mux_sprintf(aname, sizeof(aname), T("MOGRIFY`%s"), suffix);
+
+    return eval_channel_attr(chan_obj, executor, aname, args, nargs);
 }
 
 // Speaker portion of a channel line: the comtitle (evaluated as code when
@@ -2131,7 +2143,7 @@ void SendChannelMessage
             }
         }
     }
-    else if (ch->chan_obj != NOTHING)
+    else if (!Good_obj(obj))
     {
         ch->chan_obj = NOTHING;
     }
@@ -2160,7 +2172,7 @@ void SendChannelMessage
     }
 }
 
-static void ChannelMOTD(dbref executor, dbref enactor, int attr)
+void ChannelMOTD(dbref executor, dbref enactor, int attr)
 {
     if (Good_obj(executor))
     {
@@ -4120,7 +4132,7 @@ void do_chopen
         }
         else
         {
-            msg = tprintf(T("%d is not a valid channel object."), thing);
+            msg = tprintf(M_("%d is not a valid channel object."), thing);
         }
         break;
 

@@ -81,7 +81,7 @@ const MUX_CID CID_ComsysMod = UINT64_C(0x00000002C5A2F193);
 #define EDIT_CHANNEL_COFLAGS  3
 
 #define MAX_COST        32767
-#define MOD_LBUF_SIZE   8000
+#define MAX_RECALL_REQUEST 200
 // Mirrored from comsys.h / flags.h for module-side policy (#1194/#1195).
 //
 #define MAX_USERS_PER_CHANNEL 1000000
@@ -89,6 +89,7 @@ const MUX_CID CID_ComsysMod = UINT64_C(0x00000002C5A2F193);
 #define MOD_FLAG_WORD2  1
 #define MOD_FLAG_DARK   0x00000040u
 #define MOD_FLAG_GAGGED 0x00040000u
+#define MOD_FLAG_STAFF  0x00010000u
 #define MOD_POW_GUEST   0x02000000u
 
 // Per-player alias entry — pairs an alias string with its channel name.
@@ -109,9 +110,21 @@ struct comuser
     bool  ComTitleStatus;
     bool  bGagJoinLeave;
     bool  bConnected;
+    uint64_t nArrival;      // for the order of 'who': the newest is first
 
     comuser() : who(NOTHING), bUserIsOn(false),
-        ComTitleStatus(true), bGagJoinLeave(false), bConnected(false) {}
+        ComTitleStatus(true), bGagJoinLeave(false), bConnected(false),
+        nArrival(0) {}
+
+    void arrive()
+    {
+        static uint64_t nLast = 0;
+        if (!bConnected)
+        {
+            bConnected = true;
+            nArrival = ++nLast;
+        }
+    }
 };
 
 // Channel definition.
@@ -197,16 +210,15 @@ private:
     bool test_receive_access(dbref player, struct channel *ch);
     void do_processcom(dbref player, const UTF8 *channel, UTF8 *msg);
 
-    // Speaker prefix — "<header> <comtitle> <name>", or "<header> <comtitle>"
-    // on a spoof channel.  The engine's BuildChannelMessage builds two
-    // variants because the listener, not the speaker, decides whether
-    // comtitles are shown; this builds the same pair (#1640).
-    //
-    // pNoComtitle is left empty on a spoof channel, where the engine has no
-    // second variant at all and every listener sees the comtitle.
-    //
-    void BuildSpeakerPrefix(struct channel *ch, const struct comuser *user,
-        UTF8 *pNormal, size_t nNormal, UTF8 *pNoComtitle, size_t nNoComtitle);
+    void BuildSpeaker(struct channel *ch, const struct comuser *user,
+        UTF8 *pNormal, UTF8 *pNoComtitle);
+    bool mod_speech(struct channel *ch, dbref player, const UTF8 *msg,
+        bool bWhich, const UTF8 *cmd, UTF8 *out);
+    void announce(struct channel *ch, const struct comuser *user,
+        const UTF8 *fmt);
+    void build_message(struct channel *ch, const struct comuser *user,
+        const UTF8 *header, const UTF8 *pPose, UTF8 *pNormal,
+        UTF8 *pNoComtitle);
 
     void SendChannelMessage(dbref executor, struct channel *ch,
         const UTF8 *msg, const UTF8 *msgNoComtitle, bool bJoinLeaveMsg);
@@ -217,32 +229,16 @@ private:
     //
     MUX_RESULT ChanListFull(dbref executor, const UTF8 *pPattern);
     // Recall-buffer write, mirroring the engine's HISTORY_n logging (#1564).
-    void RecordChannelHistory(dbref executor, struct channel *ch,
-        const UTF8 *msg, bool bJoinLeaveMsg);
+    void RecordChannelHistory(struct channel *ch, const UTF8 *msg);
+    int64_t channel_logmax(struct channel *ch, int64_t nDefault);
 
-    // MOGRIFY`NOBUFFER (#1572): true when the channel object's hook says this
-    // line must not reach the recall buffer.
-    // Evaluate MOGRIFY`<suffix> on the channel object (#1572).  Returns
-    // true when the attribute existed and evaluation produced a result;
-    // `out` holds it.  Mirrors the engine's call_mogrifier.
-    //
     bool mogrify_eval(struct channel *ch, dbref executor,
-        const UTF8 *suffix, const UTF8 *args[], int nargs,
-        UTF8 *out, size_t outsz);
-
-    // Comtitle + name, as the engine's BuildChannelMessage renders it
-    // (#1640).  Caller supplies the buffer; see the definition for the
-    // eval_comtitle caveat.
-    //
-    void channel_speaker_name(const struct comuser *user, bool bSpoof,
-        UTF8 *speaker, size_t speakersz);
-
-    // xlate() approximation shared by the boolean hooks.
-    //
-    static bool mogrify_truthy(const UTF8 *result);
-
-    bool nobuffer_by_mogrify(dbref executor, struct channel *ch,
-        const UTF8 *msg);
+        const UTF8 *suffix, const UTF8 *args[], int nargs, UTF8 *out);
+    bool is_true(const UTF8 *text);
+    bool wild_match(const UTF8 *pattern, const UTF8 *text);
+    bool may_see_hidden(dbref player);
+    void do_comwho_line(dbref player, struct channel *ch,
+        const struct comuser &user);
     void do_joinchannel(dbref player, struct channel *ch);
     void do_leavechannel(dbref player, struct channel *ch);
     void do_comwho(dbref player, struct channel *ch);
@@ -282,8 +278,6 @@ private:
     bool is_guest(dbref obj);
     bool undead_connected(dbref obj);
     bool pay_channel_charge(dbref player, struct channel *ch);
-    bool blocked_by_mogrify(dbref player, struct channel *ch,
-        const UTF8 *arg2);
 
 public:
     // mux_IUnknown
@@ -322,6 +316,7 @@ public:
     MUX_RESULT ProcessCommand(dbref executor, const UTF8 *pCmd,
         bool *pbHandled) override;
     MUX_RESULT GetRevision(int *pRev) override;
+    MUX_RESULT SaveAll(void) override;
 
     // mux_IServerEventsSink
     //
