@@ -4146,7 +4146,10 @@ FUNCTION(fun_while)
 
     // Are eval and cond the same attribute?
     //
-    bool bSameAttr = (strcmp(reinterpret_cast<const char*>(eval_atext),
+    // The same text on another object can have another value.
+    //
+    bool bSameAttr = eval_thing == cond_thing
+                  && (strcmp(reinterpret_cast<const char*>(eval_atext),
                             reinterpret_cast<const char*>(cond_atext)) == 0);
 
     // Iterate over the list.

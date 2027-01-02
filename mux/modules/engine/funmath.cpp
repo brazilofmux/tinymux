@@ -645,6 +645,16 @@ FUNCTION(fun_lmath)
             safe_str(S_("#-1 CPU LIMITED"), buff, bufc);
             return;
         }
+        for (int i = 0; i < n; i++)
+        {
+            if (std::isnan(g_aDoubles[i]))
+            {
+                // No order, no middle.
+                //
+                fval(buff, bufc, g_aDoubles[i]);
+                return;
+            }
+        }
         std::sort(g_aDoubles, g_aDoubles + n);
         if (n % 2 == 1)
         {

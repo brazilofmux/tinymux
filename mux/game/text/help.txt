@@ -17514,7 +17514,7 @@ WHILE()
     3. If that result is equal to <compval> (string match), stop.
 
   <eval-attr> and <cond-attr> are attribute references as for u() (bare
-  name or obj/attr).  If both resolve to the same attribute text, the
+  name or obj/attr).  If both are the same text on the same object, the
   condition reuses the evaluation result instead of running twice.
 
   <isep> defaults to a space; <osep> defaults to <isep>.  Iteration

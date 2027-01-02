@@ -158,6 +158,11 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
    run: `[setq(1,a)][if(0,setq(1,b))][r(1)]` returned `b`.
  - With the JIT, `lua()` worked only once in a loop: `iter(a b,lua(me/x))`
    returned an error for `b`.
+ - `sortkey()` of a long list took 750 MB, and the server kept them.  Now it
+   takes what the keys need, and sorting with type `u` or `c` does too.
+ - `sort()` and the like put `nan` first.  One `nan` in the list left the other
+   numbers unsorted.  The `median()` of a list with a `nan` is `nan`.
+ - `while()` with the same text on two objects looked only at the first one.
  - `convtime()` knows daylight saving time again.  EDT, MDT, and PDT were taken
    for EST, MST, and PST, and EET for EST.  A week 53 is refused in a year that
    has none.
