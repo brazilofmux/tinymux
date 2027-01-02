@@ -4303,6 +4303,26 @@ MUX_RESULT CGameEngine::DbConvert(const UTF8 *infile, const UTF8 *outfile,
         }
     }
 
+    // Look for the files before the game is replaced.
+    //
+    if (bLoad)
+    {
+        for (const UTF8 *pFile : { infile, comsys_file, mail_file })
+        {
+            FILE *fp;
+            if (nullptr == pFile)
+            {
+                continue;
+            }
+            if (!mux_fopen(&fp, pFile, T("rb")))
+            {
+                mux_fprintf(stderr, T("Can’t open %s.\n"), pFile);
+                return MUX_E_FAIL;
+            }
+            mux_fclose(fp);
+        }
+    }
+
     int cc = init_dbfile(basename);
     if (cc == HF_OPEN_STATUS_ERROR)
     {
@@ -4481,11 +4501,20 @@ MUX_RESULT CGameEngine::DbConvert(const UTF8 *infile, const UTF8 *outfile,
             T("Cleared comsys and mail tables (game replaced).\n"));
     }
 
+    // A damaged channel or mail file does not stop the conversion, but the
+    // exit code must tell.
+    //
+    bool bComplete = true;
+
     // Import comsys from flatfile into SQLite.
     //
     if (bLoad && comsys_file)
     {
-        load_comsys(const_cast<UTF8 *>(comsys_file));
+        if (!load_comsys(const_cast<UTF8 *>(comsys_file)))
+        {
+            mux_fprintf(stderr, T("%s is damaged.  Only a part of it is imported.\n"), comsys_file);
+            bComplete = false;
+        }
         if (!sqlite_sync_comsys())
         {
             mux_fprintf(stderr, T("Import comsys into SQLite failed.\n"));
@@ -4502,7 +4531,11 @@ MUX_RESULT CGameEngine::DbConvert(const UTF8 *infile, const UTF8 *outfile,
         if (mux_fopen(&fpMail, mail_file, T("rb")))
         {
             setvbuf(fpMail, nullptr, _IOFBF, 16384);
-            load_mail(fpMail);
+            if (!load_mail(fpMail))
+            {
+                mux_fprintf(stderr, T("%s is damaged.  Only a part of it is imported.\n"), mail_file);
+                bComplete = false;
+            }
             mux_fclose(fpMail);
             if (!sqlite_sync_mail())
             {
@@ -4520,8 +4553,15 @@ MUX_RESULT CGameEngine::DbConvert(const UTF8 *infile, const UTF8 *outfile,
         int sqlite_comsys_rc = sqlite_load_comsys();
         if (sqlite_comsys_rc > 0)
         {
-            save_comsys(const_cast<UTF8 *>(comsys_file));
-            mux_fprintf(stderr, T("Exported comsys from SQLite.\n"));
+            if (save_comsys(const_cast<UTF8 *>(comsys_file)))
+            {
+                mux_fprintf(stderr, T("Exported comsys from SQLite.\n"));
+            }
+            else
+            {
+                mux_fprintf(stderr, T("Can’t write %s.\n"), comsys_file);
+                bComplete = false;
+            }
         }
         else if (sqlite_comsys_rc < 0)
         {
@@ -4537,12 +4577,26 @@ MUX_RESULT CGameEngine::DbConvert(const UTF8 *infile, const UTF8 *outfile,
         int sqlite_mail_rc = sqlite_load_mail();
         if (sqlite_mail_rc > 0)
         {
+            bool bWritten = false;
             FILE *fpMail;
             if (mux_fopen(&fpMail, mail_file, T("wb")))
             {
                 dump_mail(fpMail);
-                mux_fclose(fpMail);
+                bWritten = (0 == ferror(fpMail));
+                if (0 != fclose(fpMail))
+                {
+                    bWritten = false;
+                }
+            }
+
+            if (bWritten)
+            {
                 mux_fprintf(stderr, T("Exported mail from SQLite.\n"));
+            }
+            else
+            {
+                mux_fprintf(stderr, T("Can’t write %s, or not all of it.\n"), mail_file);
+                bComplete = false;
             }
         }
         else if (sqlite_mail_rc < 0)
@@ -4592,7 +4646,7 @@ MUX_RESULT CGameEngine::DbConvert(const UTF8 *infile, const UTF8 *outfile,
     db_free();
 #endif
     mudstate.bStandAlone = false;
-    return MUX_S_OK;
+    return bComplete ? MUX_S_OK : MUX_E_FAIL;
 }
 
 // ---------------------------------------------------------------------------

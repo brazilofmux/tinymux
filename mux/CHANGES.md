@@ -16,6 +16,13 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
    2.14 allows.
  - A text that was cut while a flatfile was loaded is stored with its end
    marker, and not cut inside a character.
+ - `dbconvert` keeps what it can read from a damaged channel or mail file, says
+   that the file is damaged, and exits with an error.  A damaged channel file
+   stopped it, and a mail file that was cut short was loaded without a message.
+ - `dbconvert` checks that all the files it needs are there before it replaces
+   the game.  A missing mail file was ignored.
+ - `dbconvert` exits with an error when it cannot write the whole channel or
+   mail file.
 
 ## As in 2.13 again
 
