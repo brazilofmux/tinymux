@@ -448,7 +448,7 @@ MUX_RESULT CPlatform::PanicRestart(
 
     // Fork a child to dump core, then exec to restart.
     //
-    if (!fork())
+    if (!panic_fork())
     {
         // We are the broken parent. Die and leave a core.
         //

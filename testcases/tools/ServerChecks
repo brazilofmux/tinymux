@@ -693,6 +693,40 @@ convert => sub {
     }
 },
 
+panic => sub {
+    # After a crash, the game starts again, and the players stay.
+    my $s = login('#1', 'potrzebie');
+    ask($s, '@pcreate Joe=joepassword', '&KEEP me=kept');
+    my $joe = login('Joe', 'joepassword');
+    my $login = up();
+    until_text($login, qr/never there/, 1);
+    for my $sig ('SEGV', 'ABRT') {
+        # Somebody who crashes again at once is not started again.
+        select(undef, undef, undef, 16.5);
+        kill($sig, $pid);
+        my $out = until_text($joe, qr/Restart finished/);
+        check("$sig: the players are told", $out =~ /Fatal signal SIG$sig caught, restarting\..*Restart finished/s, $out);
+        $out = ask($joe, 'think me=[name(me)] still=[words(lwho())]');
+        check("$sig: a player stays connected", $out =~ /me=Joe still=2/, $out);
+        $out = ask($s, 'think keep=[get(me/KEEP)]');
+        check("$sig: the database is there", $out =~ /keep=kept/, $out);
+        if ('ABRT' eq $sig) {
+            $out = ask($login, 'connect Joe joepassword', 'think me=[name(me)]');
+            check("$sig: the login screen works", $out =~ /me=Joe/, $out);
+        }
+        check("$sig: new connections", up());
+    }
+
+    # When the connections cannot be saved, the game still starts.
+    select(undef, undef, undef, 16.5);
+    POSIX::mkfifo("$dir/restart.db.tmp", 0600) or die $!;
+    kill('SEGV', $pid);
+    until_text($joe, qr/never there/);
+    $s = login('#1', 'potrzebie');
+    my $out = ask($s, 'think keep=[get(me/KEEP)] who=[words(lwho())]');
+    check('the game starts without the connections', $out =~ /keep=kept who=1/, $out);
+},
+
 restart => sub {
     my $s = login('#1', 'potrzebie');
     ask($s, '@pcreate Joe=joepassword', '@ccreate Public', '@ccreate Other', 'addcom pub=Public',
