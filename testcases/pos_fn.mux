@@ -19,13 +19,15 @@
 &tr.tc001 test_pos_fn=
   @if cand(
         eq(pos(cd,abcdef), 3),
-        strmatch(pos(xy,abcdef), #-1)
+        strmatch(pos(xy,abcdef), #-1),
+        strmatch(pos(,abcdef), #-1),
+        strmatch(pos(strcat(),%#), #-1)
       )=
   {
     @log smoke=TC001: pos basic operations. Succeeded.
   },
   {
-    @log smoke=TC001: pos basic operations. Failed (pos(cd)=[pos(cd,abcdef)] pos(xy)=[pos(xy,abcdef)]).
+    @log smoke=TC001: pos basic operations. Failed (pos(cd)=[pos(cd,abcdef)] pos(xy)=[pos(xy,abcdef)] empty=[pos(,abcdef)] late=[pos(strcat(),%#)]).
   }
 -
 #

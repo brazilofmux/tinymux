@@ -35,6 +35,22 @@ Changes in TinyMUX 2.14 (relative to the 2.13 branch point).
    `round()`, `wrap()`, and the widths of `table()` and `columns()`.
    `index(a|b|c,|,4294967298,1)` returned `b` (#2329).
  - `lnum()` can count beyond 2,147,483,647.
+ - The space after a comma stays in text.  `I like foo(a, b)` came out as
+   `I like foo(a,b)`, and `ucstr(a, b)` as `A,B`.
+ - `table()` starts its padding with the first character after every entry, as
+   the help says and as 2.13 does.
+ - Braces with a space beside them are removed, as in `if(1, {x y} )`, and so
+   are braces around a condition: with the JIT, `if({0},a,b)` returned `a`.
+ - With the JIT, `candbool()` and `corbool()` took a word or a dbref for false.
+ - With the JIT, text after a space was run as a function:
+   `if(1, x add(1,2))` returned `x 3` and not `x add(1,2)`.
+ - As in 2.12 and 2.13, an argument that is only a space is empty:
+   `strcat(a, ,b)` returns `ab`.  Use `%b` for a space.
+ - As in 2.12 and 2.13, `before()`, `after()`, and `pos()` do not find an empty
+   pattern.  `before(a b,)` returns `a b`, and `pos(,abc)` returns #-1.
+ - `url_escape()` no longer puts the internal codes for color into the result.
+   `caplist()`, `soundex()`, `soundlike()`, `strdistance()`, `isalpha()`,
+   `isdigit()`, and `isalnum()` ignore color.
 
 # Changes in 2.14.0.13 (2027-JAN-01):
 

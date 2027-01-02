@@ -666,11 +666,18 @@ static bool try_fold(const std::string &func_name,
 
     // --- POS(needle, haystack) ---
     if (upper == "POS" && nargs == 2) {
-        size_t n = co_pos(
-            reinterpret_cast<const unsigned char *>(args[1].data()),
-            args[1].size(),
-            reinterpret_cast<const unsigned char *>(args[0].data()),
-            args[0].size());
+        // An empty pattern is not found.
+        //
+        size_t n = 0;
+        if (0 < co_visible_length(
+                reinterpret_cast<const unsigned char *>(args[0].data()),
+                args[0].size())) {
+            n = co_pos(
+                reinterpret_cast<const unsigned char *>(args[1].data()),
+                args[1].size(),
+                reinterpret_cast<const unsigned char *>(args[0].data()),
+                args[0].size());
+        }
         // co_pos returns 0 for "not found"; fun_pos returns the string "#-1".
         // Match the interpreter so @if pos(...) truthiness agrees.
         result = (0 == n) ? "#-1" : format_long(static_cast<long>(n));
@@ -1409,6 +1416,13 @@ static int hir_lower_trimmed(hir_program &h, rv_compiler &rc,
         inner = inner->children[0].get();
     }
 
+    if (  inner->type == AST_SPACE
+       && mudconf.space_compress
+       && !(s_compile_eval & EV_NO_COMPRESS)) {
+        uint64_t addr = rc.pool_str("");
+        return h.emit_sconst(addr, "");
+    }
+
     if (inner->type == AST_SEQUENCE && !inner->children.empty()) {
         size_t first = 0, last = inner->children.size();
         while (first < last && inner->children[first]->type == AST_SPACE) first++;
@@ -1427,7 +1441,12 @@ static int hir_lower_trimmed(hir_program &h, rv_compiler &rc,
                 inner->children[first]->children[0].get());
         }
 
-        if (first == 0 && last == inner->children.size()) {
+        // hir_lower_sequence() drops the same spaces, and knows that only the
+        // start of the text can be a call.
+        //
+        if (  (first == 0 && last == inner->children.size())
+           || (  mudconf.space_compress
+              && !(s_compile_eval & EV_NO_COMPRESS))) {
             return hir_lower_node(h, rc, inner);
         }
         // Lower only the trimmed children.
@@ -1481,6 +1500,39 @@ static bool arg_has_toplevel_bracegroup(const ASTNode *child) {
     return false;
 }
 
+// Whether a space stands next to a comma that is text, in the children from
+// firstPiece on: in a name that is not a call, or in a last argument that keeps
+// its commas.  Lowering a child drops the spaces at its edges, and these must
+// stay, so the caller leaves the expression to ast_eval_piece().
+//
+static bool has_space_at_text_comma(const ASTNode *node, size_t firstPiece,
+                                    bool bOuterEdges) {
+    if (  !mudconf.space_compress
+       || (s_compile_eval & EV_NO_COMPRESS)) {
+        return false;
+    }
+    const size_t n = node->children.size();
+    for (size_t i = firstPiece; i < n; i++) {
+        const ASTNode *child = node->children[i].get();
+        if (child->type == AST_SPACE) {
+            return true;
+        }
+        if (  child->type != AST_SEQUENCE
+           || child->children.empty()) {
+            continue;
+        }
+        if (  (bOuterEdges || firstPiece < i)
+           && child->children.front()->type == AST_SPACE) {
+            return true;
+        }
+        if (  (bOuterEdges || i + 1 < n)
+           && child->children.back()->type == AST_SPACE) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Lower a normal function argument, trimming only top-level surrounding
 // spaces to match parse_arglist()/parse_to() comma argument handling.
 static int hir_lower_argument(hir_program &h, rv_compiler &rc,
@@ -1503,45 +1555,26 @@ static int hir_lower_argument(hir_program &h, rv_compiler &rc,
         return h.emit_sconst(addr, "");
     }
 
-    if (  child->type == AST_SEQUENCE
-       && !child->children.empty()
+    // An argument that is only space is empty.  hir_lower_sequence() drops
+    // the spaces at the edges of a longer one.
+    //
+    if (  child->type == AST_SPACE
        && mudconf.space_compress
        && !(s_compile_eval & EV_NO_COMPRESS)) {
-        size_t first = 0, last = child->children.size();
-        while (first < last && child->children[first]->type == AST_SPACE) first++;
-        while (last > first && child->children[last-1]->type == AST_SPACE) last--;
-        if (first == last) {
-            uint64_t addr = rc.pool_str("");
-            return h.emit_sconst(addr, "");
-        }
-        if (first == 0 && last == child->children.size()) {
-            return hir_lower_node(h, rc, child);
-        }
-        std::vector<int> parts;
-        for (size_t i = first; i < last; i++) {
-            parts.push_back(hir_lower_node(h, rc, child->children[i].get()));
-        }
-        if (parts.size() == 1) return parts[0];
-        // A refused child lowering leaves -1 in the vector; indexing the
-        // per-instruction arrays with it is out of bounds (#1440).
-        for (int p : parts) {
-            if (p < 0) return -1;
-        }
-        for (auto &p : parts) {
-            if (h.ty[p] == TY_INT) {
-                p = h.emit(HIR_ITOA, TY_STRING, p);
-            } else if (h.ty[p] == TY_FLOAT) {
-                p = h.emit(HIR_FTOA, TY_STRING, p);
-            }
-        }
-        int strcat_idx = engine_api_lookup("STRCAT");
-        int r = h.emit_strcat(parts.data(), static_cast<int>(parts.size()));
-        if (r >= 0) h.func_idx[r] = strcat_idx;
-        h.ecalls++;
-        h.needs_jit = true;
-        return r;
+        uint64_t addr = rc.pool_str("");
+        return h.emit_sconst(addr, "");
     }
     return hir_lower_node(h, rc, child);
+}
+
+// Lower a delimiter of iter(), where a space alone means a space.
+//
+static int hir_lower_delimiter(hir_program &h, rv_compiler &rc,
+                               const ASTNode *child) {
+    if (child->type == AST_SPACE) {
+        return hir_lower_node(h, rc, child);
+    }
+    return hir_lower_argument(h, rc, child);
 }
 
 // Lower a function call: try fold, try native arith, else ECALL.
@@ -1557,6 +1590,12 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
     // ---------------------------------------------------------------
 
     if (!s_fcheck_available && !(s_compile_eval & EV_FMAND)) {
+        if (has_space_at_text_comma(node, 0, true)) {
+            rc.out_exhausted = true;  // force AST fallback (spaces)
+            uint64_t addr = rc.pool_str("");
+            return h.emit_sconst(addr, "");
+        }
+
         // Reconstruct as literal: name(arg1,arg2,...).
         // Arguments are still lowered (%-substitutions resolved).
         std::vector<int> args;
@@ -1761,7 +1800,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
         bool has_else = (node->children.size() == 3);
 
         // Lower the condition (always evaluated).
-        int cond = hir_lower_node(h, rc, node->children[0].get());
+        int cond = hir_lower_argument(h, rc, node->children[0].get());
 
         // hir_lower_node returns -1 to REFUSE the compile (unknown AST node
         // type, #1242) and sets h.overflowed.  Indexing with it reads before the
@@ -1911,6 +1950,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
          || fname == "COR" || fname == "CORBOOL")
         && node->children.size() >= 1) {
         bool is_and = (fname == "CAND" || fname == "CANDBOOL");
+        const bool is_bool = (fname == "CANDBOOL" || fname == "CORBOOL");
         int nfargs = static_cast<int>(node->children.size());
 
         // Lower args one at a time (preserving short-circuit semantics).
@@ -1940,7 +1980,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
         size_t save_srefs = h.sref_addrs.size();
 
         for (int ai = 0; ai < nfargs; ai++) {
-            int cond = hir_lower_node(h, rc, node->children[ai].get());
+            int cond = hir_lower_argument(h, rc, node->children[ai].get());
 
             // hir_lower_node returns -1 to REFUSE the compile (unknown AST node
             // type, #1242) and sets h.overflowed.  Indexing with it reads before the
@@ -1957,11 +1997,20 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
 
             // Ensure condition is integer.
             if (h.ty[cond] != TY_INT) {
-                if (h.kind[cond] == HIR_SCONST) {
-                    int64_t v = static_cast<int64_t>(
-                        mux_atoi64(u8(h.sval[cond])));
+                if (h.is_const(cond)) {
+                    // CANDBOOL and CORBOOL decide with xlate(), for which
+                    // "x" and "#5" are true.
+                    //
+                    std::string cval = h.sval[cond];
+                    int64_t v;
+                    if (is_bool) {
+                        v = xlate(const_cast<UTF8 *>(
+                            reinterpret_cast<const UTF8 *>(cval.c_str()))) ? 1 : 0;
+                    } else {
+                        v = static_cast<int64_t>(mux_atoi64(u8(cval)));
+                    }
                     cond = h.emit_iconst(v);
-                } else if (h.ty[cond] == TY_FLOAT) {
+                } else if (h.ty[cond] == TY_FLOAT && !is_bool) {
                     cond = h.emit(HIR_FTOI, TY_INT, cond);
                 } else if (h.known_int[cond]) {
                     cond = h.emit(HIR_ATOI, TY_INT, cond);
@@ -2146,7 +2195,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
         if (bAll) goto general_lowering;
 
         // Evaluate the target expression (child[0]), trimmed.
-        int target = hir_lower_trimmed(h, rc,node->children[0].get());
+        int target = hir_lower_argument(h, rc, node->children[0].get());
         // Ensure target is a string for comparison.
         if (h.ty[target] == TY_INT) {
             target = h.emit(HIR_ITOA, TY_STRING, target);
@@ -2189,7 +2238,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
             int test_block = h.cur_block;
 
             // Lower the pattern (always evaluated), trimmed.
-            int pat = hir_lower_trimmed(h, rc,
+            int pat = hir_lower_argument(h, rc,
                 node->children[1 + pi * 2].get());
             // switch() patterns may start with < or >, which strmatch() does
             // not know.  Only a number, or a constant that starts with
@@ -2360,7 +2409,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
         int nfargs = static_cast<int>(node->children.size());
 
         // Evaluate the list (child[0]) — always evaluated.
-        int list_val = hir_lower_trimmed(h, rc, node->children[0].get());
+        int list_val = hir_lower_argument(h, rc, node->children[0].get());
         if (h.ty[list_val] == TY_INT) {
             list_val = h.emit(HIR_ITOA, TY_STRING, list_val);
         } else if (h.ty[list_val] == TY_FLOAT) {
@@ -2398,7 +2447,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
         // Evaluate delimiters (child[2] = input, child[3] = output).
         int delim_val;
         if (nfargs >= 3) {
-            delim_val = hir_lower_trimmed(h, rc, node->children[2].get());
+            delim_val = hir_lower_delimiter(h, rc, node->children[2].get());
             if (h.ty[delim_val] == TY_INT) {
                 delim_val = h.emit(HIR_ITOA, TY_STRING, delim_val);
             } else if (h.ty[delim_val] == TY_FLOAT) {
@@ -2411,7 +2460,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
 
         int osep_val;
         if (nfargs >= 4) {
-            osep_val = hir_lower_trimmed(h, rc, node->children[3].get());
+            osep_val = hir_lower_delimiter(h, rc, node->children[3].get());
             if (h.ty[osep_val] == TY_INT) {
                 osep_val = h.emit(HIR_ITOA, TY_STRING, osep_val);
             } else if (h.ty[osep_val] == TY_FLOAT) {
@@ -4558,7 +4607,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
 
         // Evaluate and assign each value.
         for (int i = 0; i < npairs; i++) {
-            int val = hir_lower_trimmed(h, rc,
+            int val = hir_lower_argument(h, rc,
                 node->children[i * 2 + 1].get());
 
             // Track the assignment so r(n) reads inside the body see
@@ -4617,7 +4666,7 @@ static int hir_lower_funccall(hir_program &h, rv_compiler &rc,
         bool is_edefault = (fname == "EDEFAULT");
 
         // Evaluate arg 0 (the obj/attr reference).
-        int arg0 = hir_lower_trimmed(h, rc, node->children[0].get());
+        int arg0 = hir_lower_argument(h, rc, node->children[0].get());
         if (h.ty[arg0] == TY_INT) {
             arg0 = h.emit(HIR_ITOA, TY_STRING, arg0);
         } else if (h.ty[arg0] == TY_FLOAT) {
@@ -4790,6 +4839,11 @@ general_lowering:
             && fp0->maxArgsParsed > 0
             && nargs > fp0->maxArgsParsed) {
             int m = fp0->maxArgsParsed;
+            if (has_space_at_text_comma(node, m - 1, false)) {
+                rc.out_exhausted = true;  // force AST fallback (spaces)
+                uint64_t addr = rc.pool_str("");
+                return h.emit_sconst(addr, "");
+            }
             bool tail_const = true;
             for (int k = m - 1; k < nargs; k++) {
                 if (!h.is_const(args[k])) { tail_const = false; break; }

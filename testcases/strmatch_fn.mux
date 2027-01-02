@@ -33,7 +33,7 @@
 #
 &tr.tc002 test_strmatch_fn=
   @if cand(
-        eq(strmatch(, ),0),
+        eq(strmatch(, ),1),
         eq(strmatch(foobar,f*r),1),
         eq(strmatch(foobar,*z*),0),
         eq(strmatch(Foo,foo),1)

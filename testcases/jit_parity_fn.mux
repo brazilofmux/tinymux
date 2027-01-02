@@ -26,24 +26,24 @@
 # Test Case #1 - before() with default separator trims leading spaces.
 #
 &tr.tc001 test_jit_parity_fn=
-  @if strmatch(before(%b%bfoo bar,),foo)=
+  @if strmatch(before(%b%bfoo bar),foo)=
   {
     @log smoke=TC001: before() default-space parity. Succeeded.
   },
   {
-    @log smoke=TC001: before() default-space parity. Failed (got .[before(%b%bfoo bar,)].).
+    @log smoke=TC001: before() default-space parity. Failed (got .[before(%b%bfoo bar)].).
   }
 -
 #
 # Test Case #2 - after() with default separator trims leading spaces.
 #
 &tr.tc002 test_jit_parity_fn=
-  @if strmatch(after(%b%bfoo bar,),bar)=
+  @if strmatch(after(%b%bfoo bar),bar)=
   {
     @log smoke=TC002: after() default-space parity. Succeeded.
   },
   {
-    @log smoke=TC002: after() default-space parity. Failed (got .[after(%b%bfoo bar,)].).
+    @log smoke=TC002: after() default-space parity. Failed (got .[after(%b%bfoo bar)].).
   }
 -
 #
@@ -246,9 +246,9 @@
 #
 &tr.tc015 test_jit_parity_fn=
   @if cand(
-        strmatch(after(strcat(a,%b,b,%b),),b),
-        eq(strlen(after(strcat(a,%b,b,%b),)),1),
-        strmatch(before(strcat(%b,a,%b,b),),a),
+        strmatch(after(strcat(a,%b,b,%b)),b),
+        eq(strlen(after(strcat(a,%b,b,%b))),1),
+        strmatch(before(strcat(%b,a,%b,b)),a),
         strmatch(stripansi(after(ansi(r,ij x cd ab x),ansi(r,cd))),%bab%bx),
         strmatch(stripansi(before(ansi(r,ij x cd ab x),ansi(r,cd))),ij%bx%b),
         strmatch(after(a-b-c,-),b-c),
@@ -258,7 +258,7 @@
     @log smoke=TC015: before/after trim + color-aware search (JIT route). Succeeded.
   },
   {
-    @log smoke=TC015: before/after trim + color-aware search (JIT route). Failed (a1=.[after(strcat(a,%b,b,%b),)]. c=.[stripansi(after(ansi(r,ij x cd ab x),ansi(r,cd)))].).
+    @log smoke=TC015: before/after trim + color-aware search (JIT route). Failed (a1=.[after(strcat(a,%b,b,%b))]. c=.[stripansi(after(ansi(r,ij x cd ab x),ansi(r,cd)))].).
   }
 -
 #

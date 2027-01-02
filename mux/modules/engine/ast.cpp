@@ -699,6 +699,33 @@ static void ast_eval_node(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     dbref executor, dbref caller, dbref enactor,
     int eval, const UTF8 *cargs[], int ncargs);
 
+// Whether an argument is one brace group, and nothing else but spaces that
+// do not count.
+//
+static bool ast_is_lone_bracegroup(const ASTNode *node, int eval)
+{
+    if (  node->type == AST_SEQUENCE
+       && mudconf.space_compress
+       && !(eval & EV_NO_COMPRESS))
+    {
+        const ASTNode *only = nullptr;
+        for (const auto &child : node->children)
+        {
+            if (child->type == AST_SPACE)
+            {
+                continue;
+            }
+            if (only)
+            {
+                return false;
+            }
+            only = child.get();
+        }
+        return only && only->type == AST_BRACEGROUP;
+    }
+    return node->type == AST_BRACEGROUP;
+}
+
 // Evaluate a selected argument from a FN_NOEVAL function using the
 // 2.13-style noeval pass followed by reparse/re-eval.
 //
@@ -745,7 +772,7 @@ static void ast_eval_deferred_region(const ASTNode *node,
     // The selected branch/body of a FN_NOEVAL function is evaluated
     // with one outer brace layer stripped. Nested inner braces remain
     // part of the deferred text.
-    if (  node->type == AST_BRACEGROUP
+    if (  ast_is_lone_bracegroup(node, eval)
        && text.size() >= 2
        && text.front() == '{'
        && text.back() == '}')
@@ -905,7 +932,12 @@ static void ast_eval_sequence_children(const ASTNode *node,
     }
 }
 
-static void ast_eval_argument(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
+// Evaluate one of the pieces that the parser made by splitting at commas.
+// The spaces at its edges are dropped where the piece begins or ends the text
+// that it belongs to, and kept next to a comma that is text.
+//
+static void ast_eval_piece(const ASTNode *node, bool bTrimLeft, bool bTrimRight,
+    UTF8 *buff, UTF8 **bufc,
     dbref executor, dbref caller, dbref enactor,
     int eval, const UTF8 *cargs[], int ncargs)
 {
@@ -914,31 +946,49 @@ static void ast_eval_argument(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
         return;
     }
 
-    if (  node->type == AST_SEQUENCE
-       && !node->children.empty()
-       && mudconf.space_compress
+    if (  mudconf.space_compress
        && !(eval & EV_NO_COMPRESS))
     {
-        size_t first = 0;
-        size_t last = node->children.size();
-        while (  first < last
-              && node->children[first]->type == AST_SPACE)
+        if (  node->type == AST_SPACE
+           && (bTrimLeft || bTrimRight))
         {
-            first++;
-        }
-        while (  last > first
-              && node->children[last - 1]->type == AST_SPACE)
-        {
-            last--;
+            return;
         }
 
-        ast_eval_sequence_children(node, first, last, buff, bufc,
-            executor, caller, enactor, eval, cargs, ncargs);
-        return;
+        if (  node->type == AST_SEQUENCE
+           && !node->children.empty())
+        {
+            size_t first = 0;
+            size_t last = node->children.size();
+            while (  bTrimLeft
+                  && first < last
+                  && node->children[first]->type == AST_SPACE)
+            {
+                first++;
+            }
+            while (  bTrimRight
+                  && last > first
+                  && node->children[last - 1]->type == AST_SPACE)
+            {
+                last--;
+            }
+
+            ast_eval_sequence_children(node, first, last, buff, bufc,
+                executor, caller, enactor, eval, cargs, ncargs);
+            return;
+        }
     }
 
     ast_eval_node(node, buff, bufc, executor, caller, enactor,
         eval, cargs, ncargs);
+}
+
+static void ast_eval_argument(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
+    dbref executor, dbref caller, dbref enactor,
+    int eval, const UTF8 *cargs[], int ncargs)
+{
+    ast_eval_piece(node, true, true, buff, bufc,
+        executor, caller, enactor, eval, cargs, ncargs);
 }
 
 // ---------------------------------------------------------------
@@ -1462,6 +1512,16 @@ static void ast_eval_branch(const ASTNode *callNode, int childIndex,
     dbref executor, dbref caller, dbref enactor,
     int eval, const UTF8 *cargs[], int ncargs)
 {
+    // A branch that is only space is empty.
+    //
+    if (  child
+       && child->type == AST_SPACE
+       && mudconf.space_compress
+       && !(eval & EV_NO_COMPRESS))
+    {
+        return;
+    }
+
     // The parser keeps the source of every FN_NOEVAL argument; only a call
     // it did not know to be FN_NOEVAL needs its argument rebuilt from the
     // tree.
@@ -1492,7 +1552,7 @@ static void ast_noeval_cand(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     for (int i = 0; i < nfargs && val && !alarm_clock.alarmed; i++)
     {
         UTF8 *bp = temp;
-        ast_eval_node(node->children[i].get(), temp, &bp,
+        ast_eval_argument(node->children[i].get(), temp, &bp,
             executor, caller, enactor,
             eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
         *bp = '\0';
@@ -1514,7 +1574,7 @@ static void ast_noeval_cor(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     for (int i = 0; i < nfargs && !val && !alarm_clock.alarmed; i++)
     {
         UTF8 *bp = temp;
-        ast_eval_node(node->children[i].get(), temp, &bp,
+        ast_eval_argument(node->children[i].get(), temp, &bp,
             executor, caller, enactor,
             eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
         *bp = '\0';
@@ -1535,7 +1595,7 @@ static void ast_noeval_ifelse(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     //
     LBuf lbuff = LBuf_Src("ast_noeval_if");
     UTF8 *bp = lbuff;
-    ast_eval_node(node->children[0].get(), lbuff, &bp,
+    ast_eval_argument(node->children[0].get(), lbuff, &bp,
         executor, caller, enactor,
         eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
     *bp = '\0';
@@ -1570,7 +1630,7 @@ static void ast_noeval_switch(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     //
     LBuf mbuff = LBuf_Src("ast_noeval_switch");
     UTF8 *bp = mbuff;
-    ast_eval_node(node->children[0].get(), mbuff, &bp,
+    ast_eval_argument(node->children[0].get(), mbuff, &bp,
         executor, caller, enactor,
         eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
     *bp = '\0';
@@ -1586,7 +1646,7 @@ static void ast_noeval_switch(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     for (i = 1; i < nfargs - 1 && !alarm_clock.alarmed; i += 2)
     {
         bp = tbuff;
-        ast_eval_node(node->children[i].get(), tbuff, &bp,
+        ast_eval_argument(node->children[i].get(), tbuff, &bp,
             executor, caller, enactor,
             eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
         *bp = '\0';
@@ -1630,7 +1690,7 @@ static void ast_noeval_switchall(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     //
     LBuf mbuff = LBuf_Src("ast_noeval_switchall");
     UTF8 *bp = mbuff;
-    ast_eval_node(node->children[0].get(), mbuff, &bp,
+    ast_eval_argument(node->children[0].get(), mbuff, &bp,
         executor, caller, enactor,
         eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
     *bp = '\0';
@@ -1646,7 +1706,7 @@ static void ast_noeval_switchall(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     for (i = 1; i < nfargs - 1 && !alarm_clock.alarmed; i += 2)
     {
         bp = tbuff;
-        ast_eval_node(node->children[i].get(), tbuff, &bp,
+        ast_eval_argument(node->children[i].get(), tbuff, &bp,
             executor, caller, enactor,
             eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
         *bp = '\0';
@@ -1764,7 +1824,7 @@ static void ast_noeval_iter(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
     //
     LBuf curr = LBuf_Src("ast_noeval_iter");
     UTF8 *dp = curr;
-    ast_eval_node(node->children[0].get(), curr, &dp,
+    ast_eval_argument(node->children[0].get(), curr, &dp,
         executor, caller, enactor,
         eval|EV_STRIP_CURLY|EV_FCHECK|EV_EVAL, cargs, ncargs);
     *dp = '\0';
@@ -2025,7 +2085,7 @@ static void ast_emit_literal_funccall(const ASTNode *node, UTF8 *buff, UTF8 **bu
     for (size_t i = 0; i < node->children.size(); i++)
     {
         if (i > 0) safe_chr(',', buff, bufc);
-        ast_eval_node(node->children[i].get(), buff, bufc,
+        ast_eval_piece(node->children[i].get(), false, false, buff, bufc,
             executor, caller, enactor, childEval, cargs, ncargs);
     }
     if (node->has_close_paren)
@@ -2139,7 +2199,7 @@ static void ast_eval_funccall(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
         for (size_t i = 0; i < node->children.size(); i++)
         {
             if (i > 0) safe_chr(',', buff, bufc);
-            ast_eval_node(node->children[i].get(), buff, bufc,
+            ast_eval_piece(node->children[i].get(), false, false, buff, bufc,
                 executor, caller, enactor, eval, cargs, ncargs);
         }
     };
@@ -2397,7 +2457,8 @@ static void ast_eval_funccall(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
                         for (int j = i; j < nParsed; j++)
                         {
                             if (j > i) safe_chr(',', fargs[i], &bp);
-                            ast_eval_argument(node->children[j].get(), fargs[i], &bp,
+                            ast_eval_piece(node->children[j].get(),
+                                j == i, j == nParsed - 1, fargs[i], &bp,
                                 executor, caller, enactor,
                                 feval | EV_FCHECK | EV_EVAL, cargs, ncargs);
                         }
@@ -2598,7 +2659,7 @@ static void ast_eval_node(const ASTNode *node, UTF8 *buff, UTF8 **bufc,
             for (size_t i = 0; i < node->children.size(); i++)
             {
                 if (i > 0) safe_chr(',', buff, bufc);
-                ast_eval_node(node->children[i].get(), buff, bufc,
+                ast_eval_piece(node->children[i].get(), false, false, buff, bufc,
                     executor, caller, enactor, eval, cargs, ncargs);
             }
             if (node->has_close_paren)
