@@ -147,7 +147,18 @@ static void Task_WriteQueueFlush(void *pUnused, int iUnused)
     UNUSED_PARAMETER(iUnused);
 
     s_flush_scheduled = false;
-    cache_flush_writes();
+    if (!cache_flush_writes())
+    {
+        // The disk may be full.  Do not wait for the next change to try again.
+        //
+        CLinearTimeAbsolute ltaNow;
+        ltaNow.GetUTC();
+        CLinearTimeDelta ltdRetry;
+        ltdRetry.SetSeconds(10);
+        scheduler.DeferTask(ltaNow + ltdRetry, PRIORITY_SYSTEM,
+            Task_WriteQueueFlush, nullptr, 0);
+        s_flush_scheduled = true;
+    }
 }
 
 static void schedule_flush(void)
