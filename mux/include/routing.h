@@ -1,8 +1,6 @@
 /*! \file routing.h
- * \brief Routing: per-zone next-hop tables with cross-zone meta-table.
+ * \brief Routing: the shortest way between rooms marked NAVIGABLE.
  *
- * BFS over NAVIGABLE rooms, compressed next-hop tables partitioned by
- * zone, gateway-edge meta-table for cross-zone Dijkstra.
  * See docs/design-routing.md.
  */
 
@@ -27,20 +25,9 @@ void route_init(void);
 //
 void route_shutdown(void);
 
-// Invalidate all zone tables and the meta-table.  Backward-compatible
-// catch-all used by most topology-changing commands.
+// Forget everything.  The next query builds it again.
 //
 void route_invalidate(void);
-
-// Invalidate one zone's local table.  Use when the change is known to
-// affect only one zone (e.g., NAVIGABLE flag toggle on a room).
-//
-void route_invalidate_zone(dbref zone_id);
-
-// Invalidate the inter-zone meta-table.  Use when cross-zone exits are
-// created or destroyed, or when a room changes zones.
-//
-void route_invalidate_meta(void);
 
 // Core query: look up a route from source to destination.
 // Writes the result into buff/bufc using the standard softcode output

@@ -3407,6 +3407,26 @@ Related Topics: @name.
 
   This command changes your password.
 
+& @PATROL
+@PATROL
+
+  COMMAND: @patrol[/<switches>] <thing>=<room> <room> [<room> ...]
+           @patrol/stop <thing>
+
+  Makes <thing> walk from one <room> to the next, one exit per second, and
+  start again with the first after the last.  You must control <thing>.
+
+  The rooms, and those between them, need the NAVIGABLE flag.  Exits with a
+  variable destination are not used.
+
+    /locked  wait at an exit that does not let <thing> pass
+    /quiet   show no messages
+    /stop    stop walking
+
+  The patrol ends when the server restarts, and when <thing> is HALTED.
+
+  Related Topics: @walk, NAVIGABLE, route().
+
 & @PAY
 @PAY
 
@@ -4528,6 +4548,26 @@ Related Topics: @name.
      75
 
   Related Topics: @drain, @notify, @ps, SEMAPHORES, secs, convtime, convsecs.
+
+& @WALK
+@WALK
+
+  COMMAND: @walk[/<switches>] <thing>=<room>
+           @walk/stop <thing>
+
+  Makes <thing> walk to <room> on the shortest way, one exit per second.  You
+  must control <thing>.
+
+  The rooms on the way need the NAVIGABLE flag.  Exits with a variable
+  destination are not used.
+
+    /locked  stop before an exit that does not let <thing> pass
+    /quiet   show no messages
+    /stop    stop walking
+
+  The walk ends when the server restarts, and when <thing> is HALTED.
+
+  Related Topics: @patrol, NAVIGABLE, route().
 
 & @WIPE
 @WIPE
@@ -12524,6 +12564,16 @@ NAME()
 
   Related Topics: fullname().
 
+& NAVIGABLE
+NAVIGABLE
+
+  FLAG: NAVIGABLE
+
+  Only rooms can have this flag.  It lets route(), @walk, and @patrol use the
+  room.
+
+  Related Topics: @patrol, @walk, route().
+
 & NCON()
 NCON()
 
@@ -14616,19 +14666,20 @@ ROUTE()
   FUNCTION: route(<source>, <destination>[, <options>])
 
   Finds a path through the room graph from <source> to <destination>
-  using the server's route finder.  Both arguments are objects (usually
-  rooms).
+  using the server's route finder.  Both must be rooms with the NAVIGABLE
+  flag, and so must the rooms between them.  Without options, it returns the
+  exit to take next.
 
   Optional <options> is a space-separated list of tokens:
 
     distance  report path length
-    path      include the room path in the result
-    rebuild   rebuild the route graph before searching
-    locked    respect exit locks
+    path      list the exits from <source> to <destination>
+    rebuild   rebuild the route graph before searching (wizards only)
+    locked    the next exit must let you pass
 
   Unrecognised option tokens yield #-2.
 
-  Related Topics: rloc(), lexits(), home().
+  Related Topics: @patrol, @walk, NAVIGABLE, rloc(), lexits(), home().
 
 & ROYALTY
 ROYALTY

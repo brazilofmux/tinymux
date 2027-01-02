@@ -3423,6 +3423,11 @@ void s_Location(dbref t, dbref n)
     // old one before overwriting it.
     name_index_invalidate(db[t].location);
     name_index_invalidate(n);
+    if (  n != db[t].location
+       && isExit(t))
+    {
+        route_invalidate();
+    }
     db[t].location = n;
     if (SQLITE_WRITABLE())
     {
@@ -3460,6 +3465,13 @@ void s_Contents(dbref t, dbref n)
 
 void s_Exits(dbref t, dbref n)
 {
+    // The rooms of a route can have their exits from any parent.
+    //
+    if (  n != db[t].exits
+       && !isExit(t))
+    {
+        route_invalidate();
+    }
     db[t].exits = n;
     if (SQLITE_WRITABLE())
     {
@@ -3511,6 +3523,11 @@ void s_Owner(dbref t, dbref n)
 
 void s_Parent(dbref t, dbref n)
 {
+    if (  n != db[t].parent
+       && !isExit(t))
+    {
+        route_invalidate();
+    }
     db[t].parent = n;
     if (SQLITE_WRITABLE())
     {

@@ -1,5 +1,11 @@
 # Routing Function Design
 
+> **Since 2.14.0.14** the server does not use zones, a meta-table, or compressed
+> tables.  It keeps one graph of all NAVIGABLE rooms, and for each destination
+> that somebody asked for, the next exit from every room.  The tables of all
+> pairs took 126 MB for 1,600 rooms, and a route that had to leave its zone and
+> come back was not found.  The rest of this document is the original design.
+
 ## Inspiration: FPS NPC Navigation (late 1990s)
 
 In a late-1990s first-person shooter, level designers placed invisible navigational nodes
